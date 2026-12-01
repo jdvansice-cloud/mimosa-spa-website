@@ -85,6 +85,16 @@ describe('promotions loader', () => {
     expect(promo.duracion_total).toBe(80)
   })
 
+  it('always includes reception-only promotions, even past the cap', async () => {
+    // WhatsApp is the only way to book these, so Camila must know every one.
+    const rows = Array.from({ length: 6 }, (_, i) => ({
+      id: `p${i}`, title_es: `P${i}`, price: i, duration_minutes: 60, mindbody_service_ids: i === 5 ? [49, 49] : [i],
+    }))
+    const out = await loadActivePromotions('2026-12-01', fakeSb(rows))
+    expect(out.map(p => p.titulo)).toEqual(['P0', 'P1', 'P2', 'P3', 'P5'])
+    expect(out[4].solo_recepcion).toBe(true)
+  })
+
   it('formats a treatment with its quantity only when there is more than one', () => {
     expect(formatPromoTreatment({ id: 49, nombre: 'Mimosa Relax 60', minutos: 60, cantidad: 2 })).toBe('2× Mimosa Relax 60')
     expect(formatPromoTreatment({ id: 49, nombre: 'Mimosa Relax 60', minutos: 60, cantidad: 1 })).toBe('Mimosa Relax 60')

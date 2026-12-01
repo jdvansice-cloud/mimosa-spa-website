@@ -1,7 +1,7 @@
 import { BUSINESS, menuLink, type BusinessOverrides } from '../config/business'
 import { formatPromoTreatment, loadActivePromotions, type PromoSuggestion } from '../promotions'
 import { promoHasQuantities } from '@/lib/promotions/quantities'
-import { getKnowledge, findTreatment, TOPIC_KEYS, type Knowledge, type TopicKey } from '../knowledge'
+import { getKnowledge, findTreatment, normalize, TOPIC_KEYS, type Knowledge, type TopicKey } from '../knowledge'
 import { requireConfirmation } from './validate'
 import { performHandoff } from '../handoff'
 import { env } from '../config/env'
@@ -130,12 +130,17 @@ export async function executeTool(name: string, input: any, d: ToolDeps): Promis
         // treatment is for several people and is booked by reception, never here.
         const promoTitle = typeof input.promo_title === 'string' ? input.promo_title.trim() : ''
         const promoServiceIds: number[] = Array.isArray(input.promo_service_ids) ? input.promo_service_ids.map(Number).filter(Boolean) : []
-        let receptionOnly = promoHasQuantities({ mindbody_service_ids: promoServiceIds })
+        const claimsPromo = !!promoTitle || promoServiceIds.length > 0
+        // Repeats in the promotion's ids, or in what is being booked under a promotion.
+        let receptionOnly =
+          promoHasQuantities({ mindbody_service_ids: promoServiceIds }) ||
+          (claimsPromo && promoHasQuantities({ mindbody_service_ids: Array.isArray(input.service_ids) ? input.service_ids : [] }))
         if (!receptionOnly && promoTitle) {
           const load = d.promotions ?? ((today: string) => loadActivePromotions(today))
           // A failed lookup must not block an ordinary promotion booking.
           const promos = await load(panamaDate(d.now)).catch(() => [] as PromoSuggestion[])
-          receptionOnly = promos.some(p => p.solo_recepcion && p.titulo.trim().toLowerCase() === promoTitle.toLowerCase())
+          // Accents, case and spacing are ignored: the model retypes the title.
+          receptionOnly = promos.some(p => p.solo_recepcion && normalize(p.titulo) === normalize(promoTitle))
         }
         if (receptionOnly) return { result: 'Esa promoción es para más de una persona y la reserva recepción: no la reserves, usa handoff con el resumen.', isError: true }
         const r = await d.mb.book({ clientId: d.conv.mindbody_client_id, sucursal: input.sucursal, date: input.date, time: input.time, serviceIds: input.service_ids, addonIds: Array.isArray(input.addon_ids) ? input.addon_ids : [], staffId: Number(input.staff_id) || undefined, people: input.people, origin: d.origin, clientName: d.conv.client_name ?? '', phone, promoTitle: typeof input.promo_title === 'string' ? input.promo_title : '', promoServiceIds })

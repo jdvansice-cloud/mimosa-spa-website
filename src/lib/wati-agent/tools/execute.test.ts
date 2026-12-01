@@ -285,6 +285,28 @@ describe('suggestions, addons, therapists and menu links', () => {
     expect(d.promotions).not.toHaveBeenCalled()
   })
 
+  it('book refuses a reception-only promotion whose title differs only by accents or case', async () => {
+    const d = deps({
+      promotions: vi.fn(async () => [{ id: 'p3', titulo: 'Escápate para Dos', precio: 140, precio_original: 158, minutos: 60, servicios: [49], cantidades: [2], incluye: [], duracion_total: 60, valido_hasta: '2026-12-31', solo_recepcion: true }]),
+      mb: { book: vi.fn(async () => ({ appointmentIds: [1], therapist: 'Ana' })), listServices: vi.fn(async () => []) },
+    })
+    const r = await executeTool('book', { sucursal: 'cde', date: '2026-12-06', time: '10:00', service_ids: [49], addon_ids: [], staff_id: 0, people: 2, promo_title: 'ESCAPATE  PARA DOS', promo_service_ids: [49], customer_confirmation: 'si, confirmo' }, d)
+    expect(r.isError).toBe(true)
+    expect(r.result).toContain('handoff')
+    expect(d.mb.book).not.toHaveBeenCalled()
+  })
+
+  it('book refuses repeated service_ids when a promotion is claimed', async () => {
+    const d = deps({
+      promotions: vi.fn(async () => []),
+      mb: { book: vi.fn(async () => ({ appointmentIds: [1], therapist: 'Ana' })), listServices: vi.fn(async () => []) },
+    })
+    const r = await executeTool('book', { sucursal: 'cde', date: '2026-12-06', time: '10:00', service_ids: [49, 49], addon_ids: [], staff_id: 0, people: 1, promo_title: 'Una promo para dos', promo_service_ids: [49], customer_confirmation: 'si, confirmo' }, d)
+    expect(r.isError).toBe(true)
+    expect(r.result).toContain('handoff')
+    expect(d.mb.book).not.toHaveBeenCalled()
+  })
+
   it('book still books a one-of-each promotion when the promotions lookup fails', async () => {
     const d = deps({
       promotions: vi.fn(async () => { throw new Error('supabase down') }),

@@ -1053,6 +1053,9 @@ export default function AdminPromotionsPage() {
                   {' | '}
                   <span className="font-medium">Duración: </span>
                   {formData.duration_minutes} min
+                  {promoHasQuantities(formData) && (
+                    <span className="text-warm-gray-500"> (cada tratamiento cuenta una vez: se atienden al mismo tiempo)</span>
+                  )}
                 </div>
                 {promoHasQuantities(formData) && (
                   <p className="mt-2 text-sm text-amber-800 bg-amber-50 border border-amber-200 rounded-lg px-3 py-2">
