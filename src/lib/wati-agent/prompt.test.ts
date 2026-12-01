@@ -43,6 +43,13 @@ describe('buildSystem', () => {
     expect(t).toContain('No preguntes por extras')
   })
 
+  it('tells Camila to hand reception-only promotions to a person', () => {
+    const t = (blocks[0] as any).text
+    expect(t).toContain('solo_recepcion')
+    expect(t).toContain('SOLO RECEPCIÓN')
+    expect(t).toContain('promoción para más de una persona')
+  })
+
   it('states the tightened voice rules in the stable block', () => {
     const t = (blocks[0] as any).text
     expect(t).toContain('≤ 2 líneas cortas')

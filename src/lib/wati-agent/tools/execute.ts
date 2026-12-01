@@ -1,5 +1,6 @@
 import { BUSINESS, menuLink, type BusinessOverrides } from '../config/business'
-import { loadActivePromotions, type PromoSuggestion } from '../promotions'
+import { formatPromoTreatment, loadActivePromotions, type PromoSuggestion } from '../promotions'
+import { promoHasQuantities } from '@/lib/promotions/quantities'
 import { getKnowledge, findTreatment, TOPIC_KEYS, type Knowledge, type TopicKey } from '../knowledge'
 import { requireConfirmation } from './validate'
 import { performHandoff } from '../handoff'
@@ -68,8 +69,10 @@ export async function executeTool(name: string, input: any, d: ToolDeps): Promis
           precio_original: p.precio_original,
           minutos: p.duracion_total || p.minutos,
           servicios: p.servicios,
-          incluye: (p.incluye ?? []).map(t => t.nombre),
+          incluye: (p.incluye ?? []).map(formatPromoTreatment),
           valido_hasta: p.valido_hasta,
+          // true = for more than one person: quote it, then handoff (never book)
+          solo_recepcion: !!p.solo_recepcion,
         }))
         return { result: json({ promociones, mas_pedidos }), convPatch: sucursalPatch(input, d.conv.sucursal) }
       }
@@ -123,7 +126,19 @@ export async function executeTool(name: string, input: any, d: ToolDeps): Promis
       case 'book': {
         const err = requireConfirmation(input, d.recentInbound); if (err) return { result: err, isError: true }
         if (!d.conv.mindbody_client_id) return { result: 'Primero identifica al cliente con find_client o create_client.', isError: true }
-        const r = await d.mb.book({ clientId: d.conv.mindbody_client_id, sucursal: input.sucursal, date: input.date, time: input.time, serviceIds: input.service_ids, addonIds: Array.isArray(input.addon_ids) ? input.addon_ids : [], staffId: Number(input.staff_id) || undefined, people: input.people, origin: d.origin, clientName: d.conv.client_name ?? '', phone, promoTitle: typeof input.promo_title === 'string' ? input.promo_title : '', promoServiceIds: Array.isArray(input.promo_service_ids) ? input.promo_service_ids.map(Number).filter(Boolean) : [] })
+        // Backstop for the prompt rule: a promotion with more than one of the same
+        // treatment is for several people and is booked by reception, never here.
+        const promoTitle = typeof input.promo_title === 'string' ? input.promo_title.trim() : ''
+        const promoServiceIds: number[] = Array.isArray(input.promo_service_ids) ? input.promo_service_ids.map(Number).filter(Boolean) : []
+        let receptionOnly = promoHasQuantities({ mindbody_service_ids: promoServiceIds })
+        if (!receptionOnly && promoTitle) {
+          const load = d.promotions ?? ((today: string) => loadActivePromotions(today))
+          // A failed lookup must not block an ordinary promotion booking.
+          const promos = await load(panamaDate(d.now)).catch(() => [] as PromoSuggestion[])
+          receptionOnly = promos.some(p => p.solo_recepcion && p.titulo.trim().toLowerCase() === promoTitle.toLowerCase())
+        }
+        if (receptionOnly) return { result: 'Esa promoción es para más de una persona y la reserva recepción: no la reserves, usa handoff con el resumen.', isError: true }
+        const r = await d.mb.book({ clientId: d.conv.mindbody_client_id, sucursal: input.sucursal, date: input.date, time: input.time, serviceIds: input.service_ids, addonIds: Array.isArray(input.addon_ids) ? input.addon_ids : [], staffId: Number(input.staff_id) || undefined, people: input.people, origin: d.origin, clientName: d.conv.client_name ?? '', phone, promoTitle: typeof input.promo_title === 'string' ? input.promo_title : '', promoServiceIds })
         return { result: json(r), convPatch: { sucursal: input.sucursal } }
       }
       case 'list_my_appointments': { if (!d.conv.mindbody_client_id) return { result: 'Cliente no identificado; usa find_client.' }; return { result: json(await d.mb.upcoming(d.conv.mindbody_client_id)) } }

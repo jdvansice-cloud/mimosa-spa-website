@@ -1,5 +1,5 @@
 import { describe, it, expect, vi } from 'vitest'
-import { loadActivePromotions, mapPromotion } from './promotions'
+import { formatPromoTreatment, loadActivePromotions, mapPromotion } from './promotions'
 
 const TREATMENTS = [
   { mindbody_service_id: 49, service_name: 'Mimosa Relax 60', duration: 60 },
@@ -23,7 +23,7 @@ describe('promotions loader', () => {
   it('maps a row to the Spanish shape', () => {
     expect(
       mapPromotion({ id: 'p1', title_es: 'Promo 2x1', price: 99, original_price: 150, duration_minutes: 90, mindbody_service_ids: [10, 12], valid_until: '2026-09-30' }),
-    ).toEqual({ id: 'p1', titulo: 'Promo 2x1', precio: 99, precio_original: 150, minutos: 90, servicios: [10, 12], incluye: [], duracion_total: 90, valido_hasta: '2026-09-30' })
+    ).toEqual({ id: 'p1', titulo: 'Promo 2x1', precio: 99, precio_original: 150, minutos: 90, servicios: [10, 12], cantidades: [1, 1], incluye: [], duracion_total: 90, valido_hasta: '2026-09-30', solo_recepcion: false })
   })
 
   it('filters by active + valid_until and caps at 4', async () => {
@@ -67,6 +67,27 @@ describe('promotions loader', () => {
     const [promo] = await loadActivePromotions('2026-09-05', sb)
     expect(promo.incluye).toEqual([])
     expect(promo.duracion_total).toBe(45)
+  })
+
+  it('marks a promotion with repeated treatments as reception-only', async () => {
+    const sb = fakeSb([
+      { id: 'p4', title_es: 'Escape para Dos', price: 199, duration_minutes: 80, mindbody_service_ids: [49, 49, 174, 174], valid_until: '2026-12-31' },
+    ])
+    const [promo] = await loadActivePromotions('2026-12-01', sb)
+    expect(promo.solo_recepcion).toBe(true)
+    expect(promo.servicios).toEqual([49, 174])
+    expect(sb.q.in).toHaveBeenCalledWith('mindbody_service_id', [49, 174])
+    expect(promo.incluye).toEqual([
+      { id: 49, nombre: 'Mimosa Relax 60', minutos: 60, cantidad: 2 },
+      { id: 174, nombre: 'Exfoliación Corporal', minutos: 20, cantidad: 2 },
+    ])
+    // Each treatment counts once: the two people are treated at the same time.
+    expect(promo.duracion_total).toBe(80)
+  })
+
+  it('formats a treatment with its quantity only when there is more than one', () => {
+    expect(formatPromoTreatment({ id: 49, nombre: 'Mimosa Relax 60', minutos: 60, cantidad: 2 })).toBe('2× Mimosa Relax 60')
+    expect(formatPromoTreatment({ id: 49, nombre: 'Mimosa Relax 60', minutos: 60, cantidad: 1 })).toBe('Mimosa Relax 60')
   })
 
   it('throws with context when supabase errors', async () => {
