@@ -5,7 +5,7 @@ import Link from 'next/link'
 import { useRouter } from 'next/navigation'
 import { AnimatePresence, motion } from 'framer-motion'
 import { X, Calendar, Gift, Trash2, ShoppingBag, Plus } from 'lucide-react'
-import { GIFT_CARDS_PATH } from '@/lib/nav'
+import { GIFT_SHOP_PATH } from '@/lib/nav'
 import { bagDisplayTotals, selectBagCount, useBagStore } from '@/lib/bag/store'
 
 const money = (cents: number) => `$${(cents / 100).toFixed(2)}`
@@ -116,7 +116,7 @@ export function BagDrawer({ locale }: { locale: string }) {
                   <p className="mb-6">{en ? 'Your bag is empty.' : 'Tu bolsa está vacía.'}</p>
                   <div className="flex flex-col items-center gap-3">
                     <Link
-                      href={`/${locale}${GIFT_CARDS_PATH}`}
+                      href={`/${locale}${GIFT_SHOP_PATH}`}
                       onClick={closeBag}
                       className="inline-flex min-h-[44px] items-center gap-2 rounded-lg bg-gold px-5 py-2.5 text-sm font-semibold text-dark hover:bg-gold-600"
                     >
@@ -230,7 +230,7 @@ export function BagDrawer({ locale }: { locale: string }) {
                     </Link>
                   )}
                   <Link
-                    href={`/${locale}${GIFT_CARDS_PATH}`}
+                    href={`/${locale}${GIFT_SHOP_PATH}`}
                     onClick={closeBag}
                     className="inline-flex items-center gap-1.5 text-xs font-medium text-gold-700 hover:underline"
                   >
