@@ -1,10 +1,19 @@
 import { createClient, type SupabaseClient } from '@supabase/supabase-js'
+import { collapseServiceIds, promoHasQuantities } from '@/lib/promotions/quantities'
 
 /** One treatment included in a promotion, named as the customer hears it. */
 export interface PromoTreatment {
   id: number
   nombre: string
   minutos: number
+  /** How many of this treatment the promo includes (1 unless it is for several people). */
+  cantidad: number
+}
+
+/** "2× Mimosa Relax 60" — quantity prefix only when it's more than one. */
+export function formatPromoTreatment(t: Partial<PromoTreatment> & { nombre: string }): string {
+  const cantidad = Number(t.cantidad ?? 1)
+  return cantidad > 1 ? `${cantidad}× ${t.nombre}` : t.nombre
 }
 
 /** A promotion as Camila offers it: Spanish keys, ready to hand to the model. */
@@ -14,12 +23,24 @@ export interface PromoSuggestion {
   precio: number
   precio_original: number | null
   minutos: number
+  /** The DISTINCT treatment ids, in the promo's own order. */
   servicios: number[]
+  /** How many of each treatment, parallel to `servicios` (quantity is repetition in the row). */
+  cantidades: number[]
   /** The treatments the promo bundles, in the promo's own order. */
   incluye: PromoTreatment[]
-  /** Sum of the included minutes; falls back to `duration_minutes` when unresolved. */
+  /**
+   * Sum of the included minutes, each treatment counted once (copies are for
+   * different people, treated at the same time); falls back to
+   * `duration_minutes` when unresolved.
+   */
   duracion_total: number
   valido_hasta: string | null
+  /**
+   * True when the promo includes more than one of the same treatment: it is
+   * for more than one person, so Camila quotes it but reception books it.
+   */
+  solo_recepcion: boolean
 }
 
 export const MAX_PROMOS = 4
@@ -37,16 +58,19 @@ interface PromotionRow {
 
 export function mapPromotion(row: PromotionRow): PromoSuggestion {
   const minutos = Number(row.duration_minutes ?? 0)
+  const lines = collapseServiceIds(row.mindbody_service_ids)
   return {
     id: row.id == null ? '' : String(row.id),
     titulo: row.title_es ?? row.title ?? '',
     precio: Number(row.price ?? 0),
     precio_original: row.original_price == null ? null : Number(row.original_price),
     minutos,
-    servicios: (row.mindbody_service_ids ?? []).map(Number).filter(n => Number.isFinite(n)),
+    servicios: lines.map(l => l.id),
+    cantidades: lines.map(l => l.qty),
     incluye: [],
     duracion_total: minutos,
     valido_hasta: row.valid_until ?? null,
+    solo_recepcion: promoHasQuantities(row),
   }
 }
 
@@ -66,7 +90,7 @@ export async function resolvePromoTreatments(
   const ids = [...new Set(promos.flatMap(p => p.servicios))]
   if (!ids.length) return promos
 
-  const byId = new Map<number, PromoTreatment>()
+  const byId = new Map<number, Omit<PromoTreatment, 'cantidad'>>()
   const { data, error } = await client
     .from('treatment_settings')
     .select('mindbody_service_id, service_name, duration')
@@ -88,7 +112,10 @@ export async function resolvePromoTreatments(
   }
 
   return promos.map(p => {
-    const incluye = p.servicios.map(id => byId.get(id)).filter((t): t is PromoTreatment => !!t)
+    const incluye = p.servicios.flatMap((id, n): PromoTreatment[] => {
+      const t = byId.get(id)
+      return t ? [{ ...t, cantidad: p.cantidades?.[n] ?? 1 }] : []
+    })
     const suma = incluye.reduce((s, t) => s + t.minutos, 0)
     return { ...p, incluye, duracion_total: suma || p.minutos }
   })

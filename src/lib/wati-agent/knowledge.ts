@@ -1,5 +1,5 @@
 import { createClient, type SupabaseClient } from '@supabase/supabase-js'
-import { loadActivePromotions, type PromoSuggestion } from './promotions'
+import { formatPromoTreatment, loadActivePromotions, type PromoSuggestion } from './promotions'
 import { BUSINESS } from './config/business'
 import { panamaDate } from './hours'
 import { getServerSettings, aggregateRating, DEFAULT_SETTINGS, type ServerSiteSettings } from '@/lib/settings'
@@ -274,8 +274,10 @@ function buildCatalogText(args: {
               const antes = p.precio_original ? ` (antes $${money(p.precio_original)})` : ''
               const total = p.duracion_total || p.minutos
               const min = total ? ` · ${total} min` : ''
-              const incluye = p.incluye?.length ? ` — incluye: ${p.incluye.map(t => t.nombre).join(' + ')}` : ''
-              return `- ${p.titulo} · $${money(p.precio)}${antes}${min}${incluye}`
+              const incluye = p.incluye?.length ? ` — incluye: ${p.incluye.map(formatPromoTreatment).join(' + ')}` : ''
+              // More than one of the same treatment = for several people: Camila quotes it, reception books it.
+              const recepcion = p.solo_recepcion ? ' — SOLO RECEPCIÓN' : ''
+              return `- ${p.titulo} · $${money(p.precio)}${antes}${min}${incluye}${recepcion}`
             })
             .join('\n')
         : '(ninguna activa)'

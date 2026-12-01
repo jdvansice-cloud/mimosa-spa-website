@@ -217,6 +217,7 @@ describe('suggestions, addons, therapists and menu links', () => {
     expect(out.promociones[0].id).toBe('p1')
     expect(out.promociones[0].incluye).toEqual(['Mimosa Relax - 60 min', 'Extra Piedras Calientes'])
     expect(out.promociones[0].servicios).toEqual([10, 12])
+    expect(out.promociones[0].solo_recepcion).toBe(false)
     expect(out.promociones[0].minutos).toBe(90)
     expect(out.mas_pedidos).toEqual([{ id: 10, nombre: 'Mimosa Relax - 60 min', minutos: 60, precio: 75 }])
   })
@@ -250,6 +251,50 @@ describe('suggestions, addons, therapists and menu links', () => {
     expect(r.result).toBe('https://www.mimosaretreat.com/es/menu/faciales')
   })
 
+  it('get_suggestions passes solo_recepcion and quantities through', async () => {
+    const d = deps({
+      promotions: vi.fn(async () => [{ id: 'p2', titulo: 'Escape para Dos', precio: 140, precio_original: 158, minutos: 60, servicios: [49], cantidades: [2], incluye: [{ id: 49, nombre: 'Mimosa Relax 60', minutos: 60, cantidad: 2 }], duracion_total: 60, valido_hasta: '2026-12-31', solo_recepcion: true }]),
+      mb: { bestSellers: vi.fn(async () => []) },
+    })
+    const out = JSON.parse((await executeTool('get_suggestions', { sucursal: 'cde' }, d)).result)
+    expect(out.promociones[0].solo_recepcion).toBe(true)
+    expect(out.promociones[0].incluye).toEqual(['2× Mimosa Relax 60'])
+    expect(out.promociones[0].servicios).toEqual([49])
+  })
+
+  it('book refuses a reception-only promotion', async () => {
+    const d = deps({
+      promotions: vi.fn(async () => [{ id: 'p2', titulo: 'Escape para Dos', precio: 140, precio_original: 158, minutos: 60, servicios: [49], cantidades: [2], incluye: [{ id: 49, nombre: 'Mimosa Relax 60', minutos: 60, cantidad: 2 }], duracion_total: 60, valido_hasta: '2026-12-31', solo_recepcion: true }]),
+      mb: { book: vi.fn(async () => ({ appointmentIds: [1], therapist: 'Ana' })), listServices: vi.fn(async () => []) },
+    })
+    const r = await executeTool('book', { sucursal: 'cde', date: '2026-12-06', time: '10:00', service_ids: [49], addon_ids: [], staff_id: 0, people: 2, promo_title: ' escape para dos ', promo_service_ids: [49], customer_confirmation: 'si, confirmo' }, d)
+    expect(r.isError).toBe(true)
+    expect(r.result).toContain('handoff')
+    expect(d.mb.book).not.toHaveBeenCalled()
+  })
+
+  it('book refuses repeated promo_service_ids', async () => {
+    const d = deps({
+      promotions: vi.fn(async () => []),
+      mb: { book: vi.fn(async () => ({ appointmentIds: [1], therapist: 'Ana' })), listServices: vi.fn(async () => []) },
+    })
+    const r = await executeTool('book', { sucursal: 'cde', date: '2026-12-06', time: '10:00', service_ids: [49, 49], addon_ids: [], staff_id: 0, people: 1, promo_title: 'Lo que sea', promo_service_ids: [49, 49], customer_confirmation: 'si, confirmo' }, d)
+    expect(r.isError).toBe(true)
+    expect(r.result).toContain('handoff')
+    expect(d.mb.book).not.toHaveBeenCalled()
+    expect(d.promotions).not.toHaveBeenCalled()
+  })
+
+  it('book still books a one-of-each promotion when the promotions lookup fails', async () => {
+    const d = deps({
+      promotions: vi.fn(async () => { throw new Error('supabase down') }),
+      mb: { book: vi.fn(async () => ({ appointmentIds: [1, 2], therapist: 'Lucía' })), listServices: vi.fn(async () => []) },
+    })
+    const r = await executeTool('book', { sucursal: 'cde', date: '2026-12-06', time: '10:00', service_ids: [49, 170], addon_ids: [], staff_id: 0, people: 1, promo_title: 'Escape Mimosa', promo_service_ids: [49, 170], customer_confirmation: 'si, confirmo' }, d)
+    expect(r.isError).toBeUndefined()
+    expect(d.mb.book).toHaveBeenCalled()
+  })
+
   it('book passes add-ons and the requested therapist through', async () => {
     const d = deps({
       recentInbound: ['si, confirmo'],
@@ -262,6 +307,7 @@ describe('suggestions, addons, therapists and menu links', () => {
   it('book passes the chosen promotion through to the adapter', async () => {
     const d = deps({
       conv: { phone: '507', sucursal: 'cde', mindbody_client_id: 'C1', client_name: 'Ana' },
+      promotions: vi.fn(async () => [{ id: 'p1', titulo: 'Escape Mimosa', precio: 129, precio_original: null, minutos: 100, servicios: [49, 170], cantidades: [1, 1], incluye: [], duracion_total: 100, valido_hasta: '2026-09-30', solo_recepcion: false }]),
       mb: { book: vi.fn(async () => ({ appointmentIds: [1, 2], therapist: 'Lucía' })), listServices: vi.fn(async () => []) },
     })
     await executeTool('book', { sucursal: 'cde', date: '2026-09-06', time: '10:00', service_ids: [49, 170], addon_ids: [], staff_id: 0, people: 1, promo_title: 'Escape Mimosa', promo_service_ids: [49, 170], customer_confirmation: 'si, confirmo' }, d)

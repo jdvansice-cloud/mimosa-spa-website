@@ -45,12 +45,14 @@ const deps = (over: Record<string, unknown> = {}) => ({
       precio_original: 150,
       minutos: 90,
       servicios: [10, 12],
+      cantidades: [1, 1],
       incluye: [
-        { id: 10, nombre: 'Masaje Mimosa Relax', minutos: 60 },
-        { id: 12, nombre: 'Liberador de Tensión', minutos: 30 },
+        { id: 10, nombre: 'Masaje Mimosa Relax', minutos: 60, cantidad: 1 },
+        { id: 12, nombre: 'Liberador de Tensión', minutos: 30, cantidad: 1 },
       ],
       duracion_total: 90,
       valido_hasta: '2026-09-30',
+      solo_recepcion: false,
     },
   ],
   settings: async () => ({ ...DEFAULT_SETTINGS, phone_costa_del_este: '398-5295', phone_san_francisco: '300-1111' }),
@@ -97,6 +99,29 @@ describe('buildKnowledge', () => {
     expect(k.catalogText).toContain('## Ofertas de página')
     expect(k.catalogText).toContain('Ritual para Dos · $190 (por pareja)')
     expect(k.catalogText).toContain('Plan Esencial · $69 (al mes)')
+  })
+
+  it('shows quantities and flags a promotion that only reception can book', async () => {
+    const k = await buildKnowledge(deps({
+      promotions: async () => [
+        {
+          id: 'p2',
+          titulo: 'Escape para Dos',
+          precio: 140,
+          precio_original: 150,
+          minutos: 60,
+          servicios: [10],
+          cantidades: [2],
+          incluye: [{ id: 10, nombre: 'Masaje Mimosa Relax', minutos: 60, cantidad: 2 }],
+          duracion_total: 60,
+          valido_hasta: '2026-12-31',
+          solo_recepcion: true,
+        },
+      ],
+    }))
+    expect(k.catalogText).toContain(
+      '- Escape para Dos · $140 (antes $150) · 60 min — incluye: 2× Masaje Mimosa Relax — SOLO RECEPCIÓN',
+    )
   })
 
   it('carries hours, phones and the google rating in Datos', async () => {
