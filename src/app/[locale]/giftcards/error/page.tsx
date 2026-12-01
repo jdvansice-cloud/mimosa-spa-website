@@ -17,8 +17,8 @@ export default async function GiftErrorPage({
 
   const messages: Record<string, { es: string; en: string }> = {
     declined: {
-      es: 'El pago no fue aprobado. Puedes intentar de nuevo con otra tarjeta o con Yappy.',
-      en: 'The payment was not approved. You can try again with another card or Yappy.',
+      es: 'El pago no fue aprobado. Puedes intentar de nuevo con otra tarjeta.',
+      en: 'The payment was not approved. You can try again with another card.',
     },
     invalid: {
       es: 'No pudimos verificar el pago. Si se te cobró, escríbenos por WhatsApp y lo resolvemos.',
