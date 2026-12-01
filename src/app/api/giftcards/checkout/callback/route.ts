@@ -44,15 +44,9 @@ export async function GET(request: NextRequest) {
     `${SITE_URL}/${locale}/giftcards/error?o=${orderRow!.order_number}&reason=${reason}`
   const graciasUrl = `${SITE_URL}/${locale}/giftcards/gracias?o=${orderRow.order_number}&k=${sig(orderRow.order_number)}`
 
-  // Already resolved (refresh / duplicate hit) → just show the outcome.
-  if (orderRow.status === 'paid' || orderRow.status === 'fulfilled') {
-    return NextResponse.redirect(graciasUrl, 303)
-  }
-  if (orderRow.status === 'refunded') {
-    return NextResponse.redirect(errorUrl('refunded'), 303)
-  }
-
-  // Validate the OrderHash before trusting anything.
+  // Validate the OrderHash before trusting anything, including the "already
+  // resolved" shortcut below: its signed thank-you link shows the card link, so
+  // an order number alone must never earn it.
   const valid = verifyTilopayHash({
     code: q.get('code'),
     description: q.get('description'),
@@ -68,6 +62,14 @@ export async function GET(request: NextRequest) {
   if (!valid) {
     console.error('Tilopay callback hash mismatch for', orderRow.order_number)
     return NextResponse.redirect(errorUrl('invalid'), 303)
+  }
+
+  // Already resolved (refresh / duplicate hit) → just show the outcome.
+  if (orderRow.status === 'paid' || orderRow.status === 'fulfilled') {
+    return NextResponse.redirect(graciasUrl, 303)
+  }
+  if (orderRow.status === 'refunded') {
+    return NextResponse.redirect(errorUrl('refunded'), 303)
   }
 
   const approved = q.get('code') === '1'

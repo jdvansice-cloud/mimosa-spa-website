@@ -43,14 +43,9 @@ export async function GET(request: NextRequest) {
   const graciasUrl =
     `${SITE_URL}/${locale}/checkout/gracias?o=${order.order_number}&k=${sig(order.order_number)}`
 
-  // Already resolved (refresh / duplicate) → show the outcome.
-  if (['captured', 'posted', 'invoiced', 'fulfilled', 'booked'].includes(order.status)) {
-    return NextResponse.redirect(graciasUrl, 303)
-  }
-  if (order.status === 'cancelled') {
-    return NextResponse.redirect(errorUrl(order.failure_code === 'slot_lost_voided' ? 'slot' : 'declined'), 303)
-  }
-
+  // Verify Tilopay's hash BEFORE anything else, including the "already resolved"
+  // shortcut below: its signed thank-you link shows the buyer's email and the
+  // gift card links, so an order number alone must never earn it.
   const tp = loaded.payments.find(p => p.kind === 'tilopay')
   if (!tp) {
     return NextResponse.redirect(errorUrl('invalid'), 303)
@@ -71,6 +66,14 @@ export async function GET(request: NextRequest) {
   if (!valid) {
     console.error('Checkout callback hash mismatch for', order.order_number)
     return NextResponse.redirect(errorUrl('invalid'), 303)
+  }
+
+  // Already resolved (refresh / duplicate) → show the outcome.
+  if (['captured', 'posted', 'invoiced', 'fulfilled', 'booked'].includes(order.status)) {
+    return NextResponse.redirect(graciasUrl, 303)
+  }
+  if (order.status === 'cancelled') {
+    return NextResponse.redirect(errorUrl(order.failure_code === 'slot_lost_voided' ? 'slot' : 'declined'), 303)
   }
 
   const approved = q.get('code') === '1'
