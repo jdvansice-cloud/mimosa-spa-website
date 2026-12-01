@@ -6,7 +6,7 @@ import { Calendar, Gift, Loader2, ShoppingBag, Tag, X } from 'lucide-react'
 import { bagDisplayTotals, useBagStore } from '@/lib/bag/store'
 import { bagGiftCardsToCheckout } from '@/lib/bag/checkoutPayload'
 import { track } from '@/lib/track'
-import { GIFT_CARDS_PATH } from '@/lib/nav'
+import { GIFT_SHOP_PATH } from '@/lib/nav'
 import { PhoneInput } from '@/components/shared/PhoneInput'
 
 const money = (cents: number) => `$${(cents / 100).toFixed(2)}`
@@ -363,7 +363,7 @@ export function CheckoutClient({ locale }: { locale: string }) {
           config.servicesEnabled ? (
             <Link href={`/${locale}/reservar`} className="btn-primary">{en ? 'Book now' : 'Reservar'}</Link>
           ) : (
-            <Link href={`/${locale}${GIFT_CARDS_PATH}`} className="btn-primary">{en ? 'Buy a gift card' : 'Comprar una gift card'}</Link>
+            <Link href={`/${locale}${GIFT_SHOP_PATH}`} className="btn-primary">{en ? 'Buy a gift card' : 'Comprar una gift card'}</Link>
           )
         }
       />
@@ -378,7 +378,7 @@ export function CheckoutClient({ locale }: { locale: string }) {
         title={en ? 'Your bag is empty' : 'Tu bolsa está vacía'}
         cta={
           <div className="flex flex-col items-center gap-3">
-            <Link href={`/${locale}${GIFT_CARDS_PATH}`} className="btn-primary">{en ? 'Buy a gift card' : 'Comprar una gift card'}</Link>
+            <Link href={`/${locale}${GIFT_SHOP_PATH}`} className="btn-primary">{en ? 'Buy a gift card' : 'Comprar una gift card'}</Link>
             {config.servicesEnabled && (
               <Link href={`/${locale}/reservar`} className="inline-flex min-h-[44px] items-center text-sm font-medium text-gold-700 hover:underline">
                 {en ? 'Book a service' : 'Reservar un servicio'}

@@ -16,6 +16,10 @@ export const FEATURES = {
 // online shop goes live (single-line change picked up by Header/Footer/tiles).
 export const GIFT_CARDS_PATH = '/menu/giftcards'
 
+// The online gift card shop itself. Bag and checkout links always go here: the
+// bag only exists once the shop is on, whatever the nav entries above point at.
+export const GIFT_SHOP_PATH = '/giftcards'
+
 export interface PublicRoute {
   /** Locale-relative path ('' = homepage) */
   path: string
