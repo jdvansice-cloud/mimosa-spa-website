@@ -1,11 +1,18 @@
 'use client'
 
 import { useState, useEffect, useCallback, useRef } from 'react'
-import { Plus, Edit, Trash2, Search, Loader2, RefreshCw, Check, X, Download, Tag, ChevronDown, ChevronUp, Upload, Image as ImageIcon } from 'lucide-react'
+import { Plus, Minus, Edit, Trash2, Search, Loader2, RefreshCw, Check, X, Download, Tag, ChevronDown, ChevronUp, Upload, Image as ImageIcon } from 'lucide-react'
 import Image from 'next/image'
 import { Button, Card, Modal } from '@/components/ui'
 import { AdminTable, CardField, StatusPill, type AdminColumn } from '@/components/admin/AdminTable'
 import { cn } from '@/lib/utils'
+import {
+  MAX_PROMO_QTY,
+  collapseServiceIds,
+  promoHasQuantities,
+  promoTotals,
+  setServiceQuantity,
+} from '@/lib/promotions/quantities'
 import type { Promotion } from '@/types'
 
 interface MindbodyService {
@@ -231,14 +238,10 @@ export default function AdminPromotionsPage() {
     return () => document.removeEventListener('mousedown', handleClickOutside)
   }, [])
 
-  // Calculate totals from selected services
-  const calculateTotals = (serviceIds: number[]) => {
-    const selectedServices = mindbodyServices.filter(s => serviceIds.includes(s.Id))
-    const totalPrice = selectedServices.reduce((sum, s) => sum + s.Price, 0)
-    const totalDuration = selectedServices.reduce((sum, s) => sum + s.Duration, 0)
-    const serviceNames = selectedServices.map(s => s.Name)
-    return { totalPrice, totalDuration, serviceNames }
-  }
+  // Calculate totals from selected services. A service id may appear more
+  // than once (quantity is repetition): price counts every copy, duration
+  // counts each treatment once — see src/lib/promotions/quantities.ts.
+  const calculateTotals = (serviceIds: number[]) => promoTotals(serviceIds, mindbodyServices)
 
   // Calculate promotional price based on discount
   const calculatePromoPrice = (subtotal: number, discountType: 'Percent' | 'Amount' | null, discountAmount: number | null): number => {
@@ -268,7 +271,9 @@ export default function AdminPromotionsPage() {
     for (const applicable of applicableItems) {
       // Find service where ProductId matches the applicable item's Id
       const matchedService = mindbodyServices.find(s => s.ProductId === applicable.Id)
-      if (matchedService) {
+      // The import brings ONE of each treatment; extras are added by hand
+      // with the quantity buttons.
+      if (matchedService && !matchedServiceIds.includes(matchedService.Id)) {
         matchedServiceIds.push(matchedService.Id)
         matchedServiceNames.push(matchedService.Name)
       }
@@ -342,12 +347,13 @@ export default function AdminPromotionsPage() {
     s.Category.toLowerCase().includes(serviceSearch.toLowerCase())
   )
 
-  // Handle service selection toggle
-  const toggleService = (serviceId: number) => {
+  // Set how many of a service the promotion includes (0 removes it) and
+  // recalculate everything that depends on the selection. `next` receives the
+  // current quantity, so quick repeated clicks never work from a stale count.
+  const changeQuantity = (serviceId: number, next: (current: number) => number) => {
     setFormData(prev => {
-      const newIds = prev.mindbody_service_ids.includes(serviceId)
-        ? prev.mindbody_service_ids.filter(id => id !== serviceId)
-        : [...prev.mindbody_service_ids, serviceId]
+      const current = prev.mindbody_service_ids.filter(id => id === serviceId).length
+      const newIds = setServiceQuantity(prev.mindbody_service_ids, serviceId, next(current))
 
       const { totalPrice, totalDuration, serviceNames } = calculateTotals(newIds)
       const promoPrice = calculatePromoPrice(totalPrice, prev.discount_type, prev.discount_amount)
@@ -364,6 +370,11 @@ export default function AdminPromotionsPage() {
         description_es: prev.description_es || serviceNames.join(' + '),
       }
     })
+  }
+
+  // Handle service selection toggle (list rows): in at one, or out entirely
+  const toggleService = (serviceId: number) => {
+    changeQuantity(serviceId, current => (current > 0 ? 0 : 1))
   }
 
   // Handle discount type change
@@ -597,7 +608,8 @@ export default function AdminPromotionsPage() {
       key: 'services',
       header: 'Servicios',
       cellClassName: 'text-warm-gray-500 text-sm',
-      render: p => `${p.mindbody_service_ids?.length || 0} servicios`,
+      render: p =>
+        `${p.mindbody_service_ids?.length || 0} servicios${promoHasQuantities(p) ? ' · solo WhatsApp' : ''}`,
     },
     {
       key: 'valid',
@@ -633,7 +645,10 @@ export default function AdminPromotionsPage() {
           )}
         </p>
         <dl className="mt-3 space-y-1">
-          <CardField label="Servicios">{p.mindbody_service_ids?.length || 0}</CardField>
+          <CardField label="Servicios">
+            {p.mindbody_service_ids?.length || 0}
+            {promoHasQuantities(p) ? ' · solo WhatsApp' : ''}
+          </CardField>
           <CardField label="Válida hasta">{p.valid_until || '—'}</CardField>
         </dl>
         <div className="mt-3">{rowActions(p)}</div>
@@ -991,18 +1006,40 @@ export default function AdminPromotionsPage() {
             {formData.mindbody_service_ids.length > 0 && (
               <div className="mb-3 p-3 bg-gold/10 rounded-lg">
                 <div className="flex flex-wrap gap-2 mb-2">
-                  {formData.mindbody_service_ids.map(id => {
+                  {collapseServiceIds(formData.mindbody_service_ids).map(({ id, qty }) => {
                     const service = mindbodyServices.find(s => s.Id === id)
                     return service ? (
                       <span
                         key={id}
-                        className="inline-flex items-center gap-1 px-2 py-1 bg-gold/20 text-dark text-sm rounded-full"
+                        className="inline-flex items-center gap-1 pl-3 pr-1 py-1 bg-gold/20 text-dark text-sm rounded-full"
                       >
-                        {service.Name}
+                        <span className="mr-1">{service.Name}</span>
+                        {/* Quantity: more than one of the same treatment (e.g. a promotion for two) */}
                         <button
                           type="button"
-                          onClick={() => toggleService(id)}
-                          className="hover:text-red-600"
+                          onClick={() => changeQuantity(id, current => current - 1)}
+                          className="h-7 w-7 inline-flex items-center justify-center rounded-full bg-white/70 hover:bg-white transition-colors"
+                          aria-label={`Quitar uno de ${service.Name}`}
+                        >
+                          <Minus className="w-3 h-3" />
+                        </button>
+                        <span className="min-w-5 text-center font-semibold tabular-nums" aria-live="polite">
+                          {qty}
+                        </span>
+                        <button
+                          type="button"
+                          onClick={() => changeQuantity(id, current => current + 1)}
+                          disabled={qty >= MAX_PROMO_QTY}
+                          className="h-7 w-7 inline-flex items-center justify-center rounded-full bg-white/70 hover:bg-white transition-colors disabled:opacity-40 disabled:cursor-not-allowed"
+                          aria-label={`Agregar otro ${service.Name}`}
+                        >
+                          <Plus className="w-3 h-3" />
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => changeQuantity(id, () => 0)}
+                          className="h-7 w-7 inline-flex items-center justify-center rounded-full hover:text-red-600"
+                          aria-label={`Quitar ${service.Name}`}
                         >
                           <X className="w-3 h-3" />
                         </button>
@@ -1017,6 +1054,12 @@ export default function AdminPromotionsPage() {
                   <span className="font-medium">Duración: </span>
                   {formData.duration_minutes} min
                 </div>
+                {promoHasQuantities(formData) && (
+                  <p className="mt-2 text-sm text-amber-800 bg-amber-50 border border-amber-200 rounded-lg px-3 py-2">
+                    Esta promoción incluye más de uno del mismo tratamiento: se mostrará en la página,
+                    pero no se podrá reservar en línea. El botón llevará al cliente a WhatsApp.
+                  </p>
+                )}
               </div>
             )}
 
@@ -1045,7 +1088,8 @@ export default function AdminPromotionsPage() {
                 </div>
               ) : (
                 filteredServices.map(service => {
-                  const isSelected = formData.mindbody_service_ids.includes(service.Id)
+                  const selectedQty = formData.mindbody_service_ids.filter(id => id === service.Id).length
+                  const isSelected = selectedQty > 0
                   return (
                     <button
                       key={service.Id}
@@ -1062,7 +1106,14 @@ export default function AdminPromotionsPage() {
                           {service.Category} | ${service.Price} | {service.Duration} min
                         </p>
                       </div>
-                      {isSelected && <Check className="w-5 h-5 text-gold" />}
+                      {isSelected && (
+                        <span className="flex items-center gap-1 text-gold flex-shrink-0">
+                          {selectedQty > 1 && (
+                            <span className="text-sm font-semibold tabular-nums">×{selectedQty}</span>
+                          )}
+                          <Check className="w-5 h-5" />
+                        </span>
+                      )}
                     </button>
                   )
                 })
@@ -1159,7 +1210,11 @@ export default function AdminPromotionsPage() {
                 readOnly
                 placeholder="Auto-calculado"
               />
-              <p className="text-xs text-warm-gray-500 mt-1">Calculado automáticamente desde servicios</p>
+              <p className="text-xs text-warm-gray-500 mt-1">
+                {promoHasQuantities(formData)
+                  ? 'Cada tratamiento cuenta una vez: se atienden al mismo tiempo.'
+                  : 'Calculado automáticamente desde servicios'}
+              </p>
             </div>
           </div>
 
