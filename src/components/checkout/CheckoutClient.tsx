@@ -7,6 +7,7 @@ import { bagDisplayTotals, useBagStore } from '@/lib/bag/store'
 import { bagGiftCardsToCheckout } from '@/lib/bag/checkoutPayload'
 import { track } from '@/lib/track'
 import { GIFT_SHOP_PATH } from '@/lib/nav'
+import { readBuyerDraft, writeBuyerDraft } from '@/lib/bag/buyerDraft'
 import { PhoneInput } from '@/components/shared/PhoneInput'
 
 const money = (cents: number) => `$${(cents / 100).toFixed(2)}`
@@ -60,6 +61,25 @@ export function CheckoutClient({ locale }: { locale: string }) {
   const [slotLost, setSlotLost] = useState(false)
 
   useEffect(() => setMounted(true), [])
+
+  // Buyer details survive the trip to Tilopay and back: a declined card returns
+  // here through "Intentar de nuevo" and must not ask for everything again.
+  const [buyerRestored, setBuyerRestored] = useState(false)
+  useEffect(() => {
+    if (!mounted || buyerRestored) return
+    const draft = readBuyerDraft()
+    if (draft) {
+      setBuyerName(prev => prev || draft.name)
+      setBuyerEmail(prev => prev || draft.email)
+      setBuyerPhone(prev => prev || draft.phone)
+      if (draft.marketingOptIn) setMarketingOptIn(true)
+    }
+    setBuyerRestored(true)
+  }, [mounted, buyerRestored])
+  useEffect(() => {
+    if (!buyerRestored) return // never overwrite the draft with the empty first render
+    writeBuyerDraft({ name: buyerName, email: buyerEmail, phone: buyerPhone, marketingOptIn })
+  }, [buyerRestored, buyerName, buyerEmail, buyerPhone, marketingOptIn])
 
   // Funnel top for the checkout step. Fired once the bag is hydrated so the
   // item counts are real (mount alone would report an empty bag).
@@ -162,14 +182,13 @@ export function CheckoutClient({ locale }: { locale: string }) {
         if (!c) return
         const first = c.FirstName ?? c.firstName ?? ''
         const last = c.LastName ?? c.lastName ?? ''
-        if (!buyerName && (first || last)) setBuyerName(`${first} ${last}`.trim())
+        if (first || last) setBuyerName(prev => prev || `${first} ${last}`.trim())
         const email = c.Email ?? c.email
-        if (!buyerEmail && email) setBuyerEmail(String(email))
+        if (email) setBuyerEmail(prev => prev || String(email))
         const phone = c.MobilePhone ?? c.mobilePhone ?? c.phone
-        if (!buyerPhone && phone) setBuyerPhone(String(phone).replace(/\D/g, ''))
+        if (phone) setBuyerPhone(prev => prev || String(phone).replace(/\D/g, ''))
       })
       .catch(() => {})
-    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [clientId])
 
   const totals = bagDisplayTotals({ session, giftCards })
