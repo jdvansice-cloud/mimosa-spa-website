@@ -190,7 +190,7 @@ export function giftCardChildRow(args: {
     gc_design_slug: string | null
     gc_face_value_cents?: number | null
   }
-  catalog: { kind: 'monetary' | 'experience'; treatment_names?: string[] | null } | undefined
+  catalog: { kind: 'monetary' | 'experience' } | undefined
   payment: { tilopay_tpt: string | null; tilopay_method: string | null }
   nowIso: string
 }): Record<string, unknown> {
@@ -222,8 +222,10 @@ export function giftCardChildRow(args: {
     mindbody_location_id: order.hasServices ? order.location_id : null,
     tilopay_tpt: payment.tilopay_tpt,
     tilopay_method: payment.tilopay_method,
-    gift_treatment_names: catalog?.treatment_names ?? null,
   }
+  // No gift_treatment_names here: that column lives on gift_cards, not gc_orders
+  // (fulfillOrder derives it from item_name for experiences). Writing it made
+  // PostgREST reject every child insert.
   // Omit when unset: inserting a column that doesn't exist yet (migration pending) would be rejected.
   if (typeof item.gc_face_value_cents === 'number') row.face_value_cents = item.gc_face_value_cents
   return row

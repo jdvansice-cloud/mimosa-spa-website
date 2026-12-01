@@ -97,10 +97,33 @@ describe('giftCardChildRow', () => {
     expect(giftCardChildRow(base)).toMatchObject({ order_number: 'MO-001234-G1', status: 'paid', item_kind: 'monetary', base_amount_cents: 5000, itbms_cents: 0, recipient_phone: '50760000000', delivery_email: false, delivery_whatsapp: true, scheduled_send_at: '2026-12-01T14:00:00.000Z', design_slug: 'navidad', mindbody_location_id: null, tilopay_tpt: 'TPT1' })
   })
   it('defaults: email when an email exists, self otherwise; experience kind + names; location with services', () => {
-    const e = giftCardChildRow({ ...base, item: { ...base.item, gc_recipient_email: 'm@x.co', gc_recipient_phone: null, gc_delivery_method: null }, catalog: { kind: 'experience', treatment_names: ['Relax'] }, order: { ...base.order, hasServices: true } })
-    expect(e).toMatchObject({ delivery_email: true, delivery_whatsapp: false, item_kind: 'experience', gift_treatment_names: ['Relax'], mindbody_location_id: 2 })
+    const e = giftCardChildRow({ ...base, item: { ...base.item, gc_recipient_email: 'm@x.co', gc_recipient_phone: null, gc_delivery_method: null }, catalog: { kind: 'experience' }, order: { ...base.order, hasServices: true } })
+    expect(e).toMatchObject({ delivery_email: true, delivery_whatsapp: false, item_kind: 'experience', mindbody_location_id: 2 })
     const s = giftCardChildRow({ ...base, item: { ...base.item, gc_recipient_email: null, gc_recipient_phone: null, gc_delivery_method: null } })
     expect(s).toMatchObject({ delivery_email: false, delivery_whatsapp: false, recipient_name: 'María' })
+  })
+  it('only writes columns that exist on gc_orders (PostgREST rejects the whole insert otherwise)', () => {
+    // Columns from supabase/migrations: 20260818_gc_shop, 20260901_bonus_referral,
+    // 20260902_gc_payment_method, 20260913_gc_order_location, 20261104_gc_sale_price.
+    const GC_ORDERS_COLUMNS = new Set([
+      'id', 'order_number', 'status', 'catalog_item_id', 'item_kind', 'item_name', 'base_amount_cents',
+      'itbms_cents', 'total_cents', 'currency', 'buyer_name', 'buyer_email', 'buyer_phone', 'buyer_country',
+      'recipient_name', 'recipient_email', 'recipient_phone', 'gift_message', 'delivery_email',
+      'delivery_whatsapp', 'scheduled_send_at', 'email_sent_at', 'whatsapp_sent_at', 'whatsapp_error',
+      'design_slug', 'locale', 'tilopay_tpt', 'tilopay_auth', 'tilopay_response_code', 'tilopay_description',
+      'paid_at', 'callback_raw', 'gift_card_id', 'fulfilled_at', 'fulfillment_error', 'mindbody_status',
+      'mindbody_error', 'mindbody_attempts', 'mindbody_registered_at', 'refunded_at', 'refund_amount_cents',
+      'refunded_by', 'created_at', 'updated_at', 'referral_code_id', 'bonus_card_id', 'tilopay_method',
+      'mindbody_tender', 'mindbody_location_id', 'face_value_cents',
+    ])
+    const rows = [
+      giftCardChildRow(base),
+      giftCardChildRow({ ...base, catalog: { kind: 'experience' }, item: { ...base.item, gc_face_value_cents: 10000 }, order: { ...base.order, hasServices: true } }),
+    ]
+    for (const row of rows) {
+      const unknown = Object.keys(row).filter(k => !GC_ORDERS_COLUMNS.has(k))
+      expect(unknown).toEqual([])
+    }
   })
 })
 

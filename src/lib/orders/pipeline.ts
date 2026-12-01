@@ -523,10 +523,10 @@ async function handoffGiftCardItems(
 
   // Catalogue rows once (kind + treatment names for the child row).
   const catalogIds = [...new Set(gcs.map(g => g.gc_catalog_item_id).filter((x): x is string => !!x))]
-  const catalog = new Map<string, { id: string; kind: 'monetary' | 'experience'; treatment_names: string[] | null }>()
+  const catalog = new Map<string, { id: string; kind: 'monetary' | 'experience' }>()
   if (catalogIds.length > 0) {
     const { data: rows, error: catErr } = await supabase
-      .from('gc_catalog_items').select('id, kind, treatment_names').in('id', catalogIds)
+      .from('gc_catalog_items').select('id, kind').in('id', catalogIds)
     if (catErr) {
       // Transient error != missing row: minting now would send an experience
       // card as monetary, irreversibly. Leave un-fulfilled; the cron retries.
@@ -571,7 +571,7 @@ async function handoffGiftCardItems(
           gc_design_slug: item.gc_design_slug ?? null,
           gc_face_value_cents: item.gc_face_value_cents ?? null,
         },
-        catalog: cat ? { kind: cat.kind, treatment_names: cat.treatment_names } : undefined,
+        catalog: cat ? { kind: cat.kind } : undefined,
         payment: { tilopay_tpt: tp?.tilopay_tpt ?? null, tilopay_method: tp?.tilopay_method ?? null },
         nowIso: order.captured_at ?? nowIso(),
       })
@@ -581,6 +581,7 @@ async function handoffGiftCardItems(
         .select('id')
         .single()
       if (error || !inserted) {
+        console.error(`gc child ${childNumber} insert failed:`, error)
         await fail(supabase, orderId, 'posting_failed', `gc child insert failed: ${error?.message}`)
         allFulfilled = false
         continue
