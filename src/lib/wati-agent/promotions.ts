@@ -138,6 +138,11 @@ export async function loadActivePromotions(
     .gte('valid_until', today)
     .order('sort_order', { ascending: true })
   if (error) throw new Error(`loadActivePromotions: ${error.message}`)
-  const promos = ((data ?? []) as PromotionRow[]).slice(0, MAX_PROMOS).map(mapPromotion)
+  // The first MAX_PROMOS, plus EVERY reception-only promotion: the website
+  // sends those customers to WhatsApp as their only way to book, so Camila
+  // (and the `book` backstop) must know each one, wherever it sorts.
+  const promos = ((data ?? []) as PromotionRow[])
+    .map(mapPromotion)
+    .filter((p, n) => n < MAX_PROMOS || p.solo_recepcion)
   return resolvePromoTreatments(promos, client, lookup)
 }
