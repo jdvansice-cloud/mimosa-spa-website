@@ -29,13 +29,9 @@ export async function POST(
         .from('gc_orders')
         .update({ email_sent_at: null, whatsapp_sent_at: null })
         .eq('id', id)
-      // Self-delivery orders have no recipient email: the buyer's receipt (with
-      // the card link) is what gets re-sent. Separate update so a missing
-      // column (migration 20261201 pending) never blocks the resend above.
-      if (!order.recipient_email) {
-        await supabase.from('gc_orders').update({ receipt_sent_at: null }).eq('id', id)
-      }
-      await deliverOrder(id)
+      // Self-delivery orders have no recipient email: what gets re-sent is the
+      // buyer's copy of this card's receipt, with its view and send links.
+      await deliverOrder(id, { forceReceipt: !order.recipient_email })
       return NextResponse.json({ ok: true })
     }
 

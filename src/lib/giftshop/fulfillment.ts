@@ -1,7 +1,10 @@
 import crypto from 'crypto'
 import { giftshopAdminClient, getShopSettings } from './data'
 import { sendEmail, isEmailConfigured } from '@/lib/email/resend'
-import { recipientGiftEmail, buyerReceiptEmail } from '@/lib/email/templates/giftcard'
+import { recipientGiftEmail } from '@/lib/email/templates/giftcard'
+import { orderReceiptEmail } from '@/lib/email/templates/orderReceipt'
+import { buildSingleCardReceiptData } from '@/lib/orders/orderReceipt'
+import { isBagChildOrderNumber } from '@/lib/orders/giftCardItems'
 import { deliveryPlan } from '@/lib/giftshop/deliveryPlan'
 import {
   purchaseGiftCard,
@@ -11,7 +14,6 @@ import {
 } from '@/lib/booking/mindbody'
 import { sendTemplateMessage, isWatiConfigured } from '@/lib/booking/wati'
 import { SITE_URL } from '@/lib/nav'
-import { discountLine } from './thankYou'
 
 // Idempotent fulfillment pipeline for a PAID gc_orders row. Each step
 // checkpoints on columns so a crash mid-way is completed by the cron with no
@@ -367,10 +369,14 @@ async function maybeIssueBonusCard(
  *  - email_sent_at:   the gift itself, to the recipient
  * `receiptOnly` is the purchase-time pass of a scheduled order: the buyer is
  * told now, the recipient on the chosen date.
+ *
+ * A card bought through the bag never sends its own receipt: the purchase gets
+ * ONE receipt listing every card (orders/orderReceipt.ts). `forceReceipt` is
+ * staff asking for a copy of this card's receipt anyway.
  */
 export async function deliverOrder(
   orderId: string,
-  opts: { receiptOnly?: boolean } = {}
+  opts: { receiptOnly?: boolean; forceReceipt?: boolean } = {}
 ): Promise<void> {
   const supabase = giftshopAdminClient()
   const settings = await getShopSettings()
@@ -388,24 +394,11 @@ export async function deliverOrder(
   const giftUrl = `${SITE_URL}/gift/${card.view_token}`
   const cardValueCents: number = order.face_value_cents ?? order.total_cents
   const amountLabel = `$${(cardValueCents / 100).toFixed(0)}`
-  // Only a discounted order shows what was paid.
-  const paidLine = discountLine({
-    faceValueCents: order.face_value_cents,
-    baseAmountCents: order.base_amount_cents,
-    totalCents: order.total_cents,
-    itbmsCents: order.itbms_cents ?? 0,
-    locale: order.locale,
-  })
   const itemName = order.item_name || 'Gift Card'
   const buyerName = order.buyer_name || 'Mimosa'
 
-  const forwardText =
-    order.locale === 'en'
-      ? `A Mimosa Spa gift for you 🎁 ${giftUrl}`
-      : `Un regalo de Mimosa Spa para ti 🎁 ${giftUrl}`
-  const whatsappForwardUrl = `https://wa.me/?text=${encodeURIComponent(forwardText)}`
-
-  const plan = deliveryPlan(order, opts)
+  const bagChild = isBagChildOrderNumber(order.order_number)
+  const plan = deliveryPlan(order, { ...opts, orderLevelReceipt: bagChild })
 
   if (plan.sendGift && isEmailConfigured()) {
     // Recipient email — ALWAYS when we have an address, even if the buyer
@@ -453,23 +446,9 @@ export async function deliverOrder(
             : `Tu compra ganó una bonus card de $${(bonus.amount_cents / 100).toFixed(0)} (${bonus.serial}), válida hasta ${new Date(bonus.expires_at).toLocaleDateString('es-PA')}.`
       }
     }
-    const receipt = buyerReceiptEmail({
-      locale: order.locale || 'es',
-      buyerName,
-      recipientName: order.recipient_name,
-      amountLabel,
-      paidLine,
-      itemName,
-      orderNumber: order.order_number,
-      giftUrl,
-      whatsappForwardUrl,
-      bonusLabel,
-      scheduledLabel: order.scheduled_send_at
-        ? new Date(order.scheduled_send_at).toLocaleDateString(
-            order.locale === 'en' ? 'en-US' : 'es-PA'
-          )
-        : null,
-    })
+    const receipt = orderReceiptEmail(
+      buildSingleCardReceiptData({ order, card, bonusLabel, siteUrl: SITE_URL, now: new Date() })
+    )
     const sent = await sendEmail({ to: order.buyer_email, ...receipt, kind: 'purchase' })
     if (sent.ok) {
       const { error: stampErr } = await supabase
@@ -479,8 +458,9 @@ export async function deliverOrder(
       if (stampErr) {
         console.error('receipt_sent_at not stamped (migration 20261201 applied?):', stampErr.message)
       }
-      // Internal notification, with the receipt so it also goes once.
-      if (settings.notify_email) {
+      // Internal notification, with the receipt so it also goes once. Bag
+      // orders send theirs with the order receipt (one per purchase).
+      if (settings.notify_email && !bagChild) {
         await sendEmail({
           to: settings.notify_email,
           subject: `Venta online: ${itemName} ${amountLabel} (${order.order_number})`,

@@ -94,6 +94,7 @@ export async function GET(request: NextRequest) {
             q.get('selected_method') ?? '',
             q.get('crd') ?? '',
             q.get('brand') ?? q.get('card_type') ?? '',
+            q.get('last-digits') ?? '',
           ]
             .join('|')
             .slice(0, 160) || null,

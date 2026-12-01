@@ -1,5 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { loadOrder, ordersAdminClient, runPaidOrderPipeline } from '@/lib/orders/pipeline'
+import { sendOrderReceipt } from '@/lib/orders/orderReceipt'
+import { parentOrderNumber } from '@/lib/orders/giftCardItems'
 import { SITE_URL } from '@/lib/nav'
 
 export const maxDuration = 300
@@ -23,7 +25,7 @@ export async function GET(request: NextRequest) {
   const threeMinAgo = new Date(Date.now() - 3 * 60 * 1000).toISOString()
   const dayAgo = new Date(Date.now() - 24 * 60 * 60 * 1000).toISOString()
 
-  const results = { resumed: 0, ok: 0, failed: 0, expired: 0, needsAdmin: 0, expiredWithPayment: 0 }
+  const results = { resumed: 0, ok: 0, failed: 0, expired: 0, needsAdmin: 0, expiredWithPayment: 0, receiptsSent: 0 }
 
   // Resume stuck in-flight orders.
   const { data: stuck } = await supabase
@@ -48,6 +50,28 @@ export async function GET(request: NextRequest) {
     } catch (e) {
       results.failed++
       console.error('cron orders: pipeline error for', o.id, e)
+    }
+  }
+
+  // Purchase receipts that did not go out (mail API down at the time): the
+  // cards are issued, so retry for a day. The query errors harmlessly until
+  // migration 20261201 (receipt_sent_at) is applied.
+  const { data: unsent } = await supabase
+    .from('gc_orders')
+    .select('order_number')
+    .eq('status', 'fulfilled')
+    .is('receipt_sent_at', null)
+    .like('order_number', 'MO-%-G%')
+    .gte('created_at', dayAgo)
+    .limit(40)
+  const parents = [...new Set((unsent ?? []).map(r => parentOrderNumber(r.order_number as string)).filter((x): x is string => !!x))]
+  for (const number of parents) {
+    try {
+      const { data: row } = await supabase.from('orders').select('id').eq('order_number', number).single()
+      const paid = row ? await loadOrder(supabase, row.id) : null
+      if (paid && (await sendOrderReceipt(supabase, paid)).sent) results.receiptsSent++
+    } catch (e) {
+      console.error('cron orders: receipt retry failed for', number, e)
     }
   }
 

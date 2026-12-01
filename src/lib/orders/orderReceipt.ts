@@ -1,0 +1,334 @@
+// One receipt per purchase. Builds the receipt data from the paid order (or
+// from a single standalone gift-card order) and, for bag orders, sends it once
+// every card of the order has been issued.
+
+import type { SupabaseClient } from '@supabase/supabase-js'
+import type { LoadedOrder } from './pipeline'
+import { sendEmail, isEmailConfigured } from '@/lib/email/resend'
+import { getShopSettings } from '@/lib/giftshop/data'
+import {
+  orderReceiptEmail,
+  type OrderReceiptData,
+  type ReceiptCardLine,
+  type ReceiptPayment,
+} from '@/lib/email/templates/orderReceipt'
+import { esc } from '@/lib/email/templates/giftcard'
+import { paymentSummary } from '@/lib/giftshop/paymentSummary'
+import { discountLine, giftForwardUrl, isSelfDelivery, longDateLabel } from '@/lib/giftshop/thankYou'
+import { SITE_URL } from '@/lib/nav'
+
+type Locale = 'es' | 'en'
+
+/** "$50" for whole amounts, "$53.50" otherwise — a card's value. */
+export function valueLabel(cents: number): string {
+  return `$${(cents / 100).toFixed(cents % 100 === 0 ? 0 : 2)}`
+}
+/** "$50.00" — money in totals and payments. */
+export function moneyLabel(cents: number): string {
+  return `$${(cents / 100).toFixed(2)}`
+}
+
+/** Purchase date and time in Panama, e.g. "1 de diciembre de 2026, 12:19 p. m.". */
+export function purchaseDateLabel(iso: string, locale: Locale): string {
+  const d = new Date(iso)
+  return d.toLocaleString(locale === 'en' ? 'en-US' : 'es-PA', {
+    day: 'numeric',
+    month: 'long',
+    year: 'numeric',
+    hour: 'numeric',
+    minute: '2-digit',
+    timeZone: 'America/Panama',
+  })
+}
+
+/** The gc_orders fields a receipt line needs. */
+export interface ReceiptChild {
+  order_number: string
+  item_name: string | null
+  recipient_name: string
+  recipient_email: string | null
+  recipient_phone: string | null
+  delivery_email: boolean
+  delivery_whatsapp: boolean
+  scheduled_send_at: string | null
+  total_cents: number
+  base_amount_cents: number
+  itbms_cents: number | null
+  face_value_cents?: number | null
+  gift_card_id: string | null
+}
+
+export interface ReceiptCard {
+  view_token: string | null
+  serial: string | null
+}
+
+/** How and when the card reaches its recipient, as a receipt line. */
+export function deliveryLine(c: ReceiptChild, locale: Locale, now: Date): string {
+  const en = locale === 'en'
+  if (isSelfDelivery(c)) return en ? 'you deliver it yourself' : 'la entregas tú'
+  const channel = c.delivery_email
+    ? { es: 'por correo a', en: 'by email to', contact: c.recipient_email ?? '' }
+    : { es: 'por WhatsApp al', en: 'by WhatsApp to', contact: c.recipient_phone ? `+${c.recipient_phone}` : '' }
+  const scheduled = !!c.scheduled_send_at && new Date(c.scheduled_send_at) > now
+  if (scheduled) {
+    const when = longDateLabel(c.scheduled_send_at!, locale)
+    return en
+      ? `will be sent ${channel.en} ${channel.contact} on ${when}`
+      : `se enviará ${channel.es} ${channel.contact} el ${when}`
+  }
+  return en ? `sent ${channel.en} ${channel.contact}` : `enviada ${channel.es} ${channel.contact}`
+}
+
+function cardLine(
+  child: ReceiptChild,
+  card: ReceiptCard | undefined,
+  locale: Locale,
+  siteUrl: string,
+  now: Date,
+  fallbackName: string
+): ReceiptCardLine {
+  const giftUrl = card?.view_token ? `${siteUrl}/gift/${card.view_token}` : null
+  return {
+    kind: 'gift_card',
+    name: child.item_name || fallbackName,
+    recipientName: child.recipient_name,
+    valueLabel: valueLabel(child.face_value_cents ?? child.total_cents),
+    paidLine: discountLine({
+      faceValueCents: child.face_value_cents,
+      baseAmountCents: child.base_amount_cents,
+      totalCents: child.total_cents,
+      itbmsCents: child.itbms_cents ?? 0,
+      locale,
+    }),
+    deliveryLine: deliveryLine(child, locale, now),
+    serial: card?.serial ?? null,
+    giftUrl,
+    whatsappForwardUrl: giftUrl ? giftForwardUrl(giftUrl, locale) : null,
+  }
+}
+
+function cardPayment(
+  method: string | null | undefined,
+  auth: string | null | undefined,
+  tpt: string | null | undefined,
+  amountCents: number,
+  locale: Locale
+): ReceiptPayment {
+  const en = locale === 'en'
+  const { brand, last4 } = paymentSummary(method)
+  const name = brand ?? (en ? 'Card' : 'Tarjeta')
+  return {
+    method: last4 && brand !== 'Yappy' ? `${name} ${en ? 'ending in' : 'terminada en'} ${last4}` : name,
+    amountLabel: moneyLabel(amountCents),
+    authorization: auth || null,
+    transactionId: tpt || null,
+  }
+}
+
+/** Receipt for a bag order: every line of the order, cards matched to their child rows. */
+export function buildOrderReceiptData(input: {
+  loaded: LoadedOrder
+  /** Bag children, any order; matched by `<order_number>-G<n>`. */
+  children: ReceiptChild[]
+  /** gift_cards rows by id. */
+  cards: Map<string, ReceiptCard>
+  bonusLabels?: string[]
+  siteUrl: string
+  now: Date
+}): OrderReceiptData {
+  const { loaded, children, cards, siteUrl, now } = input
+  const { order, items, payments } = loaded
+  const locale: Locale = order.locale === 'en' ? 'en' : 'es'
+  const en = locale === 'en'
+  const byNumber = new Map(children.map(c => [c.order_number, c]))
+
+  let gcIndex = 0
+  const lines: OrderReceiptData['lines'] = items.map(item => {
+    if (item.item_type === 'gift_card') {
+      const child = byNumber.get(`${order.order_number}-G${++gcIndex}`)
+      if (child) {
+        return cardLine(child, child.gift_card_id ? cards.get(child.gift_card_id) : undefined, locale, siteUrl, now, item.name_es)
+      }
+      // Child not created yet: still list what was bought, without links.
+      return {
+        kind: 'gift_card',
+        name: (en ? item.name_en : null) || item.name_es,
+        recipientName: item.gc_recipient_name ?? order.buyer_name ?? '',
+        valueLabel: valueLabel(item.gc_face_value_cents ?? item.total_cents),
+        deliveryLine: en ? 'being prepared' : 'en preparación',
+      }
+    }
+    return {
+      kind: 'service',
+      name: (en ? item.name_en : null) || item.name_es,
+      detail: item.appointment_start
+        ? new Date(`${item.appointment_start}`).toLocaleString(en ? 'en-US' : 'es-PA', {
+            day: 'numeric', month: 'long', hour: 'numeric', minute: '2-digit',
+          })
+        : null,
+      amountLabel: moneyLabel(item.total_cents),
+    }
+  })
+
+  const receiptPayments: ReceiptPayment[] = payments
+    .filter(p => p.status !== 'failed' && p.status !== 'voided' && p.amount_cents > 0)
+    .map(p => {
+      if (p.kind === 'tilopay') {
+        return cardPayment(p.tilopay_method, p.tilopay_auth, p.tilopay_tpt, p.amount_cents, locale)
+      }
+      if (p.kind === 'gift_card') {
+        const code = (p.gc_barcode ?? '').slice(-4)
+        return { method: `Gift card ····${code}`, amountLabel: moneyLabel(p.amount_cents) }
+      }
+      return { method: en ? 'Pay at the spa' : 'Pago en el spa', amountLabel: moneyLabel(p.amount_cents) }
+    })
+
+  const hasAdjustments = order.discount_cents > 0 || order.tax_cents > 0
+  return {
+    locale,
+    orderNumber: order.order_number,
+    dateLabel: purchaseDateLabel(order.captured_at ?? now.toISOString(), locale),
+    buyerName: order.buyer_name || (en ? 'there' : 'Mimosa'),
+    buyerEmail: order.buyer_email ?? '',
+    lines,
+    subtotalLabel: hasAdjustments ? moneyLabel(order.subtotal_cents) : null,
+    discountLabel:
+      order.discount_cents > 0
+        ? `−${moneyLabel(order.discount_cents)}${order.promo_code ? ` (${order.promo_code})` : ''}`
+        : null,
+    taxLabel: order.tax_cents > 0 ? moneyLabel(order.tax_cents) : null,
+    totalLabel: moneyLabel(order.total_cents),
+    payments: receiptPayments,
+    bonusLabels: input.bonusLabels ?? [],
+  }
+}
+
+/** Receipt for one standalone gift-card order (the shop without the bag). */
+export function buildSingleCardReceiptData(input: {
+  order: ReceiptChild & {
+    buyer_name: string | null
+    buyer_email: string
+    locale: string | null
+    paid_at?: string | null
+    created_at?: string | null
+    tilopay_method?: string | null
+    tilopay_auth?: string | null
+    tilopay_tpt?: string | null
+  }
+  card: ReceiptCard
+  bonusLabel?: string | null
+  siteUrl: string
+  now: Date
+}): OrderReceiptData {
+  const { order, card, siteUrl, now } = input
+  const locale: Locale = order.locale === 'en' ? 'en' : 'es'
+  const en = locale === 'en'
+  const itbms = order.itbms_cents ?? 0
+  return {
+    locale,
+    orderNumber: order.order_number,
+    dateLabel: purchaseDateLabel(order.paid_at ?? order.created_at ?? now.toISOString(), locale),
+    buyerName: order.buyer_name || (en ? 'there' : 'Mimosa'),
+    buyerEmail: order.buyer_email,
+    lines: [cardLine(order, card, locale, siteUrl, now, 'Gift Card')],
+    subtotalLabel: itbms > 0 ? moneyLabel(order.base_amount_cents) : null,
+    discountLabel: null,
+    taxLabel: itbms > 0 ? moneyLabel(itbms) : null,
+    totalLabel: moneyLabel(order.total_cents),
+    payments: [cardPayment(order.tilopay_method, order.tilopay_auth, order.tilopay_tpt, order.total_cents, locale)],
+    bonusLabels: input.bonusLabel ? [input.bonusLabel] : [],
+  }
+}
+
+export type OrderReceiptOutcome =
+  | { sent: true }
+  | { sent: false; reason: 'no_gift_cards' | 'not_ready' | 'already_sent' | 'email_off' | 'no_buyer_email' | 'send_failed' }
+
+/**
+ * Send the purchase receipt of a bag order to its buyer, once. "Sent" is
+ * stamped on the order's gift-card rows (gc_orders.receipt_sent_at), so a
+ * re-run — callback replay, cron resume — never sends it twice. Not ready
+ * until every card of the order exists; the orders cron retries after that.
+ */
+export async function sendOrderReceipt(
+  supabase: SupabaseClient,
+  loaded: LoadedOrder,
+  opts: { force?: boolean } = {}
+): Promise<OrderReceiptOutcome> {
+  const { order, items } = loaded
+  const gcItems = items.filter(i => i.item_type === 'gift_card')
+  if (gcItems.length === 0) return { sent: false, reason: 'no_gift_cards' }
+  if (!order.buyer_email) return { sent: false, reason: 'no_buyer_email' }
+  if (!isEmailConfigured()) return { sent: false, reason: 'email_off' }
+
+  const prefix = `${order.order_number}-G`.replace(/[\\%_]/g, c => `\\${c}`)
+  const { data: rows, error } = await supabase
+    .from('gc_orders')
+    .select('*')
+    .like('order_number', `${prefix}%`)
+  if (error) {
+    console.error('order receipt: children query failed', order.order_number, error.message)
+    return { sent: false, reason: 'not_ready' }
+  }
+  const children = (rows ?? []) as Array<ReceiptChild & { id: string; receipt_sent_at?: string | null; bonus_card_id?: string | null }>
+  if (children.length < gcItems.length || children.some(c => !c.gift_card_id)) {
+    return { sent: false, reason: 'not_ready' }
+  }
+  if (!opts.force && children.every(c => !!c.receipt_sent_at)) {
+    return { sent: false, reason: 'already_sent' }
+  }
+
+  const cardIds = children.map(c => c.gift_card_id).filter((x): x is string => !!x)
+  const { data: cardRows } = await supabase
+    .from('gift_cards')
+    .select('id, view_token, serial')
+    .in('id', cardIds)
+  const cards = new Map<string, ReceiptCard>((cardRows ?? []).map(c => [c.id as string, c as ReceiptCard]))
+
+  const locale: Locale = order.locale === 'en' ? 'en' : 'es'
+  const bonusIds = children.map(c => c.bonus_card_id).filter((x): x is string => !!x)
+  const bonusLabels: string[] = []
+  if (bonusIds.length > 0) {
+    const { data: bonuses } = await supabase
+      .from('bonus_cards')
+      .select('amount_cents, expires_at, serial')
+      .in('id', bonusIds)
+    for (const b of bonuses ?? []) {
+      bonusLabels.push(
+        locale === 'en'
+          ? `Your purchase earned a $${(b.amount_cents / 100).toFixed(0)} bonus card (${b.serial}), valid until ${new Date(b.expires_at).toLocaleDateString('en-US')}.`
+          : `Tu compra ganó una bonus card de $${(b.amount_cents / 100).toFixed(0)} (${b.serial}), válida hasta ${new Date(b.expires_at).toLocaleDateString('es-PA')}.`
+      )
+    }
+  }
+
+  const data = buildOrderReceiptData({ loaded, children, cards, bonusLabels, siteUrl: SITE_URL, now: new Date() })
+  const sent = await sendEmail({ to: order.buyer_email, ...orderReceiptEmail(data), kind: 'purchase' })
+  if (!sent.ok) {
+    console.error(`order receipt for ${order.order_number} was not accepted:`, sent.error)
+    return { sent: false, reason: 'send_failed' }
+  }
+
+  const { error: stampErr } = await supabase
+    .from('gc_orders')
+    .update({ receipt_sent_at: new Date().toISOString() })
+    .in('id', children.map(c => c.id))
+  if (stampErr) {
+    console.error('order receipt: receipt_sent_at not stamped (migration 20261201 applied?):', stampErr.message)
+  }
+
+  // Internal notice: one per purchase, listing every card.
+  const settings = await getShopSettings()
+  if (settings.notify_email) {
+    const list = children
+      .map(c => esc(`${c.item_name ?? 'Gift Card'} ${valueLabel(c.face_value_cents ?? c.total_cents)} → ${c.recipient_name} (${cards.get(c.gift_card_id ?? '')?.serial ?? 's/n'})`))
+      .join('<br/>')
+    await sendEmail({
+      to: settings.notify_email,
+      subject: `Venta online ${order.order_number}: ${children.length} gift card${children.length === 1 ? '' : 's'} · ${moneyLabel(order.total_cents)}`,
+      html: `<p>Comprador: ${esc(order.buyer_email)}<br/>${list}</p>`,
+    })
+  }
+  return { sent: true }
+}
