@@ -2,6 +2,7 @@ import crypto from 'crypto'
 import { giftshopAdminClient, getShopSettings } from './data'
 import { sendEmail, isEmailConfigured } from '@/lib/email/resend'
 import { recipientGiftEmail, buyerReceiptEmail } from '@/lib/email/templates/giftcard'
+import { deliveryPlan } from '@/lib/giftshop/deliveryPlan'
 import {
   purchaseGiftCard,
   searchClients,
@@ -186,11 +187,11 @@ export async function fulfillOrder(orderId: string): Promise<void> {
     await maybeIssueBonusCard(orderId, order)
   }
 
-  // --- Step 4: delivery (respects scheduled_send_at) ------------------------
-  const scheduled = order.scheduled_send_at && new Date(order.scheduled_send_at) > new Date()
-  if (!scheduled) {
-    await deliverOrder(orderId)
-  }
+  // --- Step 4: delivery -----------------------------------------------------
+  // The buyer's receipt always goes now; only the gift itself waits for
+  // scheduled_send_at (the cron sends it when due).
+  const scheduled = !!order.scheduled_send_at && new Date(order.scheduled_send_at) > new Date()
+  await deliverOrder(orderId, { receiptOnly: scheduled })
 
   await supabase
     .from('gc_orders')
@@ -360,8 +361,17 @@ async function maybeIssueBonusCard(
   }
 }
 
-/** Send recipient + buyer emails (and WhatsApp when enabled). Idempotent via sent stamps. */
-export async function deliverOrder(orderId: string): Promise<void> {
+/**
+ * Send the order's emails (and WhatsApp when enabled). Idempotent via stamps:
+ *  - receipt_sent_at: the buyer's receipt + the internal notice, once, at purchase
+ *  - email_sent_at:   the gift itself, to the recipient
+ * `receiptOnly` is the purchase-time pass of a scheduled order: the buyer is
+ * told now, the recipient on the chosen date.
+ */
+export async function deliverOrder(
+  orderId: string,
+  opts: { receiptOnly?: boolean } = {}
+): Promise<void> {
   const supabase = giftshopAdminClient()
   const settings = await getShopSettings()
 
@@ -395,10 +405,13 @@ export async function deliverOrder(orderId: string): Promise<void> {
       : `Un regalo de Mimosa Spa para ti 🎁 ${giftUrl}`
   const whatsappForwardUrl = `https://wa.me/?text=${encodeURIComponent(forwardText)}`
 
-  if (!order.email_sent_at && isEmailConfigured()) {
+  const plan = deliveryPlan(order, opts)
+
+  if (plan.sendGift && isEmailConfigured()) {
     // Recipient email — ALWAYS when we have an address, even if the buyer
     // chose WhatsApp delivery: the gift card is a document the recipient
     // keeps, and email is the durable copy. WhatsApp remains additive.
+    let giftOk = true
     if (order.recipient_email) {
       const mail = recipientGiftEmail({
         locale: order.locale || 'es',
@@ -409,9 +422,23 @@ export async function deliverOrder(orderId: string): Promise<void> {
         message: order.gift_message,
         giftUrl,
       })
-      await sendEmail({ to: order.recipient_email, ...mail, kind: 'gift' })
+      const sentGift = await sendEmail({ to: order.recipient_email, ...mail, kind: 'gift' })
+      giftOk = sentGift.ok
+      if (!sentGift.ok) {
+        console.error(`gift email for ${order.order_number} was not accepted:`, sentGift.error)
+      }
     }
-    // Buyer receipt (always)
+    // Self-delivery has nothing to send here: the buyer's receipt carries the card.
+    if (giftOk) {
+      await supabase
+        .from('gc_orders')
+        .update({ email_sent_at: new Date().toISOString() })
+        .eq('id', orderId)
+    }
+  }
+
+  if (plan.sendReceipt && isEmailConfigured()) {
+    // Buyer receipt — once, at purchase, also when the gift is scheduled.
     let bonusLabel: string | null = null
     if (order.bonus_card_id) {
       const { data: bonus } = await supabase
@@ -445,20 +472,28 @@ export async function deliverOrder(orderId: string): Promise<void> {
     })
     const sent = await sendEmail({ to: order.buyer_email, ...receipt, kind: 'purchase' })
     if (sent.ok) {
-      await supabase
+      const { error: stampErr } = await supabase
         .from('gc_orders')
-        .update({ email_sent_at: new Date().toISOString() })
+        .update({ receipt_sent_at: new Date().toISOString() })
         .eq('id', orderId)
-    }
-    // Internal notification
-    if (settings.notify_email) {
-      await sendEmail({
-        to: settings.notify_email,
-        subject: `Venta online: ${itemName} ${amountLabel} (${order.order_number})`,
-        html: `<p>Comprador: ${order.buyer_email}<br/>Destinatario: ${order.recipient_name}<br/>Serial: ${card.serial}<br/>Mindbody: ${order.mindbody_status}</p>`,
-      })
+      if (stampErr) {
+        console.error('receipt_sent_at not stamped (migration 20261201 applied?):', stampErr.message)
+      }
+      // Internal notification, with the receipt so it also goes once.
+      if (settings.notify_email) {
+        await sendEmail({
+          to: settings.notify_email,
+          subject: `Venta online: ${itemName} ${amountLabel} (${order.order_number})`,
+          html: `<p>Comprador: ${order.buyer_email}<br/>Destinatario: ${order.recipient_name}<br/>Serial: ${card.serial}<br/>Mindbody: ${order.mindbody_status}</p>`,
+        })
+      }
+    } else {
+      console.error(`buyer receipt for ${order.order_number} was not accepted:`, sent.error)
     }
   }
+
+  // The gift is not due yet (scheduled): WhatsApp waits with it.
+  if (opts.receiptOnly) return
 
   // WhatsApp delivery via approved template (opt-in + flag + template approved)
   if (

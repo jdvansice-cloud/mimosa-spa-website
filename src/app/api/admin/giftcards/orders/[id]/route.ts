@@ -20,7 +20,7 @@ export async function POST(
   const action = body.action as string
   const supabase = giftshopAdminClient()
 
-  const { data: order } = await supabase.from('gc_orders').select('id, status').eq('id', id).single()
+  const { data: order } = await supabase.from('gc_orders').select('id, status, recipient_email').eq('id', id).single()
   if (!order) return NextResponse.json({ error: 'Not found' }, { status: 404 })
 
   try {
@@ -29,6 +29,12 @@ export async function POST(
         .from('gc_orders')
         .update({ email_sent_at: null, whatsapp_sent_at: null })
         .eq('id', id)
+      // Self-delivery orders have no recipient email: the buyer's receipt (with
+      // the card link) is what gets re-sent. Separate update so a missing
+      // column (migration 20261201 pending) never blocks the resend above.
+      if (!order.recipient_email) {
+        await supabase.from('gc_orders').update({ receipt_sent_at: null }).eq('id', id)
+      }
       await deliverOrder(id)
       return NextResponse.json({ ok: true })
     }

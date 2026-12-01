@@ -104,7 +104,8 @@ describe('giftCardChildRow', () => {
   })
   it('only writes columns that exist on gc_orders (PostgREST rejects the whole insert otherwise)', () => {
     // Columns from supabase/migrations: 20260818_gc_shop, 20260901_bonus_referral,
-    // 20260902_gc_payment_method, 20260913_gc_order_location, 20261104_gc_sale_price.
+    // 20260902_gc_payment_method, 20260913_gc_order_location, 20261104_gc_sale_price,
+    // 20261201_gc_receipt_sent.
     const GC_ORDERS_COLUMNS = new Set([
       'id', 'order_number', 'status', 'catalog_item_id', 'item_kind', 'item_name', 'base_amount_cents',
       'itbms_cents', 'total_cents', 'currency', 'buyer_name', 'buyer_email', 'buyer_phone', 'buyer_country',
@@ -114,7 +115,7 @@ describe('giftCardChildRow', () => {
       'paid_at', 'callback_raw', 'gift_card_id', 'fulfilled_at', 'fulfillment_error', 'mindbody_status',
       'mindbody_error', 'mindbody_attempts', 'mindbody_registered_at', 'refunded_at', 'refund_amount_cents',
       'refunded_by', 'created_at', 'updated_at', 'referral_code_id', 'bonus_card_id', 'tilopay_method',
-      'mindbody_tender', 'mindbody_location_id', 'face_value_cents',
+      'mindbody_tender', 'mindbody_location_id', 'face_value_cents', 'receipt_sent_at',
     ])
     const rows = [
       giftCardChildRow(base),
