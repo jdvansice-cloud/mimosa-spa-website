@@ -11,6 +11,7 @@ import {
 } from '@/lib/payments/tilopay'
 import { giftCardChildRow, isImmediateCapture } from './giftCardItems'
 import { fulfillOrder, resolvePaymentInfo, tenderNameFor } from '@/lib/giftshop/fulfillment'
+import { sendOrderReceipt } from './orderReceipt'
 import { centsToDollars } from './totals'
 
 /**
@@ -97,6 +98,7 @@ export interface OrderPaymentRow {
   amount_cents: number
   status: string
   tilopay_tpt: string | null
+  tilopay_auth?: string | null
   tilopay_method: string | null
   mindbody_tender: string | null
   gc_barcode: string | null
@@ -225,6 +227,17 @@ export async function runPaidOrderPipeline(
 
   // ---- STEP 4: hand gift-card items to the gc_orders engine ----
   const gc = await handoffGiftCardItems(supabase, orderId)
+
+  // One receipt for the whole purchase — the authorization, every card and its
+  // links — once all cards exist. Never fails the order: the cron retries it.
+  if (gc.allFulfilled) {
+    try {
+      const paid = await loadOrder(supabase, orderId)
+      if (paid) await sendOrderReceipt(supabase, paid)
+    } catch (e) {
+      console.error('order receipt failed (cron retries):', orderId, e)
+    }
+  }
 
   if (!posted) return { ok: false, reason: 'posting_failed' }
 

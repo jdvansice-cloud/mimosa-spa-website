@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest'
-import { buildGiftCardLine, giftCardChildRow, giftCardItemExtras, isImmediateCapture } from './giftCardItems'
+import { buildGiftCardLine, giftCardChildRow, isBagChildOrderNumber, parentOrderNumber, giftCardItemExtras, isImmediateCapture } from './giftCardItems'
 
 const item = { id: 'i1', kind: 'monetary' as const, name_es: 'Gift Card $50', name_en: 'Gift Card $50', amount_cents: 5000, is_active: true, default_design_slug: 'general' }
 const exp = { ...item, id: 'i2', kind: 'experience' as const, amount_cents: 10000, treatment_names: ['Mimosa Relax'] }
@@ -176,5 +176,20 @@ describe('isImmediateCapture', () => {
   })
   it('is false when any service is present', () => {
     expect(isImmediateCapture([{ item_type: 'gift_card' }, { item_type: 'service' }])).toBe(false)
+  })
+})
+
+describe('bag child order numbers', () => {
+  it('recognises children of a bag order and nothing else', () => {
+    expect(isBagChildOrderNumber('MO-0003F8-G1')).toBe(true)
+    expect(isBagChildOrderNumber('MO-0003F8-G12')).toBe(true)
+    expect(isBagChildOrderNumber('MO-0003F8')).toBe(false)
+    expect(isBagChildOrderNumber('GC261201-A1B2C3')).toBe(false)
+    expect(isBagChildOrderNumber('')).toBe(false)
+    expect(isBagChildOrderNumber(null)).toBe(false)
+  })
+  it('derives the parent number', () => {
+    expect(parentOrderNumber('MO-0003F8-G2')).toBe('MO-0003F8')
+    expect(parentOrderNumber('GC261201-A1B2C3')).toBeNull()
   })
 })

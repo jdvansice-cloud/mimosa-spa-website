@@ -9,7 +9,14 @@ export interface DeliveryStamps {
 
 export function deliveryPlan(
   order: DeliveryStamps,
-  opts: { receiptOnly?: boolean } = {}
+  opts: {
+    /** Purchase-time pass of a scheduled order: receipt now, gift on its date. */
+    receiptOnly?: boolean
+    /** Card bought through the bag: its receipt is the order's, sent once for the whole purchase. */
+    orderLevelReceipt?: boolean
+    /** Staff asked for a copy (admin "Reenviar" on a self-delivery card). */
+    forceReceipt?: boolean
+  } = {}
 ): { sendGift: boolean; sendReceipt: boolean } {
   // Before migration 20261201 the row has no receipt_sent_at key at all: fall
   // back to the old meaning (receipt travelled with the delivery email) so a
@@ -18,6 +25,6 @@ export function deliveryPlan(
   const receiptSent = hasReceiptColumn ? !!order.receipt_sent_at : !!order.email_sent_at
   return {
     sendGift: !opts.receiptOnly && !order.email_sent_at,
-    sendReceipt: !receiptSent,
+    sendReceipt: !!opts.forceReceipt || (!receiptSent && !opts.orderLevelReceipt),
   }
 }

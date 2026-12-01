@@ -165,6 +165,21 @@ export function isImmediateCapture(items: Array<{ item_type: string }>): boolean
 }
 
 /** Row for gc_orders, built from an order_items row + its parent order (used by handoffGiftCardItems). */
+/**
+ * A gc_orders row created from a bag order: `<MO-number>-G<n>`. Its buyer
+ * receipt is the parent order's (one receipt per purchase), never its own.
+ * Standalone shop orders are `GC<yymmdd>-<hex>` and do not match.
+ */
+export function isBagChildOrderNumber(orderNumber: string | null | undefined): boolean {
+  return /^MO-[0-9A-Z]+-G\d+$/i.test(orderNumber ?? '')
+}
+
+/** The parent order number of a bag child, or null. */
+export function parentOrderNumber(childOrderNumber: string | null | undefined): string | null {
+  const m = (childOrderNumber ?? '').match(/^(MO-[0-9A-Z]+)-G\d+$/i)
+  return m ? m[1] : null
+}
+
 export function giftCardChildRow(args: {
   orderNumber: string
   index: number
