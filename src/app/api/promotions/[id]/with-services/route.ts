@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { createClient, SupabaseClient } from '@supabase/supabase-js'
 import { getOnlineBookableServicesForPromotions } from '@/lib/booking/mindbody'
+import { isPromoBookableOnline } from '@/lib/promotions/quantities'
 
 // Lazy-initialized Supabase client
 let supabaseAdmin: SupabaseClient | null = null
@@ -45,6 +46,16 @@ export async function GET(
       return NextResponse.json(
         { error: 'Promotion has expired' },
         { status: 410 }
+      )
+    }
+
+    // A promotion with more than one of the same treatment is for more than
+    // one person, and the widget books one: loading it into a cart would book
+    // one of each at the price for two. Reception books these over WhatsApp.
+    if (!isPromoBookableOnline(promotion)) {
+      return NextResponse.json(
+        { error: 'Promotion is not bookable online', code: 'not_bookable_online' },
+        { status: 409 }
       )
     }
 

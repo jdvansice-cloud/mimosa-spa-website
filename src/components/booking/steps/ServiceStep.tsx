@@ -4,6 +4,7 @@ import { useEffect, useRef, useState } from 'react'
 import { Sparkles, Loader2, ChevronDown, ChevronUp, ChevronLeft, ChevronRight, Clock, Check, Star, Info, X, Tag } from 'lucide-react'
 import { motion, AnimatePresence } from 'framer-motion'
 import { useBookingStore } from '@/lib/booking/store'
+import { isPromoBookableOnline } from '@/lib/promotions/quantities'
 import type { MindbodyService, PromotionWithServices } from '@/types/booking'
 import type { Promotion } from '@/types'
 import { LocationPills } from '../shared/LocationPills'
@@ -507,10 +508,13 @@ export function ServiceStep() {
         setGroupedServices(filteredGrouped)
         setTopPickServices(topPicks)
 
-        // Set active promotions (filter only those with mindbody_service_ids)
+        // Set active promotions (filter only those with mindbody_service_ids).
+        // Promotions with more than one of the same treatment are for more
+        // than one person and are booked by reception, not here.
         if (promotionsData.data) {
           const promotionsWithServices = promotionsData.data
             .filter((p: Promotion) => p.mindbody_service_ids && p.mindbody_service_ids.length > 0)
+            .filter((p: Promotion) => isPromoBookableOnline(p))
             .sort((a: Promotion, b: Promotion) => (b.price || 0) - (a.price || 0))
           setActivePromotions(promotionsWithServices)
         }
