@@ -4,6 +4,7 @@ import Image from 'next/image'
 import { useTranslations, useLocale } from 'next-intl'
 import { Card } from '@/components/ui'
 import { formatPrice, formatDate, getLocalizedContent } from '@/lib/utils'
+import { collapseTreatmentNames, formatTreatmentLine } from '@/lib/giftcards/treatments'
 import { PromotionBookingButton } from './PromotionBookingButton'
 import type { Promotion } from '@/types'
 
@@ -18,6 +19,7 @@ export function PromotionCard({ promotion, defaultOpen = false }: PromotionCardP
   const locale = useLocale()
 
   const title = getLocalizedContent(promotion, 'title', locale)
+  const serviceLines = collapseTreatmentNames(promotion.services)
 
   return (
     <Card
@@ -67,11 +69,12 @@ export function PromotionCard({ promotion, defaultOpen = false }: PromotionCardP
           </summary>
           <div className="bg-warm-gray-500 text-cream p-5 rounded-lg mt-1.5">
             {/* Services List */}
+            {/* A repeated treatment (quantity is repetition) reads "2× Name" */}
             <div className="space-y-1 text-center">
-              {promotion.services.map((service, index) => (
-                <div key={index}>
-                  <p className="text-sm">{service}</p>
-                  {index < promotion.services.length - 1 && (
+              {serviceLines.map((line, index) => (
+                <div key={line.name}>
+                  <p className="text-sm">{formatTreatmentLine(line)}</p>
+                  {index < serviceLines.length - 1 && (
                     <p className="text-gold text-xs my-1">+</p>
                   )}
                 </div>

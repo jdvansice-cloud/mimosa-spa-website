@@ -6,7 +6,7 @@ import { Loader2, Plus, Minus, X, ChevronRight, ChevronDown, Gift, Save, Crown }
 import { Button, Card, CardHeader, CardTitle, CardContent } from '@/components/ui'
 import { ClientLookupInput, type ClientSuggestion } from '@/components/admin/ClientLookupInput'
 import type { GiftCardDetailData } from './GiftCardDetail'
-import { collapseTreatmentNames, expandTreatmentLines, type TreatmentLine } from '@/lib/giftcards/treatments'
+import { collapseTreatmentNames, expandTreatmentLines, formatTreatmentNames, type TreatmentLine } from '@/lib/giftcards/treatments'
 import {
   PRIVILEGE_BEARER, PRIVILEGE_FORMAT, isPrivilege, hasPrivilegeSeries, previewPrivilegeSerial,
   privilegeValueError, type PrivilegeSeries,
@@ -720,7 +720,7 @@ export function GiftCardForm({
                         <span className="ml-2 text-[10px] uppercase tracking-wide text-gold-700 bg-gold/10 rounded px-1.5 py-0.5">Promo</span>
                       </div>
                       {selectedPromo.services.length > 0 && (
-                        <div className="text-xs text-warm-gray-500 mt-0.5">{selectedPromo.services.join(' · ')}</div>
+                        <div className="text-xs text-warm-gray-500 mt-0.5">{formatTreatmentNames(selectedPromo.services)}</div>
                       )}
                     </div>
                     <div className="text-dark font-medium mr-3">${selectedPromo.price.toFixed(2)}</div>
@@ -823,7 +823,7 @@ export function GiftCardForm({
                               <span className="text-left flex-1 min-w-0">
                                 <span className="block text-dark">{promo.title_es}</span>
                                 {promo.services.length > 0 && (
-                                  <span className="block text-xs text-warm-gray-500 truncate">{promo.services.join(' · ')}</span>
+                                  <span className="block text-xs text-warm-gray-500 truncate">{formatTreatmentNames(promo.services)}</span>
                                 )}
                               </span>
                               <span className="text-warm-gray-500 mx-3 shrink-0">${promo.price.toFixed(2)}</span>
