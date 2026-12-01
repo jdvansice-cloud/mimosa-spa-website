@@ -3,11 +3,15 @@
 import { useState, useCallback } from 'react'
 import { useRouter } from 'next/navigation'
 import { Loader2 } from 'lucide-react'
+import { useTranslations } from 'next-intl'
 import { usePortalStore, selectIsAuthenticated } from '@/lib/portal/store'
 import { useBookingStore } from '@/lib/booking/store'
+import { isPromoBookableOnline } from '@/lib/promotions/quantities'
+import { getLocalizedContent } from '@/lib/utils'
 import type { Promotion } from '@/types'
 import type { PromotionWithServices } from '@/types/booking'
 import { Button } from '@/components/ui'
+import { WhatsAppBookingLink } from '@/components/shared/WhatsAppBookingLink'
 
 interface PromotionBookingButtonProps {
   promotion: Promotion
@@ -18,6 +22,7 @@ interface PromotionBookingButtonProps {
 
 export function PromotionBookingButton({ promotion, locale, label, className }: PromotionBookingButtonProps) {
   const router = useRouter()
+  const t = useTranslations('promotions')
   const isAuthenticated = usePortalStore(selectIsAuthenticated)
   const mindbodyClientId = usePortalStore(state => state.mindbodyClientId)
   const { loadPromotion, reset, setStep } = useBookingStore()
@@ -70,6 +75,18 @@ export function PromotionBookingButton({ promotion, locale, label, className }: 
       setIsLoading(false)
     }
   }, [promotion.id, isAuthenticated, mindbodyClientId, locale, router, reset, loadPromotion, setStep])
+
+  // A promotion with more than one of the same treatment is for more than
+  // one person; the widget books one. Reception books it over WhatsApp.
+  if (!isPromoBookableOnline(promotion)) {
+    return (
+      <WhatsAppBookingLink
+        message={t('whatsappMessage', { title: getLocalizedContent(promotion, 'title', locale) })}
+        cta="promotion_card"
+        className={className}
+      />
+    )
+  }
 
   return (
     <Button
