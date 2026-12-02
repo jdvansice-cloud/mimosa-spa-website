@@ -1,9 +1,9 @@
 import { createClient } from '@supabase/supabase-js'
 import { getKpis, type KpiPayload } from '@/lib/kpis/queries'
-import { ATTENTION_FILTER } from '@/lib/orders/paidStatus'
+import { attentionFilterFor } from '@/lib/orders/attentionQuery'
 
 export interface AttentionCounts {
-  /** Orders with money behind them that are not done (lib/orders/paidStatus.ts). */
+  /** Orders with money behind them and something left to do (lib/orders/paidStatus.ts). */
   ordersNeedingAttention: number
   /** Gift cards still in the `emitida` state — Mindbody hasn't seen the serial. */
   giftCardsPending: number
@@ -31,11 +31,9 @@ async function getAttentionCounts(): Promise<AttentionCounts> {
   const supabase = serviceClient()
 
   const [orders, giftCards] = await Promise.all([
-    supabase
-      .from('orders')
-      .select('id', { count: 'exact', head: true })
-      // The same orders as ?attention=1 in /api/admin/orders (lib/orders/paidStatus.ts).
-      .or(ATTENTION_FILTER)
+    // The same orders as ?attention=1 in /api/admin/orders (lib/orders/paidStatus.ts).
+    attentionFilterFor(supabase)
+      .then(filter => supabase.from('orders').select('id', { count: 'exact', head: true }).or(filter))
       .then(r => (r.error ? 0 : r.count ?? 0), () => 0),
     supabase
       .from('gift_cards')

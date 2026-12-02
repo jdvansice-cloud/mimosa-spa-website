@@ -61,34 +61,85 @@ export function failureIsOver(o: OrderState): boolean {
 }
 
 /**
- * What the admin list counts as "necesitan atención": an order with money
- * behind it that is not done. Either it is paid and not finished, or it is
- * finished and its invoice failed.
- *
- * An order with no money behind it never counts, whatever it recorded: a
- * declined card, an abandoned checkout, a slot that was lost and its hold
- * released, a refund. There is nothing for staff to do about those, and
- * counting them would bury the orders that do need someone.
+ * What the attention rule reads besides status and failure. All optional: an
+ * order given without them is judged on status and failure alone.
  */
-export function needsAttention(o: OrderState): boolean {
+type AttentionOrder = OrderState & {
+  pos_refund_required?: boolean | null
+  pos_refund_done_at?: string | null
+  payments?: ReadonlyArray<{ kind: string; status: string }>
+}
+
+/**
+ * The card was refunded and the matching refund is not yet recorded at the
+ * Mindbody POS. The API cannot do it (see the refund action in
+ * api/admin/orders/[id]), so it stays open until staff confirm they did.
+ */
+export function posRefundPending(o: Pick<AttentionOrder, 'pos_refund_required' | 'pos_refund_done_at'>): boolean {
+  return !!o.pos_refund_required && !o.pos_refund_done_at
+}
+
+/**
+ * What a card row says while a hold may still be on the card: not released
+ * (`voided`) and never turned into a charge. `failed` is Tilopay refusing the
+ * release, `pending` and `authorized` a release that was never made or recorded.
+ */
+export const HOLD_OPEN_STATUSES: readonly string[] = ['pending', 'authorized', 'failed']
+
+/**
+ * The slot was lost after the card was authorized, and the hold is not
+ * recorded as released: the buyer has no booking and the money is still held
+ * on the card. Only for a lost slot. A declined card leaves the same `failed`
+ * card row, and nothing was ever held there.
+ */
+export function holdNotReleased(o: AttentionOrder): boolean {
+  if (o.status !== 'cancelled' || o.failure_code !== 'slot_lost_voided') return false
+  return (o.payments ?? []).some((p) => p.kind === 'tilopay' && HOLD_OPEN_STATUSES.includes(p.status))
+}
+
+/** Paid, and the paid-order pipeline has something left to do for it. */
+function hasPipelineWorkLeft(o: OrderState): boolean {
   if (isOneOf(IN_FLIGHT, o.status)) return true
   return o.status === 'fulfilled' && currentFailure(o) !== null
 }
 
 /**
- * The same rule as a PostgREST `or` filter, for the list's "solo los que
- * necesitan atención" and the dashboard's count.
+ * What the admin list counts as "necesitan atención": an order with money
+ * behind it and something left to do.
+ *  - paid and not finished, or finished with its invoice failed;
+ *  - refunded on the card, with the refund still to record in Mindbody;
+ *  - a lost slot whose hold on the card was not released.
+ *
+ * An order with no money behind it never counts, whatever it recorded: a
+ * declined card, an abandoned checkout, a slot that was lost and its hold
+ * released, a refund that is fully recorded. There is nothing for staff to do
+ * about those, and counting them would bury the orders that do need someone.
  */
-export const ATTENTION_FILTER = [
-  `status.in.(${IN_FLIGHT.join(',')})`,
-  `and(status.eq.fulfilled,failure_code.in.(${OPEN_ON_A_FINISHED_ORDER.join(',')}))`,
-].join(',')
+export function needsAttention(o: AttentionOrder): boolean {
+  return hasPipelineWorkLeft(o) || posRefundPending(o) || holdNotReleased(o)
+}
+
+/**
+ * The same rule as a PostgREST `or` filter. Whether a hold was released is
+ * written on the card row, in another table, so the caller looks those orders
+ * up first: use attentionFilterFor (lib/orders/attentionQuery.ts), which does.
+ */
+export function attentionFilter(openHoldOrderIds: readonly string[]): string {
+  return [
+    `status.in.(${IN_FLIGHT.join(',')})`,
+    `and(status.eq.fulfilled,failure_code.in.(${OPEN_ON_A_FINISHED_ORDER.join(',')}))`,
+    'and(pos_refund_required.eq.true,pos_refund_done_at.is.null)',
+    // PostgREST rejects an empty `in.()`.
+    ...(openHoldOrderIds.length > 0 ? [`id.in.(${openHoldOrderIds.join(',')})`] : []),
+  ].join(',')
+}
 
 /**
  * Whether the admin list offers "Reintentar". The button runs the paid-order
- * pipeline again, so it needs a claimed payment and something left to do: an
- * order stopped part-way, or a finished one whose invoice failed.
+ * pipeline again, so it needs a claimed payment and something the pipeline can
+ * still do: an order stopped part-way, or a finished one whose invoice failed.
+ * Never for a refund to record or a hold to release: the pipeline does neither.
  */
-export function canRetryOrder(o: OrderState): boolean {
-  return isPaymentClaimed(o.status) && needsAttention(o)
+export function canRetryOrder(o: AttentionOrder): boolean {
+  return isPaymentClaimed(o.status) && hasPipelineWorkLeft(o)
 }

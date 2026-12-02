@@ -86,7 +86,7 @@ export default async function AdminDashboard() {
       label: attention.ordersNeedingAttention === 1
         ? '1 pedido requiere atención'
         : `${attention.ordersNeedingAttention} pedidos requieren atención`,
-      detail: 'Pedidos que cobraron y no se completaron.',
+      detail: 'Cobrados sin completar, reembolsos por registrar en Mindbody o retenciones sin liberar.',
     },
     attention.giftCardsPending > 0 && {
       href: '/admin/giftcards/issued?status=emitida',
