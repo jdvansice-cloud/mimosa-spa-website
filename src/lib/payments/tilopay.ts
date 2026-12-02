@@ -126,6 +126,20 @@ export interface TilopayCallbackParams {
 }
 
 /**
+ * The ways Tilopay may write an amount inside the hash it signs. It formats
+ * like PHP's number_format($amount, 2), which groups thousands: $1,000 is
+ * signed as "1,000.00", not "1000.00" (verified against a real callback on
+ * 2026-12-02, order MO-0003FD). The plain form stays as a fallback; below
+ * $1,000 the two are the same string.
+ */
+export function tilopaySignedAmounts(amountCents: number): string[] {
+  const plain = (amountCents / 100).toFixed(2)
+  const [whole, cents] = plain.split('.')
+  const grouped = `${whole.replace(/\B(?=(\d{3})+(?!\d))/g, ',')}.${cents}`
+  return grouped === plain ? [plain] : [grouped, plain]
+}
+
+/**
  * Validate the OrderHash on the browser redirect. NEVER trust callback params
  * without this: OrderHash = HMAC-SHA256 over the PHP-serialized param set,
  * keyed with `orderId|apiKey|password`.
@@ -135,27 +149,27 @@ export function verifyTilopayHash(p: TilopayCallbackParams): boolean {
   if (!c || !p.OrderHash || !p.tpt) return false
 
   const hashKey = `${p.tpt}|${c.key}|${c.password}`
-  const payload = phpHttpBuildQuery({
-    api_Key: c.key,
-    api_user: c.user,
-    orderId: p.tpt,
-    external_orden_id: p.orderNumber,
-    amount: (p.amountCents / 100).toFixed(2),
-    currency: 'USD',
-    responseCode: p.code ?? '',
-    auth: p.auth ?? '',
-    email: p.buyerEmail,
-  })
-  const computed = crypto.createHmac('sha256', hashKey).update(payload).digest('hex')
+  const received = Buffer.from(String(p.OrderHash), 'utf8')
 
-  try {
-    return crypto.timingSafeEqual(
-      Buffer.from(computed, 'utf8'),
-      Buffer.from(String(p.OrderHash), 'utf8')
-    )
-  } catch {
-    return false
-  }
+  // Every form is a hash only the holder of the key can produce, so accepting
+  // either one gives a forger nothing; rejecting the real one leaves a buyer
+  // charged with no order.
+  return tilopaySignedAmounts(p.amountCents).some((amount) => {
+    const payload = phpHttpBuildQuery({
+      api_Key: c.key,
+      api_user: c.user,
+      orderId: p.tpt as string,
+      external_orden_id: p.orderNumber,
+      amount,
+      currency: 'USD',
+      responseCode: p.code ?? '',
+      auth: p.auth ?? '',
+      email: p.buyerEmail,
+    })
+    const computed = Buffer.from(crypto.createHmac('sha256', hashKey).update(payload).digest('hex'), 'utf8')
+    // timingSafeEqual throws on a length mismatch: a malformed hash is simply not equal.
+    return computed.length === received.length && crypto.timingSafeEqual(computed, received)
+  })
 }
 
 // processModification types: 1 = capture a prior authorization,
