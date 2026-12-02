@@ -12,6 +12,12 @@ import {
 } from '@/lib/giftshop/mindbodyProducts'
 import { validityMonthsOf } from '@/lib/giftshop/validity'
 
+// A change here must show on the very next visit to the shop. With the 'max'
+// profile the next visitor is still served the old catalogue once, so a card
+// just hidden (or the shop just switched off) stays on screen until a second
+// visit. `expire: 0` makes that next visit wait for the fresh data instead.
+const refreshShop = () => revalidateTag(GIFTSHOP_TAG, { expire: 0 })
+
 /** The gift cards configured in Mindbody, or null when Mindbody can't be reached. */
 async function loadMindbodyGiftCards(): Promise<MbGiftCardProduct[] | null> {
   try {
@@ -101,7 +107,7 @@ export async function POST(request: NextRequest) {
     )
   }
 
-  revalidateTag(GIFTSHOP_TAG, 'max')
+  refreshShop()
   return NextResponse.json({ ok: true, id: created.id })
 }
 
@@ -226,6 +232,6 @@ export async function PUT(request: NextRequest) {
     }
   }
 
-  revalidateTag(GIFTSHOP_TAG, 'max')
+  refreshShop()
   return NextResponse.json({ ok: true })
 }
