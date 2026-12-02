@@ -13,6 +13,14 @@ import { fakeSupabase, type FakeRow, type FakeTables } from './fakeSupabase'
 export const world = {
   tables: {} as FakeTables,
   calls: [] as string[],
+  /** Tilopay answers "no" to a capture, void or refund (it still records the call). */
+  tilopayRefuses: false,
+}
+
+/** Call in beforeEach: forgets the recorded calls and the switches above (seeding replaces the tables). */
+export function resetWorld(): void {
+  world.calls = []
+  world.tilopayRefuses = false
 }
 
 const serviceTotalCents = () =>
@@ -36,7 +44,7 @@ export const mindbodyModule = {
 
 const tilopayCall = (name: string) => async () => {
   world.calls.push(`tilopay:${name}`)
-  return { ok: true, raw: {} }
+  return { ok: !world.tilopayRefuses, raw: {} }
 }
 export const tilopayModule = {
   captureTilopayPayment: tilopayCall('capture'),

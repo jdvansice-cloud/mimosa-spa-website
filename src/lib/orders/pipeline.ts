@@ -183,6 +183,12 @@ export async function runPaidOrderPipeline(
   // caller (callback, checkout, cron, admin actions, payment recovery).
   if (!isPaymentClaimed(loaded.order.status)) return { ok: false, reason: 'not_paid' }
 
+  // The status says the payment was claimed; the card row says what became of
+  // the money. A hold that was released or a charge that was refunded is gone,
+  // even if the order's own status was never updated to say so.
+  const card = tilopayPayment(loaded)
+  if (card && (card.status === 'voided' || card.status === 'refunded')) return { ok: false, reason: 'not_paid' }
+
   // ---- STEP 1: book appointments (before any money is captured) ----
   if (serviceItems(loaded).length > 0 && !loaded.order.booked_at) {
     const outcome = await bookOrderServices(supabase, loaded, origin)
@@ -195,7 +201,15 @@ export async function runPaidOrderPipeline(
   // Never capture a gift-card-only order: its charge was created with
   // capture:1 and is already captured. Two independent guards (no services,
   // or the payment row is already captured) so a replay can't double-capture.
-  const needsCapture = !isImmediateCapture(loaded.items) && !!tp && tp.status === 'authorized'
+  //
+  // An order with a service goes on only once its card row says `captured`.
+  // Whatever else the row says, the capture is attempted now, and a refusal
+  // stops the pipeline: `authorized` is the normal case, `pending` an order
+  // claimed just before the process died (the row was never updated), `failed`
+  // a capture that did not go through last time. Capturing only on
+  // `authorized` let a re-run of the other two mark the order captured and
+  // post its sale with no money taken.
+  const needsCapture = !isImmediateCapture(loaded.items) && !!tp && tp.status !== 'captured'
   if (tp && needsCapture) {
     const cap = await captureTilopayPayment(loaded.order.order_number, tp.amount_cents)
     if (!cap.ok) {
