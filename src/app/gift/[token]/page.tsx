@@ -3,6 +3,7 @@ import Link from 'next/link'
 import { giftshopAdminClient } from '@/lib/giftshop/data'
 import { GiftBarcode } from '@/components/giftshop/GiftBarcode'
 import { formatTreatmentNames } from '@/lib/giftcards/treatments'
+import { conditionsForDatedCard } from '@/lib/giftshop/validity'
 
 export const dynamic = 'force-dynamic'
 
@@ -53,6 +54,9 @@ export default async function GiftViewPage({
         day: 'numeric',
       })
     : null
+  // The card's own date is printed above the conditions, so a general
+  // "12 meses" line is left out where it would say something different.
+  const conditions = conditionsForDatedCard(settings?.conditions_es ?? [], !!expiry && !redeemed)
 
   return (
     <main className="min-h-screen flex items-center justify-center p-4">
@@ -153,10 +157,10 @@ export default async function GiftViewPage({
             </div>
 
             {/* Conditions */}
-            {settings?.conditions_es && settings.conditions_es.length > 0 && !voided && (
+            {conditions.length > 0 && !voided && (
               <div className="px-8 pb-6">
                 <ul className="text-[11px] text-warm-gray space-y-1 border-t border-beige pt-4">
-                  {settings.conditions_es.map((c: string, i: number) => (
+                  {conditions.map((c: string, i: number) => (
                     <li key={i}>· {c}</li>
                   ))}
                 </ul>
