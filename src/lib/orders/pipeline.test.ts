@@ -178,6 +178,42 @@ describe('runPaidOrderPipeline and the money on the card', () => {
     expect(order().status).toBe('fulfilled')
   })
 
+  // The capture was approved and the order says so (captured_at), but the card
+  // row was never saved as captured. Tilopay refuses a second capture.
+  it('does not capture again an order that already says it was charged, and finishes it', async () => {
+    seedServiceOrder(
+      {
+        status: 'captured', booked_at: '2026-12-02T20:31:00.000Z', captured_at: '2026-12-02T20:31:05.000Z',
+        failure_code: 'posting_failed', posting_attempts: 1,
+      },
+      { status: 'authorized', tilopay_tpt: '6590905' }
+    )
+    world.tilopayRefuses = true
+
+    expect(await run()).toEqual({ ok: true })
+
+    expect(world.calls).toEqual(['mindbody:preflight', 'invoice', 'mindbody:sale'])
+    expect(card().status).toBe('captured')
+    expect(order()).toMatchObject({ status: 'fulfilled', failure_code: null, mindbody_sale_id: 9001 })
+  })
+
+  it('clears a "capture failed" that a second capture left on an order already charged and posted', async () => {
+    seedServiceOrder(
+      {
+        status: 'posted', booked_at: '2026-12-02T20:31:00.000Z', captured_at: '2026-12-02T20:31:05.000Z',
+        mindbody_sale_id: 9001, posting_attempts: 1, failure_code: 'capture_failed', failure_detail: '{"type":"400"}',
+      },
+      { status: 'failed', tilopay_tpt: '6590905' }
+    )
+    world.tilopayRefuses = true
+
+    expect(await run()).toEqual({ ok: true })
+
+    expect(world.calls).toEqual(['invoice'])
+    expect(card().status).toBe('captured')
+    expect(order()).toMatchObject({ status: 'fulfilled', failure_code: null, failure_detail: null })
+  })
+
   it.each(['voided', 'refunded'])('does not book or post an order whose card row is %s', async (status) => {
     seedServiceOrder({ status: 'authorized' }, { status })
 

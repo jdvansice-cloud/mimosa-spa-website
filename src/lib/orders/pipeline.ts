@@ -209,7 +209,21 @@ export async function runPaidOrderPipeline(
   // a capture that did not go through last time. Capturing only on
   // `authorized` let a re-run of the other two mark the order captured and
   // post its sale with no money taken.
-  const needsCapture = !isImmediateCapture(loaded.items) && !!tp && tp.status !== 'captured'
+  const rowNotCaptured = !isImmediateCapture(loaded.items) && !!tp && tp.status !== 'captured'
+  // The order itself is the record that the money was taken: `captured_at` is
+  // written only after an approved capture. When it is set and the row
+  // disagrees, the row was not saved (or a second capture, which Tilopay
+  // refuses, marked it failed). Capturing again would turn a charged order
+  // into a "capture failed" one, so the row is put right instead.
+  const alreadyCharged = rowNotCaptured && !!loaded.order.captured_at
+  const needsCapture = rowNotCaptured && !alreadyCharged
+  if (tp && alreadyCharged) {
+    await supabase.from('order_payments')
+      .update({ status: 'captured', updated_at: nowIso() }).eq('id', tp.id)
+    if (loaded.order.failure_code === 'capture_failed') {
+      await setOrder(supabase, orderId, { failure_code: null, failure_detail: null })
+    }
+  }
   if (tp && needsCapture) {
     const cap = await captureTilopayPayment(loaded.order.order_number, tp.amount_cents)
     if (!cap.ok) {
