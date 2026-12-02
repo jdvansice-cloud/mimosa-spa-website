@@ -9,7 +9,7 @@ import { track } from '@/lib/track'
 import { GIFT_SHOP_PATH } from '@/lib/nav'
 import { readBuyerDraft, writeBuyerDraft } from '@/lib/bag/buyerDraft'
 import { PhoneInput } from '@/components/shared/PhoneInput'
-import { usd as money } from '@/lib/money'
+import { usd as money, usdWhole } from '@/lib/money'
 
 interface CheckoutConfig {
   enabled: boolean
@@ -606,9 +606,15 @@ export function CheckoutClient({ locale }: { locale: string }) {
             </div>
           )}
           {giftCards.map(g => (
-            <div key={g.key} className="flex justify-between text-warm-gray">
-              <dt>{g.name}</dt>
-              <dd>{money(g.amountCents)}</dd>
+            <div key={g.key} className="flex justify-between gap-3 text-warm-gray">
+              <dt>
+                {g.name}
+                {g.faceValueCents && g.faceValueCents > g.amountCents ? (
+                  // "Compra 1,000, recibe 1,350": the buyer sees what the card is worth before paying.
+                  <span className="text-rose-700"> · {en ? 'get' : 'recibe'} {usdWhole(g.faceValueCents)}</span>
+                ) : null}
+              </dt>
+              <dd className="shrink-0">{money(g.amountCents)}</dd>
             </div>
           ))}
           {discountCents > 0 && (
