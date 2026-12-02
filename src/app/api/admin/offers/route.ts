@@ -7,6 +7,9 @@ import { OFFERS_TAG } from '@/lib/offers'
 const supabaseUrl = process.env.NEXT_PUBLIC_SUPABASE_URL!
 const supabaseServiceKey = process.env.SUPABASE_SERVICE_ROLE_KEY!
 
+// `expire: 0`: the next visit waits for the saved offers; 'max' would show the old ones once more.
+const refreshOffers = () => revalidateTag(OFFERS_TAG, { expire: 0 })
+
 const EDITABLE_FIELDS = [
   'key',
   'page',
@@ -75,7 +78,7 @@ export async function POST(request: NextRequest) {
     .single()
 
   if (error) return NextResponse.json({ error: error.message }, { status: 500 })
-  revalidateTag(OFFERS_TAG, 'max')
+  refreshOffers()
   return NextResponse.json({ data })
 }
 
@@ -96,7 +99,7 @@ export async function PUT(request: NextRequest) {
     .single()
 
   if (error) return NextResponse.json({ error: error.message }, { status: 500 })
-  revalidateTag(OFFERS_TAG, 'max')
+  refreshOffers()
   return NextResponse.json({ data })
 }
 
@@ -112,6 +115,6 @@ export async function DELETE(request: NextRequest) {
   const { error } = await supabase.from('marketing_offers').delete().eq('id', id)
 
   if (error) return NextResponse.json({ error: error.message }, { status: 500 })
-  revalidateTag(OFFERS_TAG, 'max')
+  refreshOffers()
   return NextResponse.json({ ok: true })
 }

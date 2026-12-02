@@ -7,6 +7,9 @@ import { REVIEWS_TAG } from '@/lib/reviews'
 const supabaseUrl = process.env.NEXT_PUBLIC_SUPABASE_URL!
 const supabaseServiceKey = process.env.SUPABASE_SERVICE_ROLE_KEY!
 
+// `expire: 0`: the next visit waits for the saved reviews; 'max' would show the old ones once more.
+const refreshReviews = () => revalidateTag(REVIEWS_TAG, { expire: 0 })
+
 const EDITABLE_FIELDS = [
   'kind',
   'quote_es',
@@ -64,7 +67,7 @@ export async function POST(request: NextRequest) {
     .single()
 
   if (error) return NextResponse.json({ error: error.message }, { status: 500 })
-  revalidateTag(REVIEWS_TAG, 'max')
+  refreshReviews()
   return NextResponse.json({ data })
 }
 
@@ -87,7 +90,7 @@ export async function PUT(request: NextRequest) {
     .single()
 
   if (error) return NextResponse.json({ error: error.message }, { status: 500 })
-  revalidateTag(REVIEWS_TAG, 'max')
+  refreshReviews()
   return NextResponse.json({ data })
 }
 
@@ -103,6 +106,6 @@ export async function DELETE(request: NextRequest) {
   const { error } = await supabase.from('site_reviews').delete().eq('id', id)
 
   if (error) return NextResponse.json({ error: error.message }, { status: 500 })
-  revalidateTag(REVIEWS_TAG, 'max')
+  refreshReviews()
   return NextResponse.json({ ok: true })
 }

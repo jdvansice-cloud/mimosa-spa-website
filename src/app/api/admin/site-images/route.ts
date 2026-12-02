@@ -7,6 +7,9 @@ import { SITE_IMAGES_TAG } from '@/lib/site-images'
 const supabaseUrl = process.env.NEXT_PUBLIC_SUPABASE_URL!
 const supabaseServiceKey = process.env.SUPABASE_SERVICE_ROLE_KEY!
 
+// `expire: 0`: the next visit waits for the saved image; 'max' would show the old one once more.
+const refreshSiteImages = () => revalidateTag(SITE_IMAGES_TAG, { expire: 0 })
+
 export async function GET() {
   try {
     const supabase = createClient(supabaseUrl, supabaseServiceKey)
@@ -57,7 +60,7 @@ export async function PUT(request: NextRequest) {
       return NextResponse.json({ error: error.message }, { status: 500 })
     }
 
-    revalidateTag(SITE_IMAGES_TAG, 'max')
+    refreshSiteImages()
     return NextResponse.json({ data })
   } catch {
     return NextResponse.json(

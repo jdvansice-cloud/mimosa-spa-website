@@ -7,6 +7,9 @@ import { SITE_IMAGES_TAG } from '@/lib/site-images'
 const supabaseUrl = process.env.NEXT_PUBLIC_SUPABASE_URL!
 const supabaseServiceKey = process.env.SUPABASE_SERVICE_ROLE_KEY!
 
+// `expire: 0`: the next visit waits for the saved images; 'max' would show the old ones once more.
+const refreshSiteImages = () => revalidateTag(SITE_IMAGES_TAG, { expire: 0 })
+
 // GET ?key= — list variants for a slot (admin)
 export async function GET(request: NextRequest) {
   const denied = await requireAdmin()
@@ -69,7 +72,7 @@ export async function POST(request: NextRequest) {
     .single()
   if (error) return NextResponse.json({ error: error.message }, { status: 500 })
 
-  revalidateTag(SITE_IMAGES_TAG, 'max')
+  refreshSiteImages()
   return NextResponse.json({ data })
 }
 
@@ -85,6 +88,6 @@ export async function DELETE(request: NextRequest) {
   const { error } = await supabase.from('site_image_variants').delete().eq('id', id)
   if (error) return NextResponse.json({ error: error.message }, { status: 500 })
 
-  revalidateTag(SITE_IMAGES_TAG, 'max')
+  refreshSiteImages()
   return NextResponse.json({ ok: true })
 }
