@@ -60,10 +60,31 @@ export function fakeSupabase(tables: FakeTables): SupabaseClient {
     // select('id', { count: 'exact', head: true }): the number of rows, and no rows.
     let counted = false
     let headOnly = false
+    // select('id, order_payments!inner(status)') with .eq('order_payments.kind', v):
+    // a row is kept only when a row of that table pointing at it passes every
+    // filter on `table.column`. The pointer is taken to be this table's name in
+    // the singular plus `_id` (orders → order_id). The inner rows themselves
+    // are not returned.
+    const innerTables: string[] = []
+    const innerFilters: Record<string, Array<(r: FakeRow) => boolean>> = {}
+    const where = (col: string, test: (v: unknown) => boolean) => {
+      const dot = col.indexOf('.')
+      if (dot < 0) filters.push((r) => test(r[col]))
+      else (innerFilters[col.slice(0, dot)] ??= []).push((r) => test(r[col.slice(dot + 1)]))
+      return q
+    }
+    const hasInnerRows = (r: FakeRow): boolean => {
+      const unread = Object.keys(innerFilters).find((t) => !innerTables.includes(t))
+      if (unread) throw new Error(`fakeSupabase: a filter on ${unread}.* needs ${unread}!inner(...) in select()`)
+      const pointer = `${table.replace(/s$/, '')}_id`
+      return innerTables.every((t) =>
+        (tables[t] ?? []).some((child) => child[pointer] === r.id && (innerFilters[t] ?? []).every((f) => f(child)))
+      )
+    }
 
     const run = (): FakeRow[] => {
       if (inserted) return inserted.map((r) => ({ ...r }))
-      let rows = (tables[table] ??= []).filter((r) => filters.every((f) => f(r)))
+      let rows = (tables[table] ??= []).filter((r) => filters.every((f) => f(r)) && hasInnerRows(r))
       if (patch) for (const r of rows) Object.assign(r, patch)
       if (sort) {
         const { col, asc } = sort
@@ -74,7 +95,8 @@ export function fakeSupabase(tables: FakeTables): SupabaseClient {
     }
 
     const q = {
-      select: (_columns?: string, opts?: { count?: string; head?: boolean }) => {
+      select: (columns?: string, opts?: { count?: string; head?: boolean }) => {
+        for (const inner of (columns ?? '').matchAll(/(\w+)!inner\(/g)) innerTables.push(inner[1])
         if (opts?.count) counted = true
         if (opts?.head) headOnly = true
         return q
@@ -93,11 +115,11 @@ export function fakeSupabase(tables: FakeTables): SupabaseClient {
         patch = p
         return q
       },
-      eq: (col: string, v: unknown) => (filters.push((r) => r[col] === v), q),
+      eq: (col: string, v: unknown) => where(col, (x) => x === v),
       is: (col: string, v: unknown) => (filters.push((r) => (r[col] ?? null) === v), q),
       lt: (col: string, v: unknown) => (filters.push((r) => r[col] != null && String(r[col]) < String(v)), q),
       gte: (col: string, v: unknown) => (filters.push((r) => r[col] != null && String(r[col]) >= String(v)), q),
-      in: (col: string, vs: unknown[]) => (filters.push((r) => vs.includes(r[col])), q),
+      in: (col: string, vs: unknown[]) => where(col, (x) => vs.includes(x)),
       or: (conditions: string) => (filters.push(logicCondition(`or(${conditions})`)), q),
       order: (col: string, o?: { ascending?: boolean }) => {
         sort = { col, asc: o?.ascending !== false }

@@ -177,3 +177,70 @@ describe('POST /api/admin/orders/[id] with action "refund"', () => {
     expect(order().pos_refund_required).toBeFalsy()
   })
 })
+
+// A slot that was lost after the card was authorized: the order is cancelled
+// and the hold should have been released. `cardStatus` says what became of it.
+const lostSlot = (cardStatus: string) =>
+  seedServiceOrder(
+    { status: 'cancelled', failure_code: 'slot_lost_voided', notes: 'Pedido web' },
+    { status: cardStatus, tilopay_tpt: '6590905' }
+  )
+const card = () => world.tables.order_payments[0]
+
+describe('POST /api/admin/orders/[id] with action "void" on a lost slot whose hold was not released', () => {
+  it('releases the hold at Tilopay and records it', async () => {
+    lostSlot('failed')
+
+    const res = await act('void')
+
+    expect(res.status).toBe(200)
+    expect(world.calls).toEqual(['tilopay:void'])
+    expect(card().status).toBe('voided')
+    expect(order().status).toBe('cancelled')
+  })
+
+  it('changes nothing when Tilopay refuses again', async () => {
+    lostSlot('failed')
+    world.tilopayRefuses = true
+
+    const res = await act('void')
+
+    expect(res.status).toBe(502)
+    expect(card().status).toBe('failed')
+  })
+})
+
+describe('POST /api/admin/orders/[id] with action "hold_released"', () => {
+  it('records that the hold is gone and who said so, without calling Tilopay', async () => {
+    lostSlot('failed')
+
+    const res = await act('hold_released')
+
+    expect(res.status).toBe(200)
+    expect(world.calls).toEqual([])
+    expect(card().status).toBe('voided')
+    expect(order()).toMatchObject({
+      status: 'cancelled',
+      notes: 'Pedido web | Retención dada por liberada por recepcion@example.com',
+    })
+  })
+
+  // Marking a card row `voided` tells the pipeline the money is gone, so it is
+  // only ever done for a lost slot with a hold still open.
+  it.each([
+    ['an order waiting for its capture', { status: 'authorized' }, 'authorized'],
+    ['a booked order whose capture failed', { status: 'booked', failure_code: 'capture_failed' }, 'failed'],
+    ['a declined card', { status: 'totals_verified', failure_code: 'auth_declined' }, 'failed'],
+    ['a lost slot whose hold was already released', { status: 'cancelled', failure_code: 'slot_lost_voided' }, 'voided'],
+  ])('refuses %s and leaves its card row as it was', async (_what, orderState, cardStatus) => {
+    seedServiceOrder(orderState, { status: cardStatus, tilopay_tpt: '6590905' })
+
+    const res = await act('hold_released')
+
+    expect(res.status).toBe(409)
+    expect((await res.json()).error).toMatch(/no tiene una retención/)
+    expect(card().status).toBe(cardStatus)
+    expect(order().status).toBe(orderState.status)
+    expect(world.calls).toEqual([])
+  })
+})

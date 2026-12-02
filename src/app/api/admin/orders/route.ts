@@ -1,7 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { getGiftCardAdminContext } from '@/lib/giftcards/auth'
 import { ordersAdminClient } from '@/lib/orders/pipeline'
-import { ATTENTION_FILTER } from '@/lib/orders/paidStatus'
+import { attentionFilterFor } from '@/lib/orders/attentionQuery'
 
 // GET /api/admin/orders — unified checkout orders (services + gift cards).
 export async function GET(request: NextRequest) {
@@ -21,8 +21,9 @@ export async function GET(request: NextRequest) {
     .limit(limit)
 
   if (status) query = query.eq('status', status)
-  // "Needs attention": paid and not done (lib/orders/paidStatus.ts). A declined card is not.
-  if (attention) query = query.or(ATTENTION_FILTER)
+  // "Needs attention": money behind the order and something left to do
+  // (lib/orders/paidStatus.ts). A declined card is not.
+  if (attention) query = query.or(await attentionFilterFor(supabase))
 
   const { data, error } = await query
   if (error) return NextResponse.json({ error: error.message }, { status: 500 })

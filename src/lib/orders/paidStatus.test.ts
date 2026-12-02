@@ -1,5 +1,8 @@
 import { describe, it, expect } from 'vitest'
-import { ATTENTION_FILTER, canRetryOrder, currentFailure, failureIsOver, isPaymentClaimed, needsAttention } from './paidStatus'
+import {
+  canRetryOrder, currentFailure, failureIsOver, holdNotReleased, isPaymentClaimed, needsAttention, posRefundPending,
+} from './paidStatus'
+import { attentionFilterFor } from './attentionQuery'
 import { fakeSupabase } from '@/lib/testing/fakeSupabase'
 
 describe('isPaymentClaimed', () => {
@@ -20,7 +23,7 @@ describe('canRetryOrder: when the admin list offers "Reintentar"', () => {
     ['an abandoned checkout', 'totals_verified', null],
     ['a draft', 'draft', null],
     ['an expired order that was declined', 'expired', 'auth_declined'],
-    ['a lost slot whose hold was released', 'cancelled', 'slot_lost_voided'],
+    ['does not count a lost slot whose hold was released', 'cancelled', 'slot_lost_voided'],
     ['a refunded order with an old failure', 'refunded', 'posting_failed'],
   ])('is not offered for %s', (_what, status, failure_code) => {
     expect(canRetryOrder({ status, failure_code })).toBe(false)
@@ -51,6 +54,64 @@ describe('canRetryOrder: when the admin list offers "Reintentar"', () => {
     'is not offered for a finished order that still carries %s from an earlier attempt',
     (failure_code) => expect(canRetryOrder({ status: 'fulfilled', failure_code })).toBe(false)
   )
+})
+
+describe('canRetryOrder and what only a person can settle', () => {
+  it('is not offered for a refund still to be recorded in Mindbody: the pipeline cannot do that', () => {
+    expect(canRetryOrder({ status: 'refunded', failure_code: null, pos_refund_required: true, pos_refund_done_at: null })).toBe(false)
+  })
+
+  it('is not offered for a lost slot whose hold was not released: running the order again would not release it', () => {
+    expect(canRetryOrder({
+      status: 'cancelled', failure_code: 'slot_lost_voided', payments: [{ kind: 'tilopay', status: 'failed' }],
+    })).toBe(false)
+  })
+})
+
+describe('posRefundPending: the card was refunded and Mindbody does not know yet', () => {
+  it('is true until staff confirm they recorded the refund at the POS', () => {
+    expect(posRefundPending({ pos_refund_required: true, pos_refund_done_at: null })).toBe(true)
+  })
+
+  it.each([
+    ['staff confirmed it', { pos_refund_required: true, pos_refund_done_at: '2026-12-02T21:00:00.000Z' }],
+    ['the order had no sale in Mindbody to refund', { pos_refund_required: false, pos_refund_done_at: null }],
+    ['the order was never refunded', {}],
+  ])('is false when %s', (_what, o) => expect(posRefundPending(o)).toBe(false))
+})
+
+describe('holdNotReleased: the slot was lost and the hold on the card is still there', () => {
+  const lostSlot = { status: 'cancelled', failure_code: 'slot_lost_voided' }
+  const card = (status: string) => [{ kind: 'tilopay', status }]
+
+  it.each([
+    ['Tilopay refused to release it', 'failed'],
+    ['the release was never attempted (card row still pending)', 'pending'],
+    ['the release was never recorded', 'authorized'],
+  ])('is true when %s', (_what, status) => {
+    expect(holdNotReleased({ ...lostSlot, payments: card(status) })).toBe(true)
+  })
+
+  it('is false once the hold was released', () => {
+    expect(holdNotReleased({ ...lostSlot, payments: card('voided') })).toBe(false)
+  })
+
+  it('is false for a lost slot paid entirely by gift card: there is no hold', () => {
+    expect(holdNotReleased({ ...lostSlot, payments: [{ kind: 'gift_card', status: 'pending' }] })).toBe(false)
+    expect(holdNotReleased({ ...lostSlot, payments: [] })).toBe(false)
+    expect(holdNotReleased(lostSlot)).toBe(false)
+  })
+
+  // A declined card leaves the same `failed` card row. Nothing was ever held.
+  it.each([
+    ['a declined card', 'totals_verified', 'auth_declined', 'failed'],
+    ['a declined card on an expired order', 'expired', 'auth_declined', 'failed'],
+    ['an abandoned checkout', 'expired', null, 'pending'],
+    ['an order waiting for its capture', 'authorized', null, 'authorized'],
+    ['a booked order whose capture failed', 'booked', 'capture_failed', 'failed'],
+  ])('is false for %s', (_what, status, failure_code, cardStatus) => {
+    expect(holdNotReleased({ status, failure_code, payments: card(cardStatus) })).toBe(false)
+  })
 })
 
 describe('currentFailure: the failure the admin list shows on an order', () => {
@@ -129,9 +190,50 @@ describe('needsAttention: what the admin list counts and filters as "necesitan a
     expect(needsAttention({ status, failure_code })).toBe(expected)
   })
 
-  it('agrees with the filter the list sends to the database', async () => {
-    const orders = cases.map(([status, failure_code], i) => ({ id: `o${i}`, status, failure_code }))
-    const { data } = await fakeSupabase({ orders }).from('orders').select('id').or(ATTENTION_FILTER)
-    expect((data ?? []).map((o) => o.id)).toEqual(orders.filter(needsAttention).map((o) => o.id))
+  // Not about the pipeline: two things only a person can settle.
+  type More = { pos_refund_required?: boolean; pos_refund_done_at?: string | null; card?: string }
+  const moreCases: Array<[what: string, status: string, failure_code: string | null, more: More, expected: boolean]> = [
+    ['counts a refund still to record in Mindbody', 'refunded', null, { pos_refund_required: true, pos_refund_done_at: null }, true],
+    ['does not count a refund already recorded in Mindbody', 'refunded', null, { pos_refund_required: true, pos_refund_done_at: '2026-12-02T21:00:00.000Z' }, false],
+    ['does not count a refund with no sale in Mindbody', 'refunded', null, { pos_refund_required: false, card: 'refunded' }, false],
+    ['counts a lost slot whose hold Tilopay did not release', 'cancelled', 'slot_lost_voided', { card: 'failed' }, true],
+    ['counts a lost slot whose release was never attempted', 'cancelled', 'slot_lost_voided', { card: 'pending' }, true],
+    ['does not count a lost slot whose hold was released', 'cancelled', 'slot_lost_voided', { card: 'voided' }, false],
+    ['does not count a declined card (same failed card row)', 'totals_verified', 'auth_declined', { card: 'failed' }, false],
+    ['does not count a declined card on an expired order', 'expired', 'auth_declined', { card: 'failed' }, false],
+    ['does not count an abandoned checkout', 'expired', null, { card: 'pending' }, false],
+    ['does not count a finished order', 'fulfilled', null, { card: 'captured' }, false],
+    ['counts a paid order that is stuck', 'captured', 'posting_failed', { card: 'captured' }, true],
+  ]
+  const asOrder = (id: string, status: string, failure_code: string | null, { card, ...flags }: More = {}) => ({
+    id, status, failure_code, ...flags,
+    payments: card ? [{ order_id: id, kind: 'tilopay', status: card }] : [],
+  })
+
+  it.each(moreCases)('%s', (what, status, failure_code, more, expected) => {
+    expect(needsAttention(asOrder('o', status, failure_code, more)), what).toBe(expected)
+  })
+
+  it('agrees with the filter the list and the dashboard send to the database', async () => {
+    const orders = [
+      ...cases.map(([status, failure_code], i) => asOrder(`a${i}`, status, failure_code)),
+      ...moreCases.map(([, status, failure_code, more], i) => asOrder(`b${i}`, status, failure_code, more)),
+    ]
+    const db = fakeSupabase({
+      orders: orders.map(({ payments: _payments, ...row }) => row),
+      order_payments: orders.flatMap((o) => o.payments),
+    })
+
+    // What the tables above say counts, not what the function says: each side
+    // is held to the same list, so the two cannot agree by both being wrong.
+    const expected = [
+      ...cases.flatMap(([, , counts], i) => (counts ? [`a${i}`] : [])),
+      ...moreCases.flatMap(([, , , , counts], i) => (counts ? [`b${i}`] : [])),
+    ]
+
+    const { data } = await db.from('orders').select('id').or(await attentionFilterFor(db))
+
+    expect((data ?? []).map((o) => o.id)).toEqual(expected)
+    expect(orders.filter(needsAttention).map((o) => o.id)).toEqual(expected)
   })
 })

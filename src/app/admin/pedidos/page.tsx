@@ -4,7 +4,7 @@ import { useCallback, useEffect, useState } from 'react'
 import { AlertTriangle, Loader2, RefreshCw, ShoppingBag } from 'lucide-react'
 import { AdminPage } from '@/components/admin/AdminPage'
 import { AdminTable, CardField, StatusPill, type AdminColumn } from '@/components/admin/AdminTable'
-import { canRetryOrder, currentFailure, failureIsOver, needsAttention } from '@/lib/orders/paidStatus'
+import { canRetryOrder, currentFailure, failureIsOver, holdNotReleased, needsAttention, posRefundPending } from '@/lib/orders/paidStatus'
 
 interface OrderItem {
   item_type: string
@@ -78,6 +78,8 @@ const FAILURE: Record<string, string> = {
   gc_balance_short: 'Saldo de gift card insuficiente',
 }
 
+const HOLD_NOT_RELEASED = 'Horario perdido — falta liberar la retención en la tarjeta'
+
 const money = (c: number) => `$${(c / 100).toFixed(2)}`
 const dt = (s: string | null) =>
   s ? new Date(s).toLocaleString('es-PA', { timeZone: 'America/Panama', day: '2-digit', month: 'short', hour: 'numeric', minute: '2-digit' }) : '—'
@@ -111,6 +113,7 @@ export default function AdminPedidosPage() {
     const confirmMsg: Record<string, string> = {
       void: '¿Anular la autorización? El cliente no queda cobrado.',
       refund: '¿Reembolsar el pago? Luego debes anular la venta en Mindbody y emitir la nota de crédito.',
+      hold_released: '¿Confirmas que la retención ya no aparece en Tilopay? El pedido dejará de contar como pendiente.',
     }
     if (confirmMsg[action] && !confirm(confirmMsg[action])) return
     setBusyId(id)
@@ -134,15 +137,16 @@ export default function AdminPedidosPage() {
 
   const attentionCount = orders.filter(needsAttention).length
 
-  const posRefundPending = (o: OrderRow) => o.pos_refund_required && !o.pos_refund_done_at
-
   /**
    * Why the order went no further ("Pago rechazado"), or what it still lacks.
    * Nothing for a finished order that only carries an earlier attempt's failure.
    */
   const failureLabel = (o: OrderRow, margin = 'mt-1') => {
     const failure = currentFailure(o)
-    return failure ? <p className={`${margin} text-[11px] text-red-600`}>{FAILURE[failure] ?? failure}</p> : null
+    if (!failure) return null
+    // "Autorización anulada" would be false here: the hold is still on the card.
+    const text = holdNotReleased(o) ? HOLD_NOT_RELEASED : FAILURE[failure] ?? failure
+    return <p className={`${margin} text-[11px] text-red-600`}>{text}</p>
   }
 
   const orderCell = (o: OrderRow) => (
@@ -228,6 +232,21 @@ export default function AdminPedidosPage() {
           className="min-h-[44px] rounded-lg border border-beige-400 px-3 text-xs disabled:opacity-50">
           Anular
         </button>
+      )}
+      {/* A lost slot whose hold was not released: try the release again at
+          Tilopay, or confirm it is already gone there (it lapsed, or was
+          released in the Tilopay portal). */}
+      {holdNotReleased(o) && (
+        <>
+          <button onClick={() => act(o.id, 'void')} disabled={busyId === o.id}
+            className="min-h-[44px] rounded-lg bg-dark px-3 text-xs font-medium text-cream disabled:opacity-50">
+            {busyId === o.id ? <Loader2 className="h-3 w-3 animate-spin" /> : 'Liberar retención'}
+          </button>
+          <button onClick={() => act(o.id, 'hold_released')} disabled={busyId === o.id}
+            className="min-h-[44px] rounded-lg border border-beige-400 px-3 text-xs disabled:opacity-50">
+            Ya está liberada
+          </button>
+        </>
       )}
       {['captured', 'posted', 'invoiced', 'fulfilled'].includes(o.status) && (
         <button onClick={() => act(o.id, 'refund')} disabled={busyId === o.id}
@@ -353,7 +372,7 @@ export default function AdminPedidosPage() {
         {attentionCount > 0 && !onlyAttention && (
           <div className="flex items-center gap-2 rounded-lg bg-amber-50 px-4 py-3 text-sm text-amber-800">
             <AlertTriangle className="h-4 w-4 shrink-0" />
-            {attentionCount} pedido(s) necesitan atención (fallo o proceso incompleto).
+            {attentionCount} pedido(s) necesitan atención (proceso incompleto, reembolso por registrar o retención sin liberar).
           </div>
         )}
         <AdminTable

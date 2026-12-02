@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { getGiftCardAdminContext } from '@/lib/giftcards/auth'
 import { loadOrder, ordersAdminClient, runPaidOrderPipeline } from '@/lib/orders/pipeline'
+import { holdNotReleased } from '@/lib/orders/paidStatus'
 import { captureTilopayPayment, refundTilopayPayment, voidTilopayPayment } from '@/lib/payments/tilopay'
 import { SITE_URL } from '@/lib/nav'
 
@@ -15,6 +16,8 @@ import { SITE_URL } from '@/lib/nav'
  *  refund    refund a captured payment (Tilopay leg only — Mindbody cannot
  *            return a Custom-tender sale, so the POS refund is flagged instead)
  *  pos_refund_done  staff confirming that POS refund was recorded
+ *  hold_released    staff confirming the hold of a lost slot is gone at Tilopay,
+ *                   when `void` could not release it from here
  */
 export async function POST(
   request: NextRequest,
@@ -115,6 +118,25 @@ export async function POST(
     // who and when so the outstanding-work list clears on evidence, not memory.
     await supabase.from('orders')
       .update({ pos_refund_done_at: now, pos_refund_done_by: ctx.email ?? 'admin', updated_at: now })
+      .eq('id', id)
+    return NextResponse.json({ ok: true })
+  }
+
+  if (action === 'hold_released') {
+    // A slot was lost and Tilopay would not release the hold from here (it had
+    // already lapsed, or was released in the Tilopay portal). Staff confirm it
+    // is gone, and the card row says so from now on. Refused for any other
+    // order: `voided` tells the pipeline the money is gone, and on a live
+    // authorization that would strand a paid order.
+    if (!tp || !holdNotReleased({ ...loaded.order, payments: loaded.payments })) {
+      return NextResponse.json({ error: 'Este pedido no tiene una retención pendiente de liberar.' }, { status: 409 })
+    }
+    await supabase.from('order_payments').update({ status: 'voided', updated_at: now }).eq('id', tp.id)
+    await supabase.from('orders')
+      .update({
+        notes: [loaded.order.notes, `Retención dada por liberada por ${ctx.email ?? 'admin'}`].filter(Boolean).join(' | '),
+        updated_at: now,
+      })
       .eq('id', id)
     return NextResponse.json({ ok: true })
   }
