@@ -10,6 +10,7 @@ import {
   voidTilopayPayment,
 } from '@/lib/payments/tilopay'
 import { giftCardChildRow, isImmediateCapture } from './giftCardItems'
+import { isPaymentClaimed } from './paidStatus'
 import { fulfillOrder, resolvePaymentInfo, tenderNameFor } from '@/lib/giftshop/fulfillment'
 import { sendOrderReceipt } from './orderReceipt'
 import { centsToDollars } from './totals'
@@ -156,12 +157,17 @@ const giftCardPayments = (l: LoadedOrder) => l.payments.filter(p => p.kind === '
 
 export type PipelineOutcome =
   | { ok: true }
-  | { ok: false; reason: 'slot_lost' | 'capture_failed' | 'posting_failed' | 'not_found' }
+  | { ok: false; reason: 'slot_lost' | 'capture_failed' | 'posting_failed' | 'not_found' | 'not_paid' }
 
 /**
  * Run everything that follows a successful authorization (or a full-gift-card
  * "payment"). Safe to re-run: every step is status/timestamp-guarded.
  * `origin` is the deployment origin for internal API calls (request.nextUrl.origin).
+ *
+ * Only for an order whose payment was claimed. The caller claims it first (the
+ * verified redirect, Tilopay's own record, a full gift-card cover, an admin
+ * capture) by moving the order out of `totals_verified`; for any order that
+ * was not claimed this returns `not_paid` and touches nothing.
  */
 export async function runPaidOrderPipeline(
   orderId: string,
@@ -170,6 +176,12 @@ export async function runPaidOrderPipeline(
   const supabase = ordersAdminClient()
   let loaded = await loadOrder(supabase, orderId)
   if (!loaded) return { ok: false, reason: 'not_found' }
+
+  // Nothing below asks whether the money came in: the steps only look at what
+  // is still undone, so an unpaid order would be booked, marked captured,
+  // posted and have its gift cards issued. Checked here, once, for every
+  // caller (callback, checkout, cron, admin actions, payment recovery).
+  if (!isPaymentClaimed(loaded.order.status)) return { ok: false, reason: 'not_paid' }
 
   // ---- STEP 1: book appointments (before any money is captured) ----
   if (serviceItems(loaded).length > 0 && !loaded.order.booked_at) {

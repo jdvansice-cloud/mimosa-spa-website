@@ -1,6 +1,6 @@
 // Test double for the handful of PostgREST calls the order code makes: an
-// in-memory table set where filters and updates really apply, so a test can
-// check what a status-guarded update did (and that a second one did nothing).
+// in-memory table set where filters, inserts and updates really apply, so a test
+// can check what a status-guarded update did (and that a second one did nothing).
 // Test-only: nothing under src/ outside *.test.ts imports this.
 
 import type { SupabaseClient } from '@supabase/supabase-js'
@@ -12,10 +12,12 @@ export function fakeSupabase(tables: FakeTables): SupabaseClient {
   const from = (table: string) => {
     const filters: Array<(r: FakeRow) => boolean> = []
     let patch: FakeRow | null = null
+    let inserted: FakeRow[] | null = null
     let sort: { col: string; asc: boolean } | null = null
     let max: number | null = null
 
     const run = (): FakeRow[] => {
+      if (inserted) return inserted.map((r) => ({ ...r }))
       let rows = (tables[table] ??= []).filter((r) => filters.every((f) => f(r)))
       if (patch) for (const r of rows) Object.assign(r, patch)
       if (sort) {
@@ -28,6 +30,16 @@ export function fakeSupabase(tables: FakeTables): SupabaseClient {
 
     const q = {
       select: () => q,
+      // Rows are stored at once and get an id when they bring none.
+      insert: (rows: FakeRow | FakeRow[]) => {
+        const stored = (tables[table] ??= [])
+        inserted = (Array.isArray(rows) ? rows : [rows]).map((r) => {
+          const row = { id: `${table}-${stored.length + 1}`, ...r }
+          stored.push(row)
+          return row
+        })
+        return q
+      },
       update: (p: FakeRow) => {
         patch = p
         return q

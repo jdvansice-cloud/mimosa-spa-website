@@ -353,6 +353,12 @@ export async function POST(request: NextRequest) {
     await supabase.from('order_payments')
       .update({ status: 'authorized' }).eq('order_id', order.id).eq('kind', 'gift_card')
     const outcome = await runPaidOrderPipeline(order.id, request.nextUrl.origin)
+    if (!outcome.ok && outcome.reason === 'not_paid') {
+      // The claim above did not take (a database error): nothing was booked
+      // and no gift card was redeemed, so the buyer is not told it is paid.
+      console.error('Checkout: full gift-card cover was not claimed for', order.order_number)
+      return NextResponse.json({ error: 'No pudimos completar el pedido. Intenta de nuevo.' }, { status: 500 })
+    }
     if (!outcome.ok && outcome.reason === 'slot_lost') {
       return NextResponse.json(
         { error: 'Ese horario ya no está disponible. Elige otro horario.', timeUnavailable: true },
