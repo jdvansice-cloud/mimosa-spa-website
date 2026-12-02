@@ -351,14 +351,36 @@ async function bookOrderServices(
 
   if (res.status === 409 && json?.timeUnavailable) {
     // Slot lost after retries → void the hold; nothing was ever charged.
+    // Whatever the card row says short of `captured`: `pending` is an order
+    // claimed just before the process died, and its hold is just as real.
     const tp = tilopayPayment(loaded)
-    if (tp && tp.status === 'authorized') {
+    let notReleased: string | null = null
+    if (tp && tp.status !== 'captured') {
       const v = await voidTilopayPayment(order.order_number, tp.amount_cents)
       await supabase.from('order_payments')
         .update({ status: v.ok ? 'voided' : 'failed', updated_at: nowIso() }).eq('id', tp.id)
+      if (!v.ok) notReleased = JSON.stringify(v.raw).slice(0, 300)
     }
     await setOrder(supabase, order.id, { status: 'cancelled', cancelled_at: nowIso() })
-    await fail(supabase, order.id, 'slot_lost_voided', 'Slot no longer available after retries')
+    // The code is `slot_lost_voided` either way (the only lost-slot code the
+    // database accepts). Whether the hold is still on the card is on the card
+    // row, which the admin list goes by (holdNotReleased) to count the order
+    // and offer "Liberar retención". The detail keeps what Tilopay answered;
+    // it says "at the time" because it stays after a later release.
+    await fail(
+      supabase, order.id, 'slot_lost_voided',
+      notReleased === null
+        ? 'Slot no longer available after retries'
+        : `Slot no longer available after retries. Tilopay did not release the hold at the time: ${notReleased}`
+    )
+    if (notReleased !== null) {
+      // Nobody is looking at the admin list when this happens.
+      console.error(
+        `ALARM: order ${order.order_number} lost its slot and Tilopay did not release the hold on the card. ` +
+        `Release it in ${origin}/admin/pedidos or in the Tilopay portal:`,
+        notReleased
+      )
+    }
     return { ok: false, reason: 'slot_lost' }
   }
   if (!res.ok || !json?.success) {

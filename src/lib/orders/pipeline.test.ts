@@ -1,5 +1,7 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
-import { bookRoute, resetWorld, seedGiftCardOrder, seedMixedOrder, seedServiceOrder, world } from '@/lib/testing/orderPipelineWorld'
+import {
+  bookRoute, listedOrder, resetWorld, seedGiftCardOrder, seedMixedOrder, seedServiceOrder, slotTakenRoute, world,
+} from '@/lib/testing/orderPipelineWorld'
 
 // The real pipeline against an in-memory database. Only what leaves the
 // process is replaced: see lib/testing/orderPipelineWorld.ts.
@@ -13,6 +15,7 @@ vi.mock('@/lib/efactura/emit', async () => (await import('@/lib/testing/orderPip
 import { runPaidOrderPipeline } from './pipeline'
 import { recoverOrderPayment, type RecoveryServices } from './paymentRecovery'
 import { fakeSupabase } from '@/lib/testing/fakeSupabase'
+import { holdNotReleased } from './paidStatus'
 
 const run = () => runPaidOrderPipeline('o1', 'https://mimosa.example')
 const order = () => world.tables.orders[0]
@@ -308,6 +311,59 @@ describe('runPaidOrderPipeline and the money on the card', () => {
 
     expect(world.calls).toEqual(['invoice', 'giftcard:issue MO-0004AB-G1', 'receipt'])
     expect(order().status).toBe('fulfilled')
+  })
+})
+
+describe('runPaidOrderPipeline when the time was taken while the customer paid', () => {
+  const card = () => world.tables.order_payments[0]
+  let alarm: ReturnType<typeof vi.spyOn>
+
+  beforeEach(() => {
+    vi.stubGlobal('fetch', slotTakenRoute)
+    alarm = vi.spyOn(console, 'error').mockImplementation(() => {})
+  })
+  afterEach(() => alarm.mockRestore())
+
+  it('releases the hold and cancels the order', async () => {
+    seedServiceOrder({ status: 'authorized' }, { status: 'authorized', tilopay_tpt: '6590905' })
+
+    expect(await run()).toEqual({ ok: false, reason: 'slot_lost' })
+
+    expect(world.calls).toEqual(['book', 'tilopay:void'])
+    expect(card().status).toBe('voided')
+    expect(order()).toMatchObject({
+      status: 'cancelled', failure_code: 'slot_lost_voided', failure_detail: 'Slot no longer available after retries',
+    })
+    expect(holdNotReleased(listedOrder())).toBe(false)
+    expect(alarm).not.toHaveBeenCalled()
+  })
+
+  // The admin list already shows such an order as a hold to release (the card
+  // row is not `voided`). The order itself has to say why, and the log has to
+  // raise it: nobody is looking at the list when it happens.
+  it('records what Tilopay answered and raises an alarm when the hold is not released', async () => {
+    seedServiceOrder({ status: 'authorized' }, { status: 'authorized', tilopay_tpt: '6590905' })
+    world.tilopayRefuses = true
+
+    expect(await run()).toEqual({ ok: false, reason: 'slot_lost' })
+
+    expect(world.calls).toEqual(['book', 'tilopay:void'])
+    expect(order()).toMatchObject({ status: 'cancelled', failure_code: 'slot_lost_voided' })
+    expect(order().failure_detail).toMatch(/Tilopay did not release the hold at the time: \{\}/)
+    expect(card().status).toBe('failed')
+    expect(holdNotReleased(listedOrder())).toBe(true)
+    expect(alarm).toHaveBeenCalledTimes(1)
+    expect(alarm.mock.calls[0].join(' ')).toMatch(/^ALARM: .*MO-0004AB/)
+  })
+
+  it('releases the hold of an order claimed just before the process died (card row still pending)', async () => {
+    seedServiceOrder({ status: 'authorized' }, { status: 'pending', tilopay_tpt: '6590905' })
+
+    expect(await run()).toEqual({ ok: false, reason: 'slot_lost' })
+
+    expect(world.calls).toEqual(['book', 'tilopay:void'])
+    expect(card().status).toBe('voided')
+    expect(holdNotReleased(listedOrder())).toBe(false)
   })
 })
 

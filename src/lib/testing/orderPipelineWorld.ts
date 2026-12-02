@@ -93,6 +93,19 @@ export const bookRoute = async () => {
   return Response.json({ success: true, appointments: [{ Id: 501 }], confirmationNumber: 'MB-501' })
 }
 
+/** The same route answering that the time was taken while the customer paid. */
+export const slotTakenRoute = async () => {
+  world.calls.push('book')
+  return Response.json({ success: false, timeUnavailable: true }, { status: 409 })
+}
+
+/** The seeded order with its payments, the way the admin list is given it. */
+export const listedOrder = () => ({
+  status: world.tables.orders[0].status as string,
+  failure_code: world.tables.orders[0].failure_code as string | null,
+  payments: world.tables.order_payments.map((p) => ({ kind: p.kind as string, status: p.status as string })),
+})
+
 const orderRow = (over: FakeRow): FakeRow => ({
   id: 'o1',
   order_number: 'MO-0004AB',
