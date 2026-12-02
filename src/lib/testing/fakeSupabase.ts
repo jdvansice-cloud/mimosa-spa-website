@@ -50,7 +50,34 @@ function logicCondition(expr: string): (r: FakeRow) => boolean {
   throw new Error(`fakeSupabase: cannot read this filter: ${expr}`)
 }
 
-export function fakeSupabase(tables: FakeTables): SupabaseClient {
+/** `%` and `_` as SQL LIKE reads them; a backslash makes the next character literal. */
+function likePattern(pattern: string): RegExp {
+  const literal = (ch: string) => ch.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+  let source = ''
+  for (let i = 0; i < pattern.length; i++) {
+    const ch = pattern[i]
+    if (ch === '\\' && i + 1 < pattern.length) source += literal(pattern[++i])
+    else if (ch === '%') source += '.*'
+    else if (ch === '_') source += '.'
+    else source += literal(ch)
+  }
+  return new RegExp(`^${source}$`)
+}
+
+/** Numbers compare as numbers, anything else as text (timestamps are ISO strings). */
+const atMost = (a: unknown, b: unknown): boolean =>
+  typeof a === 'number' && typeof b === 'number' ? a <= b : String(a) <= String(b)
+
+export interface FakeOptions {
+  /** What the real table fills in when an insert leaves a column out, per table. */
+  defaults?: Record<string, FakeRow>
+  /** Database functions, by name: what `.rpc(name, args)` answers. */
+  rpc?: Record<string, (args: unknown) => unknown>
+  /** Asked before every read: true makes that read answer with an error and no rows. */
+  readFails?: (table: string) => boolean
+}
+
+export function fakeSupabase(tables: FakeTables, options: FakeOptions = {}): SupabaseClient {
   const from = (table: string) => {
     const filters: Array<(r: FakeRow) => boolean> = []
     let patch: FakeRow | null = null
@@ -94,6 +121,12 @@ export function fakeSupabase(tables: FakeTables): SupabaseClient {
       return rows.map((r) => ({ ...r }))
     }
 
+    // A read the database did not answer (inserts and updates always go through).
+    const unanswered = () =>
+      !patch && !inserted && options.readFails?.(table)
+        ? { data: null, error: { message: 'the database did not answer' } }
+        : null
+
     const q = {
       select: (columns?: string, opts?: { count?: string; head?: boolean }) => {
         for (const inner of (columns ?? '').matchAll(/(\w+)!inner\(/g)) innerTables.push(inner[1])
@@ -105,7 +138,7 @@ export function fakeSupabase(tables: FakeTables): SupabaseClient {
       insert: (rows: FakeRow | FakeRow[]) => {
         const stored = (tables[table] ??= [])
         inserted = (Array.isArray(rows) ? rows : [rows]).map((r) => {
-          const row = { id: `${table}-${stored.length + 1}`, ...r }
+          const row = { id: `${table}-${stored.length + 1}`, ...(options.defaults?.[table] ?? {}), ...r }
           stored.push(row)
           return row
         })
@@ -119,6 +152,8 @@ export function fakeSupabase(tables: FakeTables): SupabaseClient {
       is: (col: string, v: unknown) => (filters.push((r) => (r[col] ?? null) === v), q),
       lt: (col: string, v: unknown) => (filters.push((r) => r[col] != null && String(r[col]) < String(v)), q),
       gte: (col: string, v: unknown) => (filters.push((r) => r[col] != null && String(r[col]) >= String(v)), q),
+      lte: (col: string, v: unknown) => (filters.push((r) => r[col] != null && atMost(r[col], v)), q),
+      like: (col: string, pattern: string) => where(col, (x) => typeof x === 'string' && likePattern(pattern).test(x)),
       in: (col: string, vs: unknown[]) => where(col, (x) => vs.includes(x)),
       or: (conditions: string) => (filters.push(logicCondition(`or(${conditions})`)), q),
       order: (col: string, o?: { ascending?: boolean }) => {
@@ -130,14 +165,23 @@ export function fakeSupabase(tables: FakeTables): SupabaseClient {
         return q
       },
       single: async () => {
+        const failed = unanswered()
+        if (failed) return failed
         const rows = run()
         return rows.length === 1 ? { data: rows[0], error: null } : { data: null, error: { message: 'not a single row' } }
       },
       maybeSingle: async () => {
+        const failed = unanswered()
+        if (failed) return failed
         const rows = run()
         return { data: rows[0] ?? null, error: null }
       },
-      then: <T>(resolve: (v: { data: FakeRow[]; error: null; count?: number }) => T, reject?: (e: unknown) => T) => {
+      then: <T>(
+        resolve: (v: { data: FakeRow[] | null; error: { message: string } | null; count?: number }) => T,
+        reject?: (e: unknown) => T
+      ) => {
+        const failed = unanswered()
+        if (failed) return Promise.resolve(failed).then(resolve, reject)
         const rows = run()
         const answer = { data: (headOnly ? null : rows) as FakeRow[], error: null, ...(counted ? { count: rows.length } : {}) }
         return Promise.resolve(answer).then(resolve, reject)
@@ -145,5 +189,10 @@ export function fakeSupabase(tables: FakeTables): SupabaseClient {
     }
     return q
   }
-  return { from } as unknown as SupabaseClient
+  // A function nobody defined answers the way PostgREST does, with an error.
+  const rpc = async (name: string, args?: unknown) => {
+    const fn = options.rpc?.[name]
+    return fn ? { data: fn(args), error: null } : { data: null, error: { message: `function ${name} does not exist` } }
+  }
+  return { from, rpc } as unknown as SupabaseClient
 }

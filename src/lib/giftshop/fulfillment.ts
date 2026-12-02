@@ -14,7 +14,9 @@ import {
   searchClients,
   addClient,
   getCustomPaymentMethods,
+  type CustomPaymentMethod,
 } from '@/lib/booking/mindbody'
+import { stepTimer, type StepTimer } from '@/lib/timing'
 import { sendTemplateMessage, isWatiConfigured } from '@/lib/booking/wati'
 import { SITE_URL } from '@/lib/nav'
 
@@ -80,19 +82,99 @@ export function tenderNameFor(tilopayMethod: string | null): string {
   return WEB_TENDERS.visaMc
 }
 
+/** Who is buying, as Mindbody needs it to find the client or create one. */
+interface Buyer {
+  email: string
+  name: string | null
+  phone: string | null
+}
+
+/**
+ * What is the same for every card of one purchase and costs a round trip to
+ * Mindbody each time: who the buyer is there, and the custom payment methods.
+ * Each is asked on first need and shared by everything issued with the same
+ * object (the pipeline makes one per run), so a purchase of five cards asks
+ * once, not five times. Measured 2026-12-02: about a second per card.
+ *
+ * A lookup that failed, or a payment-method list that came back empty, is not
+ * kept: the next card asks again, as it always did.
+ */
+export interface PurchaseLookups {
+  /** The buyer's Mindbody client: found by email, created when there is none. */
+  buyerClientId(buyer: Buyer): Promise<string | number>
+  paymentMethods(): Promise<CustomPaymentMethod[]>
+}
+
+async function findOrCreateClient(buyer: Buyer): Promise<string | number> {
+  const found = await searchClients(buyer.email)
+  let clientId: string | number | undefined
+  if (Array.isArray(found) && found.length > 0) {
+    clientId = found[0].Id
+  } else {
+    const [first, ...rest] = String(buyer.name || 'Cliente Web').split(/\s+/)
+    const created = await addClient({
+      FirstName: first,
+      LastName: rest.join(' ') || 'Web',
+      Email: buyer.email,
+      MobilePhone: String(buyer.phone || '60000000').replace(/\D/g, '') || '60000000',
+    })
+    clientId = created?.Id
+  }
+  if (!clientId) throw new Error('Could not resolve Mindbody client')
+  return clientId
+}
+
+export function purchaseLookups(): PurchaseLookups {
+  const clients = new Map<string, Promise<string | number>>()
+  let methods: Promise<CustomPaymentMethod[]> | null = null
+  return {
+    buyerClientId(buyer) {
+      const key = buyer.email.trim().toLowerCase()
+      let asked = clients.get(key)
+      if (!asked) {
+        const asking = findOrCreateClient(buyer)
+        asked = asking
+        clients.set(key, asking)
+        asking.catch(() => {
+          if (clients.get(key) === asking) clients.delete(key)
+        })
+      }
+      return asked
+    },
+    paymentMethods() {
+      if (!methods) {
+        const asking = getCustomPaymentMethods()
+        methods = asking
+        const forget = () => {
+          if (methods === asking) methods = null
+        }
+        // An answer with no methods in it is no list to sell by either.
+        asking.then((list) => {
+          if (list.length === 0) forget()
+        }, forget)
+      }
+      return methods
+    },
+  }
+}
+
 /**
  * Resolve the tender for the Mindbody registration. The business uses exactly
  * three Tilopay-linked tenders in Mindbody: "Yappy Web", "Visa/MC Web",
  * "AMEX Web". If the matching one can't be found, we THROW — the order lands
  * in mindbody_status=failed with a clear error and the cron retries, instead
  * of silently posting under a tender the accountant can't reconcile.
+ *
+ * `lookups` is the purchase's, so its other sales and cards do not ask
+ * Mindbody for the payment methods again; without one this asks by itself.
  */
 export async function resolvePaymentInfo(
   tilopayMethod: string | null,
-  amountCents: number
+  amountCents: number,
+  lookups: PurchaseLookups = purchaseLookups()
 ): Promise<{ paymentInfo: { Type: string; Metadata?: Record<string, unknown> }; tender: string }> {
   const wanted = tenderNameFor(tilopayMethod)
-  const methods = await getCustomPaymentMethods()
+  const methods = await lookups.paymentMethods()
   const norm = (s: string) => s.toLowerCase().replace(/\s+/g, ' ').trim()
   const match = methods.find((m) => norm(m.Name) === norm(wanted))
   if (!match) {
@@ -111,9 +193,18 @@ export async function resolvePaymentInfo(
   }
 }
 
-export async function fulfillOrder(orderId: string): Promise<void> {
+/**
+ * `lookups` is shared by the cards of one purchase (see PurchaseLookups); a
+ * card issued by itself (the standalone shop, a cron retry) brings its own.
+ */
+export async function fulfillOrder(
+  orderId: string,
+  lookups: PurchaseLookups = purchaseLookups()
+): Promise<void> {
   const supabase = giftshopAdminClient()
   const settings = await getShopSettings()
+  // Where this card's time goes, logged once it is issued.
+  const timer = stepTimer()
 
   const { data: order, error } = await supabase
     .from('gc_orders')
@@ -132,7 +223,7 @@ export async function fulfillOrder(orderId: string): Promise<void> {
   let giftCardId: string | null = order.gift_card_id
 
   // --- Step 1: mint serial + gift_cards row (skip if already done) ---------
-  if (!giftCardId) {
+  if (!giftCardId) giftCardId = await timer.step('card', async () => {
     // Mint from the admin-managed sequence when one is configured (so the
     // online channel has its own prefix and counter, visible in
     // /admin/giftcards/config); otherwise fall back to the legacy MW- series.
@@ -190,13 +281,13 @@ export async function fulfillOrder(orderId: string): Promise<void> {
       .select('id')
       .single()
     if (cardError || !card) throw new Error(`Card insert failed: ${cardError?.message}`)
-    giftCardId = card.id
-    await supabase.from('gc_orders').update({ gift_card_id: giftCardId }).eq('id', orderId)
-  }
+    await supabase.from('gc_orders').update({ gift_card_id: card.id }).eq('id', orderId)
+    return card.id as string
+  })
 
   // --- Step 2: Mindbody registration (async, retryable, never blocks) ------
   if (order.mindbody_status === 'pending') {
-    await registerInMindbody(orderId, giftCardId!)
+    await registerInMindbody(orderId, giftCardId!, lookups, timer)
   }
 
   // --- Step 3: bonus card (skip if already issued) --------------------------
@@ -208,7 +299,7 @@ export async function fulfillOrder(orderId: string): Promise<void> {
   // The buyer's receipt always goes now; only the gift itself waits for
   // scheduled_send_at (the cron sends it when due).
   const scheduled = !!order.scheduled_send_at && new Date(order.scheduled_send_at) > new Date()
-  await deliverOrder(orderId, { receiptOnly: scheduled })
+  await timer.step('emails', () => deliverOrder(orderId, { receiptOnly: scheduled }))
 
   await supabase
     .from('gc_orders')
@@ -218,9 +309,16 @@ export async function fulfillOrder(orderId: string): Promise<void> {
       updated_at: new Date().toISOString(),
     })
     .eq('id', orderId)
+
+  console.log(`gift card ${order.order_number} issued in ${timer.elapsed()}: ${timer.summary()}`)
 }
 
-async function registerInMindbody(orderId: string, giftCardId: string) {
+async function registerInMindbody(
+  orderId: string,
+  giftCardId: string,
+  lookups: PurchaseLookups,
+  timer: StepTimer
+) {
   const supabase = giftshopAdminClient()
   const settings = await getShopSettings()
 
@@ -249,28 +347,15 @@ async function registerInMindbody(orderId: string, giftCardId: string) {
   }
 
   try {
-    // Find-or-create the buyer as a Mindbody client.
-    let clientId: string | number | undefined
-    const found = await searchClients(order.buyer_email)
-    if (Array.isArray(found) && found.length > 0) {
-      clientId = found[0].Id
-    } else {
-      const [first, ...rest] = String(order.buyer_name || 'Cliente Web').split(/\s+/)
-      const created = await addClient({
-        FirstName: first,
-        LastName: rest.join(' ') || 'Web',
-        Email: order.buyer_email,
-        MobilePhone: String(order.buyer_phone || '60000000').replace(/\D/g, '') || '60000000',
-      })
-      clientId = created?.Id
-    }
-    if (!clientId) throw new Error('Could not resolve Mindbody client')
+    // Find-or-create the buyer as a Mindbody client: once per purchase.
+    const clientId = await timer.step('client lookup', () =>
+      lookups.buyerClientId({ email: order.buyer_email, name: order.buyer_name, phone: order.buyer_phone })
+    )
 
     // Tender mirrors how the buyer paid at Tilopay (Yappy Web / Visa/MC Web /
     // AMEX Web) so Mindbody reports reconcile per method against Tilopay.
-    const { paymentInfo, tender } = await resolvePaymentInfo(
-      order.tilopay_method,
-      order.total_cents
+    const { paymentInfo, tender } = await timer.step('payment methods', () =>
+      resolvePaymentInfo(order.tilopay_method, order.total_cents, lookups)
     )
 
     // Our serial IS the redemption code: Mindbody honours a supplied BarcodeId
@@ -283,7 +368,7 @@ async function registerInMindbody(orderId: string, giftCardId: string) {
       .eq('id', giftCardId)
       .single()
 
-    const result = await purchaseGiftCard({
+    const result = await timer.step('Mindbody sale', () => purchaseGiftCard({
       test: process.env.GIFTCARD_TEST_MODE === '1',
       locationId,
       giftCardId: Number(item.mindbody_giftcard_id),
@@ -295,7 +380,7 @@ async function registerInMindbody(orderId: string, giftCardId: string) {
       giftMessage: order.gift_message || undefined,
       title: order.item_name || undefined,
       paymentInfo,
-    })
+    }))
 
     if (result?.BarcodeId) {
       // Normally identical to our serial. If Mindbody ever overrides it, the

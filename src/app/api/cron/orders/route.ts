@@ -10,7 +10,7 @@ import {
   withPendingCardPayment,
 } from '@/lib/orders/paymentRecovery'
 import { recoveryServices } from '@/lib/orders/paymentRecoveryServices'
-import { stuckOrders } from '@/lib/orders/stuckOrders'
+import { QUIET_BEFORE_RESUME_MS, stuckOrders } from '@/lib/orders/stuckOrders'
 import { SITE_URL } from '@/lib/nav'
 
 export const maxDuration = 300
@@ -36,7 +36,7 @@ export async function GET(request: NextRequest) {
   }
   const supabase = ordersAdminClient()
   const origin = SITE_URL || request.nextUrl.origin
-  const threeMinAgo = new Date(Date.now() - 3 * 60 * 1000).toISOString()
+  const threeMinAgo = new Date(Date.now() - QUIET_BEFORE_RESUME_MS).toISOString()
   const dayAgo = new Date(Date.now() - 24 * 60 * 60 * 1000).toISOString()
 
   const results = {

@@ -1,0 +1,323 @@
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
+import { NextRequest } from 'next/server'
+import {
+  bookRoute, resetWorld, seedCardEngine, seedCardPurchase, seedMixedOrder, seedPaidCardPurchase, world,
+} from '@/lib/testing/orderPipelineWorld'
+
+// A paid purchase from the pipeline to the last email, with the real gift card
+// engine and the real receipt. Only what leaves the process is replaced
+// (database, Mindbody, Tilopay, invoicing, mail): see lib/testing/orderPipelineWorld.ts.
+vi.mock('@supabase/supabase-js', async () => (await import('@/lib/testing/orderPipelineWorld')).supabaseModule)
+vi.mock('@/lib/booking/mindbody', async () => (await import('@/lib/testing/orderPipelineWorld')).mindbodyModule)
+vi.mock('@/lib/payments/tilopay', async () => (await import('@/lib/testing/orderPipelineWorld')).tilopayModule)
+vi.mock('@/lib/efactura/emit', async () => (await import('@/lib/testing/orderPipelineWorld')).efacturaModule)
+vi.mock('@/lib/email/resend', async () => (await import('@/lib/testing/orderPipelineWorld')).emailModule)
+vi.mock('@/lib/booking/wati', async () => (await import('@/lib/testing/orderPipelineWorld')).watiModule)
+vi.mock('next/cache', async () => (await import('@/lib/testing/orderPipelineWorld')).nextCacheModule)
+vi.mock('@/lib/nav', () => ({ SITE_URL: 'https://mimosa.example' }))
+
+// `after` only runs inside a request Next is serving. Here it keeps the work,
+// so a test can look at the response first and run the rest when it chooses.
+const afterTasks = vi.hoisted(() => [] as Array<() => unknown>)
+vi.mock('next/server', async (original) => ({
+  ...(await original<typeof import('next/server')>()),
+  after: (task: () => unknown) => {
+    afterTasks.push(task)
+  },
+}))
+
+import { runPaidOrderPipeline } from './pipeline'
+import { GET as checkoutCallback } from '@/app/api/checkout/callback/route'
+
+const run = () => runPaidOrderPipeline('o1', 'https://mimosa.example')
+const mindbody = () => world.calls.filter((c) => c.startsWith('mindbody:'))
+const emails = () => world.emails.map((e) => `${e.kind} to ${e.to}`)
+const cards = () => world.tables.gc_orders
+
+let log: ReturnType<typeof vi.spyOn>
+const logged = () => log.mock.calls.map((line: unknown[]) => line.join(' '))
+
+beforeEach(() => {
+  resetWorld()
+  afterTasks.length = 0
+  vi.stubGlobal('fetch', bookRoute)
+  log = vi.spyOn(console, 'log').mockImplementation(() => {})
+})
+afterEach(() => {
+  vi.unstubAllGlobals()
+  log.mockRestore()
+})
+
+describe('a purchase of two gift cards', () => {
+  it('looks the buyer up in Mindbody once and asks for the payment methods once', async () => {
+    seedPaidCardPurchase(2)
+
+    expect(await run()).toEqual({ ok: true })
+
+    expect(mindbody()).toEqual([
+      'mindbody:client-search',
+      'mindbody:payment-methods',
+      'mindbody:giftcard-sale MW-000001 to client 4001',
+      'mindbody:giftcard-sale MW-000002 to client 4001',
+    ])
+    expect(cards().map((c) => [c.order_number, c.status, c.mindbody_status, c.mindbody_tender])).toEqual([
+      ['MO-0004AB-G1', 'fulfilled', 'registered', 'Visa/MC Web'],
+      ['MO-0004AB-G2', 'fulfilled', 'registered', 'Visa/MC Web'],
+    ])
+  })
+
+  it('sends one gift email per card, one receipt and one staff notice', async () => {
+    seedPaidCardPurchase(2)
+
+    await run()
+
+    expect(emails()).toEqual([
+      'gift to luis@example.com',
+      'gift to luis@example.com',
+      'purchase to ana@example.com',
+      'purchase to ventas@mimosa.example',
+    ])
+    expect(world.emails[3].subject).toBe('Venta online MO-0004AB: 2 gift cards · $200.00')
+    expect(world.tables.orders[0].status).toBe('fulfilled')
+  })
+
+  it('sells and sends nothing twice when the finished purchase is run again', async () => {
+    seedPaidCardPurchase(2)
+    await run()
+
+    expect(await run()).toEqual({ ok: true })
+
+    expect(mindbody().filter((c) => c.startsWith('mindbody:giftcard-sale'))).toHaveLength(2)
+    expect(world.tables.gift_cards).toHaveLength(2)
+    expect(emails()).toHaveLength(4)
+  })
+
+  it('creates a buyer Mindbody does not know once, and sells both cards to that client', async () => {
+    seedPaidCardPurchase(2)
+    world.mindbodyClients = []
+
+    await run()
+
+    expect(mindbody()).toEqual([
+      'mindbody:client-search',
+      'mindbody:client-create',
+      'mindbody:payment-methods',
+      'mindbody:giftcard-sale MW-000001 to client 5001',
+      'mindbody:giftcard-sale MW-000002 to client 5001',
+    ])
+  })
+
+  // A lookup that failed is not what the next card goes by: it asks again.
+  it('asks Mindbody again for the second card when the lookup failed for the first', async () => {
+    seedPaidCardPurchase(2)
+    world.clientSearchFailures = 1
+
+    await run()
+
+    expect(mindbody()).toEqual([
+      'mindbody:client-search',
+      'mindbody:client-search',
+      'mindbody:payment-methods',
+      'mindbody:giftcard-sale MW-000002 to client 4001',
+    ])
+    expect(cards().map((c) => [c.order_number, c.mindbody_status])).toEqual([
+      ['MO-0004AB-G1', 'failed'],
+      ['MO-0004AB-G2', 'registered'],
+    ])
+    // Both cards exist and were delivered; the cron retries the first one's registration.
+    expect(emails().filter((e) => e.startsWith('gift'))).toHaveLength(2)
+  })
+
+  // Mindbody answered, with a list that has nothing in it. That is no list to
+  // sell the other cards by either.
+  it('asks for the payment methods again when Mindbody answered with none for the first card', async () => {
+    seedPaidCardPurchase(2)
+    world.emptyPaymentMethodAnswers = 1
+
+    await run()
+
+    expect(mindbody()).toEqual([
+      'mindbody:client-search',
+      'mindbody:payment-methods',
+      'mindbody:payment-methods',
+      'mindbody:giftcard-sale MW-000002 to client 4001',
+    ])
+    expect(cards().map((c) => [c.order_number, c.mindbody_status])).toEqual([
+      ['MO-0004AB-G1', 'failed'],
+      ['MO-0004AB-G2', 'registered'],
+    ])
+  })
+
+  it('logs where the time of each card went', async () => {
+    seedPaidCardPurchase(2)
+
+    await run()
+
+    const step = '\\d+\\.\\d s'
+    const line = (card: string) => new RegExp(
+      `^gift card ${card} issued in ${step}: ` +
+      `card ${step} · client lookup ${step} · payment methods ${step} · Mindbody sale ${step} · emails ${step}$`
+    )
+    expect(logged()).toContainEqual(expect.stringMatching(line('MO-0004AB-G1')))
+    expect(logged()).toContainEqual(expect.stringMatching(line('MO-0004AB-G2')))
+  })
+
+  it('logs how long the whole purchase took to finish', async () => {
+    seedPaidCardPurchase(2)
+
+    await run()
+
+    expect(logged()).toContainEqual(
+      expect.stringMatching(/^order MO-0004AB finished in \d+\.\d s: .*gift cards \d+\.\d s · receipt \d+\.\d s$/)
+    )
+  })
+})
+
+describe('a massage and a gift card in one bag', () => {
+  // The sale's dry run, the sale itself and the card all pay with the same tender.
+  it('asks Mindbody for the payment methods once', async () => {
+    seedMixedOrder({ status: 'authorized' }, { status: 'authorized', tilopay_tpt: '6590905', tilopay_method: '||Visa|4242' })
+    seedCardEngine()
+
+    expect(await run()).toEqual({ ok: true })
+
+    expect(mindbody()).toEqual([
+      'mindbody:payment-methods',
+      'mindbody:preflight',
+      'mindbody:sale',
+      'mindbody:client-search',
+      'mindbody:giftcard-sale MW-000001 to client 4001',
+    ])
+    expect(world.tables.orders[0].status).toBe('fulfilled')
+  })
+})
+
+// The whole way: Tilopay sends the buyer's browser to the checkout callback,
+// and the buyer waits on the payment page until it answers.
+const comeBack = () => {
+  const url = new URL('https://mimosa.example/api/checkout/callback')
+  const redirect = {
+    order: 'MO-0004AB', code: '1', tpt: '6590904', auth: '123456', brand: 'Visa', 'last-digits': '4242',
+    OrderHash: 'signed-by-tilopay',
+  }
+  for (const [name, value] of Object.entries(redirect)) url.searchParams.set(name, value)
+  return checkoutCallback(new NextRequest(url))
+}
+const afterTheResponse = async () => {
+  for (const task of afterTasks.splice(0)) await task()
+}
+const order = () => world.tables.orders[0]
+
+describe('the buyer of two gift cards coming back from the payment page', () => {
+  beforeEach(() => seedCardPurchase(2))
+
+  it('is sent to the thank-you page before anything is asked of Mindbody or mailed', async () => {
+    const res = await comeBack()
+
+    expect(res.status).toBe(303)
+    expect(res.headers.get('location')).toMatch(/^https:\/\/mimosa\.example\/es\/checkout\/gracias\?o=MO-0004AB&k=\w+$/)
+    expect(world.calls).toEqual([])
+    expect(world.emails).toEqual([])
+    expect(cards()).toEqual([])
+  })
+
+  it('has paid as far as the records go by then: the order and its card payment say captured', async () => {
+    await comeBack()
+
+    expect(order()).toMatchObject({ status: 'captured' })
+    expect(order().captured_at).toBeTruthy()
+    expect(world.tables.order_payments[0]).toMatchObject({
+      status: 'captured', tilopay_tpt: '6590904', tilopay_auth: '123456', tilopay_method: '||Visa|4242',
+    })
+  })
+
+  it('gets both cards, one receipt and one staff notice once the response is out', async () => {
+    await comeBack()
+    await afterTheResponse()
+
+    expect(mindbody()).toEqual([
+      'mindbody:client-search',
+      'mindbody:payment-methods',
+      'mindbody:giftcard-sale MW-000001 to client 4001',
+      'mindbody:giftcard-sale MW-000002 to client 4001',
+    ])
+    expect(emails()).toEqual([
+      'gift to luis@example.com',
+      'gift to luis@example.com',
+      'purchase to ana@example.com',
+      'purchase to ventas@mimosa.example',
+    ])
+    expect(order().status).toBe('fulfilled')
+  })
+
+  it('gets nothing twice by opening the redirect again, before or after the cards are issued', async () => {
+    await comeBack()
+    const early = await comeBack()
+    await afterTheResponse()
+    const late = await comeBack()
+    await afterTheResponse()
+
+    expect(early.headers.get('location')).toContain('/es/checkout/gracias?o=MO-0004AB')
+    expect(late.headers.get('location')).toContain('/es/checkout/gracias?o=MO-0004AB')
+    expect(world.tables.gift_cards).toHaveLength(2)
+    expect(mindbody().filter((c) => c.startsWith('mindbody:giftcard-sale'))).toHaveLength(2)
+    expect(emails()).toHaveLength(4)
+  })
+
+  // The run after the response never happened (the server was stopped). The
+  // orders cron finds the order paid and unfinished and runs the pipeline.
+  it('still gets everything, once, when the work after the response was lost and the cron runs the order', async () => {
+    await comeBack()
+    afterTasks.length = 0
+
+    expect(await run()).toEqual({ ok: true })
+
+    expect(world.tables.gift_cards).toHaveLength(2)
+    expect(emails()).toHaveLength(4)
+    expect(order().status).toBe('fulfilled')
+  })
+})
+
+// The card was only authorized. Whether the time could be booked and the hold
+// captured decides the page the buyer sees, so those two happen before the
+// answer; the sale, the gift card and the emails after it.
+describe('the buyer of a massage and a gift card coming back from the payment page', () => {
+  beforeEach(() => {
+    seedMixedOrder()
+    seedCardEngine()
+  })
+
+  it('is booked and charged, and nothing more, before being sent to the thank-you page', async () => {
+    const res = await comeBack()
+
+    expect(res.headers.get('location')).toContain('/es/checkout/gracias?o=MO-0004AB&k=')
+    expect(world.calls).toEqual(['book', 'tilopay:capture'])
+    expect(order()).toMatchObject({ status: 'captured' })
+    expect(order().captured_at).toBeTruthy()
+    expect(world.tables.order_payments[0]).toMatchObject({ status: 'captured', tilopay_tpt: '6590904' })
+    expect(cards()).toEqual([])
+    expect(world.emails).toEqual([])
+  })
+
+  it('gets the sale, the gift card and the receipt once the response is out, booked and charged once', async () => {
+    await comeBack()
+    await afterTheResponse()
+
+    expect(world.calls).toEqual([
+      'book',
+      'tilopay:capture',
+      'mindbody:payment-methods',
+      'mindbody:preflight',
+      'invoice',
+      'mindbody:sale',
+      'mindbody:client-search',
+      'mindbody:giftcard-sale MW-000001 to client 4001',
+    ])
+    expect(emails()).toEqual([
+      'gift to luis@example.com',
+      'purchase to ana@example.com',
+      'purchase to ventas@mimosa.example',
+    ])
+    expect(order().status).toBe('fulfilled')
+  })
+})

@@ -107,6 +107,64 @@ describe('runPaidOrderPipeline on a paid order', () => {
   })
 })
 
+// The checkout callback answers the buyer once the booking and the money are
+// settled, and runs the rest after its response.
+describe('runPaidOrderPipeline asked to stop once the order is charged', () => {
+  const settle = () => runPaidOrderPipeline('o1', 'https://mimosa.example', { stopOnceCharged: true })
+
+  it('books and captures a service order, and posts or invoices nothing yet', async () => {
+    seedServiceOrder({ status: 'authorized' }, { status: 'authorized', tilopay_tpt: '6590905' })
+
+    expect(await settle()).toEqual({ ok: true })
+
+    expect(world.calls).toEqual(['book', 'tilopay:capture'])
+    expect(world.tables.order_payments[0].status).toBe('captured')
+    expect(order()).toMatchObject({ status: 'captured', mindbody_sale_id: null })
+    expect(order().booked_at).toBeTruthy()
+    expect(order().captured_at).toBeTruthy()
+  })
+
+  it('leaves the rest to the next run, which books and captures nothing again', async () => {
+    seedServiceOrder({ status: 'authorized' }, { status: 'authorized', tilopay_tpt: '6590905' })
+    await settle()
+    world.calls = []
+
+    expect(await run()).toEqual({ ok: true })
+
+    expect(world.calls).toEqual(['mindbody:preflight', 'invoice', 'mindbody:sale'])
+    expect(order()).toMatchObject({ status: 'fulfilled', mindbody_sale_id: 9001 })
+  })
+
+  it('issues no gift card yet', async () => {
+    seedMixedOrder({ status: 'authorized' }, { status: 'authorized', tilopay_tpt: '6590905' })
+
+    expect(await settle()).toEqual({ ok: true })
+
+    expect(world.calls).toEqual(['book', 'tilopay:capture'])
+    expect(world.tables.gc_orders).toEqual([])
+  })
+
+  it('still says so when the time was taken, and releases the hold', async () => {
+    vi.stubGlobal('fetch', slotTakenRoute)
+    seedServiceOrder({ status: 'authorized' }, { status: 'authorized', tilopay_tpt: '6590905' })
+
+    expect(await settle()).toEqual({ ok: false, reason: 'slot_lost' })
+
+    expect(world.calls).toEqual(['book', 'tilopay:void'])
+    expect(order().status).toBe('cancelled')
+  })
+
+  it('still says so when the capture is refused', async () => {
+    seedServiceOrder({ status: 'authorized' }, { status: 'authorized', tilopay_tpt: '6590905' })
+    world.tilopayRefuses = true
+
+    expect(await settle()).toEqual({ ok: false, reason: 'capture_failed' })
+
+    expect(world.calls).toEqual(['book', 'tilopay:capture'])
+    expect(order()).toMatchObject({ status: 'booked', failure_code: 'capture_failed', captured_at: null })
+  })
+})
+
 describe('runPaidOrderPipeline on an order the cron picks up again', () => {
   it('posts the sale of an invoiced order whose first attempt at Mindbody failed', async () => {
     seedServiceOrder(

@@ -11,10 +11,17 @@ import {
 } from '@/lib/payments/tilopay'
 import { giftCardChildRow, isImmediateCapture } from './giftCardItems'
 import { isPaymentClaimed } from './paidStatus'
-import { fulfillOrder, resolvePaymentInfo, tenderNameFor } from '@/lib/giftshop/fulfillment'
+import {
+  fulfillOrder,
+  purchaseLookups,
+  resolvePaymentInfo,
+  tenderNameFor,
+  type PurchaseLookups,
+} from '@/lib/giftshop/fulfillment'
 import { sendOrderReceipt } from './orderReceipt'
 import { centsToDollars } from './totals'
 import { PANAMA_TIMEZONE } from '@/lib/booking/constants'
+import { stepTimer } from '@/lib/timing'
 
 /**
  * Paid-order pipeline: authorized → booked → captured → posted → fulfilled.
@@ -116,12 +123,13 @@ export async function loadOrder(
   supabase: SupabaseClient,
   orderId: string
 ): Promise<LoadedOrder | null> {
-  const { data: order } = await supabase.from('orders').select('*').eq('id', orderId).single()
+  // The three reads do not depend on each other: asked together, one wait.
+  const [{ data: order }, { data: items }, { data: payments }] = await Promise.all([
+    supabase.from('orders').select('*').eq('id', orderId).single(),
+    supabase.from('order_items').select('*').eq('order_id', orderId).order('sort_order'),
+    supabase.from('order_payments').select('*').eq('order_id', orderId),
+  ])
   if (!order) return null
-  const { data: items } = await supabase
-    .from('order_items').select('*').eq('order_id', orderId).order('sort_order')
-  const { data: payments } = await supabase
-    .from('order_payments').select('*').eq('order_id', orderId)
   return { order, items: items ?? [], payments: payments ?? [] }
 }
 
@@ -177,10 +185,17 @@ export type PipelineOutcome =
  * verified redirect, Tilopay's own record, a full gift-card cover, an admin
  * capture) by moving the order out of `totals_verified`; for any order that
  * was not claimed this returns `not_paid` and touches nothing.
+ *
+ * `stopOnceCharged` ends the run after steps 1 and 2: the appointment is
+ * booked and the money is in, which is all the buyer's next page depends on.
+ * The checkout callback answers the buyer at that point and runs the pipeline
+ * again after its response for the rest (invoice, Mindbody sale, gift cards,
+ * receipt), which a plain run picks up without booking or capturing again.
  */
 export async function runPaidOrderPipeline(
   orderId: string,
-  origin: string
+  origin: string,
+  opts: { stopOnceCharged?: boolean } = {}
 ): Promise<PipelineOutcome> {
   const supabase = ordersAdminClient()
   let loaded = await loadOrder(supabase, orderId)
@@ -198,10 +213,21 @@ export async function runPaidOrderPipeline(
   const card = tilopayPayment(loaded)
   if (card && (card.status === 'voided' || card.status === 'refunded')) return { ok: false, reason: 'not_paid' }
 
+  // Where the time of this run goes, logged when it ends, and the Mindbody
+  // lookups its sales and cards share (see PurchaseLookups).
+  const timer = stepTimer()
+  const lookups = purchaseLookups()
+  const orderNumber = loaded.order.order_number
+  const ended = (outcome: PipelineOutcome, how = outcome.ok ? 'finished' : `stopped (${outcome.reason})`) => {
+    console.log(`order ${orderNumber} ${how} in ${timer.elapsed()}: ${timer.summary()}`)
+    return outcome
+  }
+
   // ---- STEP 1: book appointments (before any money is captured) ----
   if (serviceItems(loaded).length > 0 && !loaded.order.booked_at) {
-    const outcome = await bookOrderServices(supabase, loaded, origin)
-    if (!outcome.ok) return outcome
+    const booking = loaded
+    const outcome = await timer.step('booking', () => bookOrderServices(supabase, booking, origin))
+    if (!outcome.ok) return ended(outcome)
     loaded = (await loadOrder(supabase, orderId))!
   }
 
@@ -234,7 +260,7 @@ export async function runPaidOrderPipeline(
     }
   }
   if (tp && needsCapture) {
-    const cap = await captureTilopayPayment(loaded.order.order_number, tp.amount_cents)
+    const cap = await timer.step('capture', () => captureTilopayPayment(orderNumber, tp.amount_cents))
     if (!cap.ok && cap.unanswered === 'not_sent') {
       // Tilopay could not be reached and nothing was asked of it: the hold is
       // as it was, so asking again is safe. The reason is noted on the order
@@ -247,7 +273,7 @@ export async function runPaidOrderPipeline(
           `It is tried again automatically: ${JSON.stringify(cap.raw)}`
         ).slice(0, 500),
       })
-      return { ok: false, reason: 'capture_failed' }
+      return ended({ ok: false, reason: 'capture_failed' })
     }
     if (!cap.ok && cap.unanswered === 'no_answer') {
       // Sent, and no answer came back: the card may have been charged. Never
@@ -260,7 +286,7 @@ export async function runPaidOrderPipeline(
         'Check the transaction in Tilopay before capturing again; if it is charged there, ' +
         `confirm it with "Ya está cobrado": ${JSON.stringify(cap.raw)}`
       )
-      return { ok: false, reason: 'capture_failed' }
+      return ended({ ok: false, reason: 'capture_failed' })
     }
     if (!cap.ok) {
       await supabase.from('order_payments')
@@ -268,7 +294,7 @@ export async function runPaidOrderPipeline(
       await fail(supabase, orderId, 'capture_failed', JSON.stringify(cap.raw).slice(0, 400))
       // Booking exists but money didn't land — admin queue resolves (retry
       // capture or cancel the appointment). Do NOT auto-cancel a real slot.
-      return { ok: false, reason: 'capture_failed' }
+      return ended({ ok: false, reason: 'capture_failed' })
     }
     await supabase.from('order_payments')
       .update({ status: 'captured', updated_at: nowIso() }).eq('id', tp.id)
@@ -276,6 +302,7 @@ export async function runPaidOrderPipeline(
   if (!loaded.order.captured_at) {
     await setOrder(supabase, orderId, { status: 'captured', captured_at: nowIso(), failure_code: null, failure_detail: null })
   }
+  if (opts.stopOnceCharged) return ended({ ok: true }, 'charged')
 
   // ---- STEP 3: invoice, then post the sale carrying its CUFE ----
   //
@@ -284,11 +311,11 @@ export async function runPaidOrderPipeline(
   // before a fiscal document exists. Only then do we emit the factura — and
   // the resulting CUFE + invoice number ride along in the Mindbody sale's
   // SalesNotes, so Mindbody ↔ efactura reconcile without leaving Mindbody.
-  const preflight = await preflightServiceSale(supabase, orderId)
-  let posted = preflight.ok
   let invoiceFailed = false
+  const posted = await timer.step('sale and invoice', async () => {
+    const preflight = await preflightServiceSale(supabase, orderId, lookups)
+    if (!preflight.ok) return false
 
-  if (preflight.ok) {
     // Invoicing never blocks the customer: on failure the order stays paid and
     // booked, and the efactura cron drains the queue (the sale still posts,
     // just without the CUFE in its note).
@@ -303,24 +330,26 @@ export async function runPaidOrderPipeline(
       invoiceFailed = true
       await fail(supabase, orderId, 'invoice_failed', e instanceof Error ? e.message : 'unknown')
     }
-    posted = await commitServiceSale(supabase, orderId)
-  }
+    return commitServiceSale(supabase, orderId, lookups)
+  })
 
   // ---- STEP 4: hand gift-card items to the gc_orders engine ----
-  const gc = await handoffGiftCardItems(supabase, orderId)
+  const gc = await timer.step('gift cards', () => handoffGiftCardItems(supabase, orderId, lookups))
 
   // One receipt for the whole purchase — the authorization, every card and its
   // links — once all cards exist. Never fails the order: the cron retries it.
   if (gc.allFulfilled) {
     try {
-      const paid = await loadOrder(supabase, orderId)
-      if (paid) await sendOrderReceipt(supabase, paid)
+      await timer.step('receipt', async () => {
+        const paid = await loadOrder(supabase, orderId)
+        if (paid) await sendOrderReceipt(supabase, paid)
+      })
     } catch (e) {
       console.error('order receipt failed (cron retries):', orderId, e)
     }
   }
 
-  if (!posted) return { ok: false, reason: 'posting_failed' }
+  if (!posted) return ended({ ok: false, reason: 'posting_failed' })
 
   const final = (await loadOrder(supabase, orderId))!
   // Only claim "fulfilled" once every deliverable landed — a gift card that
@@ -338,7 +367,7 @@ export async function runPaidOrderPipeline(
       ...(invoiceFailed ? {} : { failure_code: null, failure_detail: null }),
     })
   }
-  return { ok: true }
+  return ended({ ok: true })
 }
 
 async function bookOrderServices(
@@ -462,6 +491,7 @@ interface ServiceCart {
  */
 async function buildServiceCart(
   loaded: LoadedOrder,
+  lookups: PurchaseLookups,
   invoiceNote?: string
 ): Promise<ServiceCart | null> {
   const { order } = loaded
@@ -499,7 +529,7 @@ async function buildServiceCart(
     }
   }
   if (customCents > 0) {
-    const { paymentInfo } = await resolvePaymentInfo(tp?.tilopay_method ?? null, customCents)
+    const { paymentInfo } = await resolvePaymentInfo(tp?.tilopay_method ?? null, customCents, lookups)
     payments.push({
       type: 'Custom',
       customPaymentMethodId: paymentInfo.Metadata!.Id as number,
@@ -517,14 +547,15 @@ async function buildServiceCart(
  */
 async function preflightServiceSale(
   supabase: SupabaseClient,
-  orderId: string
+  orderId: string,
+  lookups: PurchaseLookups
 ): Promise<{ ok: boolean }> {
   const loaded = (await loadOrder(supabase, orderId))!
   const { order } = loaded
   if (serviceItems(loaded).length === 0 || order.mindbody_sale_id) return { ok: true }
 
   try {
-    const cart = await buildServiceCart(loaded)
+    const cart = await buildServiceCart(loaded, lookups)
     if (!cart) {
       await fail(supabase, orderId, 'posting_failed', 'missing pricing option or client id on a service line')
       return { ok: false }
@@ -554,7 +585,8 @@ async function preflightServiceSale(
 /** Commit the service sale, carrying the invoice reference in SalesNotes. */
 async function commitServiceSale(
   supabase: SupabaseClient,
-  orderId: string
+  orderId: string,
+  lookups: PurchaseLookups
 ): Promise<boolean> {
   const loaded = (await loadOrder(supabase, orderId))!
   const { order } = loaded
@@ -598,7 +630,7 @@ async function commitServiceSale(
       ? `Factura ${inv.numero_documento ?? ''} | CUFE ${inv.cufe}`.replace(/\s+\|/, ' |')
       : undefined
 
-    const cart = await buildServiceCart(loaded, invoiceNote)
+    const cart = await buildServiceCart(loaded, lookups, invoiceNote)
     if (!cart) {
       await fail(supabase, orderId, 'posting_failed', 'missing pricing option or client id on a service line')
       return false
@@ -636,7 +668,8 @@ async function commitServiceSale(
  */
 async function handoffGiftCardItems(
   supabase: SupabaseClient,
-  orderId: string
+  orderId: string,
+  lookups: PurchaseLookups
 ): Promise<{ allFulfilled: boolean }> {
   const loaded = (await loadOrder(supabase, orderId))!
   const gcs = giftCardItems(loaded)
@@ -716,7 +749,7 @@ async function handoffGiftCardItems(
 
     if (existing?.status !== 'fulfilled') {
       try {
-        await fulfillOrder(childId!)
+        await fulfillOrder(childId!, lookups)
       } catch (e) {
         // Non-fatal for the customer: the giftcard-orders cron retries
         // paid-but-unfulfilled rows. The order stays un-fulfilled so the

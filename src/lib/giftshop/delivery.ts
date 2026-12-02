@@ -68,3 +68,23 @@ export function resolveDelivery(input: DeliveryInput): DeliveryResolved | Delive
       return { ok: false, error: 'Método de entrega inválido' }
   }
 }
+
+/**
+ * How a paid gift-card line of the bag is delivered, in the words of the
+ * gc_orders row made from it. One place, because two readers must agree: the
+ * pipeline writing that row, and the thank-you page describing the card before
+ * the row exists. A chosen day is sent at 9:00 in Panama (14:00 UTC).
+ */
+export function lineDelivery(line: {
+  /** Absent on lines saved before the method was stored. */
+  gc_delivery_method?: string | null
+  gc_recipient_email: string | null
+  gc_delivery_date: string | null
+}): { delivery_email: boolean; delivery_whatsapp: boolean; scheduled_send_at: string | null } {
+  const method = line.gc_delivery_method ?? (line.gc_recipient_email ? 'email' : 'self')
+  return {
+    delivery_email: method === 'email',
+    delivery_whatsapp: method === 'whatsapp',
+    scheduled_send_at: line.gc_delivery_date ? `${line.gc_delivery_date}T14:00:00.000Z` : null,
+  }
+}

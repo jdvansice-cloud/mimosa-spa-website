@@ -1,14 +1,19 @@
 // Test-only world for the paid-order pipeline: an in-memory database, plus
 // stand-ins for everything the pipeline reaches outside the process (the
-// booking route, Tilopay, Mindbody, the gift card engine, invoicing and the
-// receipt). Each stand-in writes what it was asked to do into `world.calls`,
-// so a test can check that an order was acted on, or left alone.
+// booking route, Tilopay, Mindbody, the gift card engine, invoicing, the
+// receipt and mail). Each stand-in writes what it was asked to do into
+// `world.calls`, so a test can check that an order was acted on, or left alone.
+//
+// The gift card engine and the receipt are stand-ins only where a test file
+// mocks them (pipeline.test.ts). A test that leaves them real
+// (giftCardPurchase.test.ts) runs them against the same in-memory database,
+// with Mindbody and mail as the stand-ins below.
 // Nothing under src/ outside *.test.ts imports this.
 //
 // A test file wires the stand-ins in with one line per module:
 //   vi.mock('@supabase/supabase-js', async () => (await import('@/lib/testing/orderPipelineWorld')).supabaseModule)
 
-import { fakeSupabase, type FakeRow, type FakeTables } from './fakeSupabase'
+import { fakeSupabase, type FakeOptions, type FakeRow, type FakeTables } from './fakeSupabase'
 
 export const world = {
   tables: {} as FakeTables,
@@ -30,6 +35,18 @@ export const world = {
   mindbodySales: [] as MindbodySale[],
   /** Every `startSaleDateTime` the sales were asked for. */
   salesLookups: [] as string[],
+  /** Every email handed to the mail service, in order. */
+  emails: [] as Array<{ to: string; subject: string; kind: string }>,
+  /** The clients Mindbody knows. Empty it for a buyer who is new to the spa. */
+  mindbodyClients: [] as Array<{ Id: number; Email: string }>,
+  /** How many of the next client searches Mindbody answers with an error. */
+  clientSearchFailures: 0,
+  /** How many of the next payment-method lists Mindbody answers empty (a 200 with nothing in it). */
+  emptyPaymentMethodAnswers: 0,
+  /** Gift card serials handed out so far. */
+  serials: 0,
+  /** Tables whose next read the database does not answer, one read per entry. */
+  failedReads: [] as string[],
 }
 
 type MindbodySale = { Id: number; SaleDateTime: string; ClientId: string; Payments: Array<{ Amount: number }> }
@@ -42,6 +59,12 @@ export function resetWorld(): void {
   world.invoiceFails = false
   world.mindbodySales = []
   world.salesLookups = []
+  world.emails = []
+  world.mindbodyClients = [{ Id: 4001, Email: 'ana@example.com' }]
+  world.clientSearchFailures = 0
+  world.emptyPaymentMethodAnswers = 0
+  world.serials = 0
+  world.failedReads = []
 }
 
 const serviceTotalCents = () =>
@@ -49,8 +72,27 @@ const serviceTotalCents = () =>
     .filter((i) => i.item_type === 'service')
     .reduce((sum, i) => sum + (i.total_cents as number), 0)
 
+const nextSerial = () => `MW-${String(++world.serials).padStart(6, '0')}`
+
+// What the real database does by itself, for the tables the card engine writes.
+const database: FakeOptions = {
+  defaults: {
+    gc_orders: {
+      mindbody_status: 'pending', mindbody_attempts: 0, gift_card_id: null,
+      email_sent_at: null, receipt_sent_at: null, whatsapp_sent_at: null,
+    },
+  },
+  rpc: { next_online_giftcard_serial: nextSerial, next_giftcard_serial: nextSerial },
+  readFails: (table) => {
+    const at = world.failedReads.indexOf(table)
+    if (at < 0) return false
+    world.failedReads.splice(at, 1)
+    return true
+  },
+}
+
 export const supabaseModule = {
-  createClient: () => fakeSupabase(world.tables),
+  createClient: () => fakeSupabase(world.tables, database),
 }
 
 export const mindbodyModule = {
@@ -66,6 +108,53 @@ export const mindbodyModule = {
     world.salesLookups.push(startSaleDateTime)
     return world.mindbodySales.filter((sale) => sale.SaleDateTime >= startSaleDateTime)
   },
+  searchClients: async (email: string) => {
+    world.calls.push('mindbody:client-search')
+    if (world.clientSearchFailures > 0) {
+      world.clientSearchFailures--
+      throw new Error('Mindbody API error: 500 - Internal Server Error')
+    }
+    return world.mindbodyClients.filter((c) => c.Email === email)
+  },
+  addClient: async (client: { Email: string }) => {
+    world.calls.push('mindbody:client-create')
+    const created = { Id: 5000 + world.mindbodyClients.length + 1, Email: client.Email }
+    world.mindbodyClients.push(created)
+    return created
+  },
+  getCustomPaymentMethods: async () => {
+    world.calls.push('mindbody:payment-methods')
+    if (world.emptyPaymentMethodAnswers > 0) {
+      world.emptyPaymentMethodAnswers--
+      return []
+    }
+    return [{ Id: 7, Name: 'Visa/MC Web' }, { Id: 8, Name: 'AMEX Web' }, { Id: 9, Name: 'Yappy Web' }]
+  },
+  // Mindbody keeps the serial it is given as the card's number.
+  purchaseGiftCard: async (sale: { barcodeId?: string; purchaserClientId: string | number }) => {
+    world.calls.push(`mindbody:giftcard-sale ${sale.barcodeId} to client ${sale.purchaserClientId}`)
+    return { BarcodeId: sale.barcodeId }
+  },
+}
+
+export const emailModule = {
+  isEmailConfigured: () => true,
+  sendEmail: async (mail: { to: string; subject: string; kind?: string }) => {
+    world.emails.push({ to: mail.to, subject: mail.subject, kind: mail.kind ?? 'purchase' })
+    return { ok: true, id: `email-${world.emails.length}` }
+  },
+}
+
+// WhatsApp delivery is off in the shop settings these tests seed.
+export const watiModule = {
+  isWatiConfigured: () => false,
+  sendTemplateMessage: async () => ({ result: false, error: 'not configured' }),
+}
+
+// Outside Next there is no data cache: the cached readers simply read.
+export const nextCacheModule = {
+  unstable_cache: <T>(read: T) => read,
+  revalidateTag: () => {},
 }
 
 const tilopayCall = (name: string) => async () => {
@@ -76,6 +165,8 @@ const tilopayCall = (name: string) => async () => {
   return { ok: !world.tilopayRefuses, raw: {} }
 }
 export const tilopayModule = {
+  // The redirect back from the payment page carries Tilopay's own signature.
+  verifyTilopayHash: () => true,
   captureTilopayPayment: tilopayCall('capture'),
   voidTilopayPayment: tilopayCall('void'),
   refundTilopayPayment: tilopayCall('refund'),
@@ -90,6 +181,8 @@ export const fulfillmentModule = {
   },
   resolvePaymentInfo: async () => ({ paymentInfo: { Metadata: { Id: 7 } } }),
   tenderNameFor: () => 'Visa/MC Web',
+  // Nothing to share: the stand-ins above ask Mindbody for nothing.
+  purchaseLookups: () => ({}),
 }
 
 export const orderReceiptModule = {
@@ -184,6 +277,40 @@ export function seedGiftCardOrder(order: FakeRow = {}, payment: FakeRow = {}): v
     gc_catalog_items: [{ id: 'cat1', kind: 'monetary' }],
     gc_orders: [],
   }
+}
+
+/**
+ * `count` $100 gift cards for Luis in one purchase, charged to a Visa, plus
+ * what the real card engine reads to issue them: a catalogue item mapped to a
+ * Mindbody gift card, and the shop settings with the address staff notices go to.
+ */
+export function seedPaidCardPurchase(count: number): void {
+  seedCardPurchase(
+    count,
+    { status: 'captured', captured_at: '2026-12-02T20:31:00.000Z' },
+    { status: 'captured', tilopay_tpt: '6590904', tilopay_method: '||Visa|4242' }
+  )
+}
+
+/** The same purchase; by default the buyer is still on the payment page. */
+export function seedCardPurchase(count: number, order: FakeRow = {}, payment: FakeRow = {}): void {
+  seedGiftCardOrder(
+    { subtotal_cents: count * 10000, total_cents: count * 10000, ...order },
+    { amount_cents: count * 10000, ...payment }
+  )
+  const line = world.tables.order_items[0]
+  world.tables.order_items = Array.from({ length: count }, (_, n) => ({ ...line, id: `i${n + 1}`, sort_order: n }))
+  seedCardEngine()
+}
+
+/** What the real card engine reads besides the order (see seedPaidCardPurchase). */
+export function seedCardEngine(): void {
+  world.tables.gc_catalog_items = [{ id: 'cat1', kind: 'monetary', mindbody_giftcard_id: 555, mindbody_layout_id: null }]
+  world.tables.gc_shop_settings = [{
+    id: 1, notify_email: 'ventas@mimosa.example', default_mindbody_location_id: 1, serial_config_id: null,
+    whatsapp_delivery_enabled: false,
+  }]
+  world.tables.gift_cards = []
 }
 
 /** One $100 massage paid by card. Defaults to an order still waiting for its payment. */
