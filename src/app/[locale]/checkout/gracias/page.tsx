@@ -6,7 +6,7 @@ import { ClearBagOnMount } from '@/components/checkout/ClearBagOnMount'
 import { WhatsAppBookingLink } from '@/components/shared/WhatsAppBookingLink'
 import { SITE_URL } from '@/lib/nav'
 import { thankYouSentence, isSelfDelivery, isPaidStatus, giftForwardUrl } from '@/lib/giftshop/thankYou'
-import { usd } from '@/lib/money'
+import { usd, usdWhole } from '@/lib/money'
 
 export const dynamic = 'force-dynamic'
 export const metadata = { robots: { index: false, follow: false } }
@@ -40,6 +40,7 @@ export default async function CheckoutGraciasPage({
     total_cents: number
     appointment_start: string | null
     gc_recipient_name: string | null
+    gc_face_value_cents: number | null
   }> = []
 
   type GcChild = {
@@ -69,7 +70,7 @@ export default async function CheckoutGraciasPage({
     if (data) {
       const { data: rows } = await supabase
         .from('order_items')
-        .select('item_type, name_es, name_en, total_cents, appointment_start, gc_recipient_name')
+        .select('item_type, name_es, name_en, total_cents, appointment_start, gc_recipient_name, gc_face_value_cents')
         .eq('order_id', data.id)
         .order('sort_order')
       items = rows ?? []
@@ -192,13 +193,19 @@ export default async function CheckoutGraciasPage({
                 </div>
               )}
               {items.map((i, idx) => (
-                <div key={idx} className="flex justify-between">
+                <div key={idx} className="flex justify-between gap-3">
                   <span className="text-warm-gray flex items-center gap-1.5">
-                    {i.item_type === 'gift_card' && <Gift className="h-3.5 w-3.5 text-gold-600" />}
-                    {en && i.name_en ? i.name_en : i.name_es}
-                    {i.gc_recipient_name ? ` · ${i.gc_recipient_name}` : ''}
+                    {i.item_type === 'gift_card' && <Gift className="h-3.5 w-3.5 shrink-0 text-gold-600" />}
+                    <span>
+                      {en && i.name_en ? i.name_en : i.name_es}
+                      {i.gc_recipient_name ? ` · ${i.gc_recipient_name}` : ''}
+                      {i.item_type === 'gift_card' && i.gc_face_value_cents && i.gc_face_value_cents > i.total_cents ? (
+                        // "Compra 1,000, recibe 1,350": confirm what the card is worth.
+                        <span className="text-rose-700"> · {en ? 'get' : 'recibe'} {usdWhole(i.gc_face_value_cents)}</span>
+                      ) : null}
+                    </span>
                   </span>
-                  <span>{money(i.total_cents)}</span>
+                  <span className="shrink-0">{money(i.total_cents)}</span>
                 </div>
               ))}
               <div className="flex justify-between border-t border-dark/10 pt-2 font-bold">
