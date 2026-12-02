@@ -97,6 +97,24 @@ export function holdNotReleased(o: AttentionOrder): boolean {
   return (o.payments ?? []).some((p) => p.kind === 'tilopay' && HOLD_OPEN_STATUSES.includes(p.status))
 }
 
+/**
+ * A capture that did not come back approved and is still open: Tilopay
+ * refused it, or never answered. The card may have been charged all the same
+ * (the answer was lost, or this was a second capture of a hold Tilopay had
+ * already captured), and only the Tilopay portal can tell. Staff then either
+ * try the capture again or confirm the charge is there (`charge_confirmed` in
+ * api/admin/orders/[id]).
+ *
+ * Narrow on purpose: confirming a charge completes the order with no further
+ * check. Never for an order that already says it was charged (running it again
+ * finishes it), nor for one whose hold was released or refunded.
+ */
+export function captureUnconfirmed(o: AttentionOrder & { captured_at?: string | null }): boolean {
+  if (o.failure_code !== 'capture_failed' || o.captured_at) return false
+  if (o.status !== 'authorized' && o.status !== 'booked') return false
+  return (o.payments ?? []).some((p) => p.kind === 'tilopay' && HOLD_OPEN_STATUSES.includes(p.status))
+}
+
 /** Paid, and the paid-order pipeline has something left to do for it. */
 function hasPipelineWorkLeft(o: OrderState): boolean {
   if (isOneOf(IN_FLIGHT, o.status)) return true

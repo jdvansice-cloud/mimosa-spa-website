@@ -1,6 +1,7 @@
 import { describe, it, expect } from 'vitest'
 import {
-  canRetryOrder, currentFailure, failureIsOver, holdNotReleased, isPaymentClaimed, needsAttention, posRefundPending,
+  canRetryOrder, captureUnconfirmed, currentFailure, failureIsOver, holdNotReleased, isPaymentClaimed, needsAttention,
+  posRefundPending,
 } from './paidStatus'
 import { attentionFilterFor } from './attentionQuery'
 import { fakeSupabase } from '@/lib/testing/fakeSupabase'
@@ -111,6 +112,42 @@ describe('holdNotReleased: the slot was lost and the hold on the card is still t
     ['a booked order whose capture failed', 'booked', 'capture_failed', 'failed'],
   ])('is false for %s', (_what, status, failure_code, cardStatus) => {
     expect(holdNotReleased({ status, failure_code, payments: card(cardStatus) })).toBe(false)
+  })
+})
+
+describe('captureUnconfirmed: a capture that did not come back approved, which Tilopay may have made', () => {
+  const failedCapture = { status: 'booked', failure_code: 'capture_failed', captured_at: null }
+  const card = (status: string) => [{ kind: 'tilopay', status }]
+
+  it.each([
+    ['Tilopay refused the capture', 'failed'],
+    ['the capture got no answer (card row untouched)', 'authorized'],
+    ['the card row was never updated', 'pending'],
+  ])('is true when %s', (_what, status) => {
+    expect(captureUnconfirmed({ ...failedCapture, payments: card(status) })).toBe(true)
+  })
+
+  it('is false once the order says it was charged: running it again finishes it without Tilopay', () => {
+    expect(captureUnconfirmed({ ...failedCapture, captured_at: '2026-12-02T20:31:05.000Z', payments: card('failed') })).toBe(false)
+  })
+
+  // Marking these as charged would complete an order with no money behind it.
+  it.each([
+    ['a booked order with no failed capture', 'booked', null, 'authorized'],
+    ['an order waiting for its booking', 'authorized', null, 'authorized'],
+    ['a declined card', 'totals_verified', 'auth_declined', 'failed'],
+    ['a lost slot whose hold was not released', 'cancelled', 'slot_lost_voided', 'failed'],
+    ['a cancelled order that once failed to capture', 'cancelled', 'capture_failed', 'failed'],
+    ['a refunded order that once failed to capture', 'refunded', 'capture_failed', 'refunded'],
+    ['a failed capture whose hold was released since', 'booked', 'capture_failed', 'voided'],
+    ['a failed capture whose card row says captured', 'booked', 'capture_failed', 'captured'],
+  ])('is false for %s', (_what, status, failure_code, cardStatus) => {
+    expect(captureUnconfirmed({ status, failure_code, captured_at: null, payments: card(cardStatus) })).toBe(false)
+  })
+
+  it('is false for an order with no card payment', () => {
+    expect(captureUnconfirmed({ ...failedCapture, payments: [{ kind: 'gift_card', status: 'authorized' }] })).toBe(false)
+    expect(captureUnconfirmed(failedCapture)).toBe(false)
   })
 })
 

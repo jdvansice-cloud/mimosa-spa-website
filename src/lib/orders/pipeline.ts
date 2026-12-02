@@ -248,7 +248,8 @@ export async function runPaidOrderPipeline(
       await fail(
         supabase, orderId, 'capture_failed',
         'No answer from Tilopay to the capture, which may have gone through. ' +
-        `Check the transaction in Tilopay before capturing again: ${JSON.stringify(cap.raw)}`
+        'Check the transaction in Tilopay before capturing again; if it is charged there, ' +
+        `confirm it with "Ya está cobrado": ${JSON.stringify(cap.raw)}`
       )
       return { ok: false, reason: 'capture_failed' }
     }
