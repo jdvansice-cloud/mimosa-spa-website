@@ -27,7 +27,8 @@ function splitTopLevel(list: string): string[] {
 
 /**
  * One condition of PostgREST's logic syntax, as passed to `.or()`: `col.eq.v`,
- * `col.in.(a,b)`, `col.is.null`, and nested `and(...)` / `or(...)`. Anything
+ * `col.in.(a,b)`, `col.is.null`, `col.not.is.null`, and nested `and(...)` /
+ * `or(...)`. Anything
  * else throws, so a filter this double cannot read fails the test instead of
  * matching everything.
  */
@@ -39,8 +40,8 @@ function logicCondition(expr: string): (r: FakeRow) => boolean {
   }
   const eq = /^(\w+)\.eq\.([^(),]+)$/.exec(expr)
   if (eq) return (r) => r[eq[1]] != null && String(r[eq[1]]) === eq[2]
-  const isNull = /^(\w+)\.is\.null$/.exec(expr)
-  if (isNull) return (r) => (r[isNull[1]] ?? null) === null
+  const isNull = /^(\w+)\.(not\.)?is\.null$/.exec(expr)
+  if (isNull) return (r) => ((r[isNull[1]] ?? null) === null) !== !!isNull[2]
   const oneOf = /^(\w+)\.in\.\(([^()]*)\)$/.exec(expr)
   if (oneOf) {
     const values = oneOf[2].split(',')

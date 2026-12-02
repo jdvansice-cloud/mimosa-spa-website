@@ -154,3 +154,15 @@ export function seedServiceOrder(order: FakeRow = {}, payment: FakeRow = {}): vo
     gc_orders: [],
   }
 }
+
+/** A $100 massage and a $100 gift card in one bag, paid by card. */
+export function seedMixedOrder(order: FakeRow = {}, payment: FakeRow = {}): void {
+  seedServiceOrder({ subtotal_cents: 20000, total_cents: 20000, ...order }, { amount_cents: 20000, ...payment })
+  world.tables.order_items.push({
+    id: 'i2', order_id: 'o1', item_type: 'gift_card', quantity: 1, name_es: 'Gift Card $100', name_en: null,
+    unit_price_cents: 10000, discount_cents: 0, tax_rate_code: '00', tax_cents: 0, total_cents: 10000,
+    gc_catalog_item_id: 'cat1', gc_serial: null, gc_recipient_name: 'Luis', gc_recipient_email: 'luis@example.com',
+    gc_message: null, gc_delivery_date: null, sort_order: 1,
+  })
+  world.tables.gc_catalog_items = [{ id: 'cat1', kind: 'monetary' }]
+}

@@ -19,8 +19,8 @@ export const maxDuration = 300
  * GET /api/cron/orders — every 10 min. Finishes what the callback started
  * whenever a step died mid-flight, and expires abandoned drafts.
  *
- *  - authorized/booked/captured orders, posted or invoiced ones whose posting failed, and invoiced ones
- *    whose sale never reached Mindbody, untouched for 3 min → re-run the pipeline
+ *  - paid orders that are not finished (authorized, booked, captured, posted, invoiced; the exact
+ *    rule is in lib/orders/stuckOrders.ts), untouched for 3 min → re-run the pipeline
  *    (every step is status-guarded + the poster verifies /sale/sales before
  *    retrying, so re-runs are safe). ≤5 posting attempts, then admin-only.
  *  - totals_verified with a card payment still open, 4 min to 2 h old → ask

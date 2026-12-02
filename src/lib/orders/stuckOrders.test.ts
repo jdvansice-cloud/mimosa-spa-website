@@ -38,10 +38,25 @@ describe('stuckOrders: the paid orders the cron runs again', () => {
     expect(await picked(order({ status: 'invoiced', failure_code: 'posting_failed', mindbody_sale_id: 9001 }))).toEqual(['invoiced'])
   })
 
-  it('leaves alone a posted or invoiced order with its sale in Mindbody and no failure', async () => {
+  // The run died after the sale was posted: nothing recorded a failure, and
+  // the gift cards (or the final "fulfilled") are still missing.
+  it.each(['posted', 'invoiced'])(
+    'picks a %s order with its sale in Mindbody that was never finished, even with no failure recorded',
+    async (status) => {
+      expect(await picked(order({ status, mindbody_sale_id: 9001 }))).toEqual([status])
+    }
+  )
+
+  // Posted, yet without a sale number: running it again could post the sale a
+  // second time, so it is left for a person ("Reintentar" in the admin list).
+  it('leaves alone a posted order with no sale number and no failure recorded', async () => {
+    expect(await picked(order({ status: 'posted' }))).toEqual([])
+  })
+
+  it('leaves alone a finished order, whatever it still carries', async () => {
     expect(await picked(
-      order({ status: 'posted', mindbody_sale_id: 9001 }),
-      order({ status: 'invoiced', mindbody_sale_id: 9001 })
+      order({ status: 'fulfilled', fulfilled_at: TEN_MINUTES_AGO, mindbody_sale_id: 9001 }),
+      order({ status: 'fulfilled', fulfilled_at: TEN_MINUTES_AGO, mindbody_sale_id: 9001, failure_code: 'invoice_failed' })
     )).toEqual([])
   })
 
