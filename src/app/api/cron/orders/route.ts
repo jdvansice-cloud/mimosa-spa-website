@@ -2,6 +2,14 @@ import { NextRequest, NextResponse } from 'next/server'
 import { loadOrder, ordersAdminClient, runPaidOrderPipeline } from '@/lib/orders/pipeline'
 import { sendOrderReceipt } from '@/lib/orders/orderReceipt'
 import { parentOrderNumber } from '@/lib/orders/giftCardItems'
+import {
+  RECOVERY_GRACE_MS,
+  pendingOrderIds,
+  recoverOrderPayment,
+  recoverPendingPayments,
+  withPendingCardPayment,
+} from '@/lib/orders/paymentRecovery'
+import { recoveryServices } from '@/lib/orders/paymentRecoveryServices'
 import { SITE_URL } from '@/lib/nav'
 
 export const maxDuration = 300
@@ -13,6 +21,10 @@ export const maxDuration = 300
  *  - authorized/booked/captured (and posted-but-unfulfilled posting_failed) orders older than 3 min → re-run the pipeline
  *    (every step is status-guarded + the poster verifies /sale/sales before
  *    retrying, so re-runs are safe). ≤5 posting attempts, then admin-only.
+ *  - totals_verified with a card payment still open, 4 min to 2 h old → ask
+ *    Tilopay whether it was paid after all (the buyer never came back, or the
+ *    redirect was rejected). A paid gift-card order is finished here; any other
+ *    approved payment is emailed to staff once. Asked one last time before expiry.
  *  - draft/totals_verified older than 24h → expired.
  *  - Surfaces alarm counts in the response for log-based alerting.
  */
@@ -25,7 +37,10 @@ export async function GET(request: NextRequest) {
   const threeMinAgo = new Date(Date.now() - 3 * 60 * 1000).toISOString()
   const dayAgo = new Date(Date.now() - 24 * 60 * 60 * 1000).toISOString()
 
-  const results = { resumed: 0, ok: 0, failed: 0, expired: 0, needsAdmin: 0, expiredWithPayment: 0, receiptsSent: 0 }
+  const results = {
+    resumed: 0, ok: 0, failed: 0, expired: 0, needsAdmin: 0, expiredWithPayment: 0, receiptsSent: 0,
+    paymentsChecked: 0, paymentsRecovered: 0, paymentsNeedReview: 0, paymentChecksFailed: 0,
+  }
 
   // Resume stuck in-flight orders.
   const { data: stuck } = await supabase
@@ -51,6 +66,25 @@ export async function GET(request: NextRequest) {
       results.failed++
       console.error('cron orders: pipeline error for', o.id, e)
     }
+  }
+
+  // Charged but unfinished: the order still waits for its card payment, yet
+  // Tilopay may have taken it (the buyer closed the page before the redirect,
+  // or the redirect was rejected). Tilopay is asked directly; the redirect is
+  // not trusted for any of this. See lib/payments/reconcile.ts.
+  const recovery = recoveryServices(origin)
+  const recoverOne = (id: string) =>
+    recoverOrderPayment(supabase, id, recovery, { graceMs: RECOVERY_GRACE_MS })
+  const addTally = (t: Awaited<ReturnType<typeof recoverPendingPayments>>) => {
+    results.paymentsChecked += t.checked
+    results.paymentsRecovered += t.recovered
+    results.paymentsNeedReview += t.needReview
+    results.paymentChecksFailed += t.failed
+  }
+  try {
+    addTally(await recoverPendingPayments(await pendingOrderIds(supabase, new Date()), recoverOne))
+  } catch (e) {
+    console.error('cron orders: payment recovery pass failed', e)
   }
 
   // Purchase receipts that did not go out (mail API down at the time): the
@@ -82,19 +116,31 @@ export async function GET(request: NextRequest) {
     .in('status', ['draft', 'totals_verified'])
     .lt('created_at', dayAgo)
   if (toExpire && toExpire.length > 0) {
-    // Only rows that reached Tilopay: a processPayment failure marks its row 'failed'.
-    const { data: paidRows } = await supabase
-      .from('order_payments')
-      .select('order_id')
-      .eq('kind', 'tilopay')
-      .neq('status', 'failed')
-      .in('order_id', toExpire.map(o => o.id))
-    const withPayment = new Set((paidRows ?? []).map(r => r.order_id as string))
-    for (const o of toExpire) {
-      if (withPayment.has(o.id as string)) {
-        console.error('ALARM: expiring order with a Tilopay payment row — reconcile in the Tilopay portal', o.order_number)
-        results.expiredWithPayment++
+    // Last look before an unpaid order is closed for good. Only orders that
+    // reached Tilopay (a processPayment failure marks its row 'failed'). One
+    // that turns out paid is finished here and no longer matches the update
+    // below; the alarm is left for what Tilopay approved and nobody finished,
+    // and for what could not be asked.
+    try {
+      const open = await withPendingCardPayment(supabase, toExpire.map(o => o.id as string))
+      const lastLook = await recoverPendingPayments(open, recoverOne)
+      addTally(lastLook)
+      for (const o of toExpire) {
+        const id = o.id as string
+        if (!open.includes(id)) continue
+        const result = lastLook.outcomes[id]?.result
+        if (result === 'review' || result === 'unknown' || result === undefined) {
+          console.error(
+            result === 'review'
+              ? 'ALARM: expiring an order Tilopay approved and nobody finished — see the notice sent to staff'
+              : 'ALARM: expiring an order without an answer from Tilopay — check it in the Tilopay portal',
+            o.order_number
+          )
+          results.expiredWithPayment++
+        }
       }
+    } catch (e) {
+      console.error('cron orders: last payment check before expiry failed', e)
     }
   }
   const { data: expired } = await supabase

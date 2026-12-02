@@ -1,0 +1,390 @@
+import { describe, it, expect } from 'vitest'
+import {
+  recoverOrderPayment,
+  recoverGiftCardOrderPayment,
+  pendingOrderIds,
+  pendingGiftCardOrderIds,
+  claimCallbackCheck,
+  recoverPendingPayments,
+  type RecoveryOutcome,
+  type RecoveryServices,
+} from './paymentRecovery'
+import { fakeSupabase, type FakeTables } from '@/lib/testing/fakeSupabase'
+import type { TilopayConsultResult, TilopayTransaction } from '@/lib/payments/tilopay'
+
+const NOW = new Date('2026-12-02T20:45:00.000Z')
+const ago = (minutes: number) => new Date(NOW.getTime() - minutes * 60_000).toISOString()
+
+const tx = (over: Partial<TilopayTransaction> = {}): TilopayTransaction => ({
+  id: '6590904',
+  orderNumber: 'ABCDEFGHI-MO-0003FD',
+  amountCents: 100000,
+  currency: 'USD',
+  code: '1',
+  description: 'Transaccion aprobada',
+  auth: '123456',
+  capture: 'Capture',
+  cardPrefix: null,
+  last4: null,
+  environment: 'Production',
+  type: 'Payment',
+  date: '2026-12-02 14:31:14',
+  ...over,
+})
+
+/** The MO-0003FD situation: a $1,000 gift card, charged at Tilopay, order still unpaid on the site. */
+const bagTables = (over: { order?: Record<string, unknown>; payment?: Record<string, unknown>; itemType?: string } = {}): FakeTables => ({
+  orders: [{
+    id: 'o1', order_number: 'MO-0003FD', status: 'totals_verified', failure_code: null, failure_detail: null,
+    buyer_name: 'Ana Pérez', buyer_email: 'ana@example.com', buyer_phone: '50760001234', locale: 'es',
+    total_cents: 100000, authorized_at: null, captured_at: null,
+    created_at: ago(10), updated_at: ago(10), ...over.order,
+  }],
+  order_items: [{ id: 'i1', order_id: 'o1', item_type: over.itemType ?? 'gift_card', sort_order: 0, total_cents: 100000 }],
+  order_payments: [{
+    id: 'p1', order_id: 'o1', kind: 'tilopay', amount_cents: 100000, status: 'pending',
+    tilopay_tpt: null, tilopay_auth: null, tilopay_method: null, ...over.payment,
+  }],
+})
+
+function services(tables: FakeTables, over: {
+  consult?: TilopayConsultResult | (() => TilopayConsultResult)
+  notify?: boolean
+  pipeline?: (orderId: string) => void
+  fulfill?: (id: string) => void
+} = {}) {
+  const calls = { consult: [] as string[], pipeline: [] as string[], fulfill: [] as string[], sleep: [] as number[] }
+  const sent: Array<{ subject: string; html: string }> = []
+  const svc: RecoveryServices = {
+    consult: async (orderNumber) => {
+      calls.consult.push(orderNumber)
+      const c = over.consult ?? { ok: true, transactions: [tx()] }
+      return typeof c === 'function' ? c() : c
+    },
+    notify: async (email) => {
+      sent.push(email)
+      return over.notify ?? true
+    },
+    sleep: async (ms) => {
+      calls.sleep.push(ms)
+    },
+    runPipeline: async (orderId) => {
+      calls.pipeline.push(orderId)
+      // The real pipeline mints the cards and marks the order fulfilled.
+      ;(over.pipeline ?? ((id) => { tables.orders.find((o) => o.id === id)!.status = 'fulfilled' }))(orderId)
+    },
+    fulfill: async (id) => {
+      calls.fulfill.push(id)
+      ;(over.fulfill ?? ((x) => { tables.gc_orders.find((o) => o.id === x)!.status = 'fulfilled' }))(id)
+    },
+    tenderFor: () => 'Visa/MC Web',
+    siteUrl: 'https://mimosa.example',
+    now: () => NOW,
+  }
+  return { svc, calls, sent }
+}
+
+describe('recoverOrderPayment — an order from the bag', () => {
+  it('finishes a charged gift-card order the way the redirect would have', async () => {
+    const tables = bagTables()
+    const { svc, calls, sent } = services(tables)
+
+    const outcome = await recoverOrderPayment(fakeSupabase(tables), 'o1', svc)
+
+    expect(outcome).toEqual({ result: 'completed', transactionId: '6590904', notified: true })
+    expect(calls.consult).toEqual(['MO-0003FD'])
+    expect(calls.pipeline).toEqual(['o1'])
+    expect(tables.orders[0]).toMatchObject({ status: 'fulfilled', authorized_at: NOW.toISOString(), captured_at: NOW.toISOString() })
+    expect(tables.order_payments[0]).toMatchObject({ status: 'captured', tilopay_tpt: '6590904', tilopay_auth: '123456' })
+    expect(sent.map((e) => e.subject)).toEqual([
+      'Pedido completado tras verificar el pago en Tilopay: MO-0003FD, $1,000.00, transacción 6590904',
+    ])
+    expect(sent[0].html).toContain('https://mimosa.example/admin/pedidos')
+  })
+
+  it('marks the order captured before the pipeline runs, so the pipeline never sees an unpaid order', async () => {
+    const tables = bagTables()
+    let seen: unknown
+    const { svc } = services(tables, { pipeline: () => { seen = { ...tables.orders[0] }.status } })
+    await recoverOrderPayment(fakeSupabase(tables), 'o1', svc)
+    expect(seen).toBe('captured')
+  })
+
+  it('says the order is still in process when the pipeline did not complete it', async () => {
+    const tables = bagTables()
+    const { svc, sent } = services(tables, { pipeline: () => { /* card not minted: order stays captured */ } })
+    const outcome = await recoverOrderPayment(fakeSupabase(tables), 'o1', svc)
+    expect(outcome).toMatchObject({ result: 'processing' })
+    expect(tables.orders[0].status).toBe('captured') // the orders cron resumes it from here
+    expect(sent[0].subject).toContain('pedido en proceso')
+  })
+
+  it('does not ask Tilopay about an order that is not waiting for a card payment', async () => {
+    for (const over of [
+      { order: { status: 'captured' } },
+      { order: { status: 'expired' } },
+      { payment: { status: 'failed' } },
+      { payment: { kind: 'gift_card' } },
+    ]) {
+      const tables = bagTables(over)
+      const { svc, calls } = services(tables)
+      expect(await recoverOrderPayment(fakeSupabase(tables), 'o1', svc)).toEqual({ result: 'skipped' })
+      expect(calls.consult).toEqual([])
+    }
+  })
+
+  it('skips an order that does not exist', async () => {
+    const tables = bagTables()
+    const { svc } = services(tables)
+    expect(await recoverOrderPayment(fakeSupabase(tables), 'nope', svc)).toEqual({ result: 'skipped' })
+  })
+
+  it('leaves the order alone when Tilopay has no approved payment', async () => {
+    const tables = bagTables()
+    const { svc, calls, sent } = services(tables, { consult: { ok: true, transactions: [tx({ code: '', auth: null })] } })
+    expect(await recoverOrderPayment(fakeSupabase(tables), 'o1', svc)).toEqual({ result: 'not_paid' })
+    expect(tables.orders[0].status).toBe('totals_verified')
+    expect(tables.order_payments[0].status).toBe('pending')
+    expect(calls.pipeline).toEqual([])
+    expect(sent).toEqual([])
+  })
+
+  it('stands down when the redirect takes the order while Tilopay is being asked', async () => {
+    const tables = bagTables()
+    const { svc, calls, sent } = services(tables, {
+      consult: () => {
+        // The genuine redirect lands now and claims the order itself.
+        Object.assign(tables.orders[0], { status: 'captured' })
+        Object.assign(tables.order_payments[0], { status: 'captured', tilopay_tpt: '6590904', tilopay_method: '||Visa|4242' })
+        return { ok: true, transactions: [tx()] }
+      },
+    })
+    expect(await recoverOrderPayment(fakeSupabase(tables), 'o1', svc)).toEqual({ result: 'claimed_elsewhere' })
+    expect(calls.pipeline).toEqual([])
+    expect(tables.order_payments[0].tilopay_method).toBe('||Visa|4242') // the redirect's data is not overwritten
+    expect(sent).toEqual([])
+  })
+
+  it('waits the grace period when asked to', async () => {
+    const tables = bagTables()
+    const { svc, calls } = services(tables)
+    await recoverOrderPayment(fakeSupabase(tables), 'o1', svc, { graceMs: 20000 })
+    expect(calls.sleep).toEqual([20000])
+  })
+
+  it('stores the method read from the redirect when it names the same transaction', async () => {
+    const tables = bagTables()
+    const { svc } = services(tables)
+    await recoverOrderPayment(fakeSupabase(tables), 'o1', svc, { hint: { tpt: '6590904', brand: 'Visa', lastDigits: '4242' } })
+    expect(tables.order_payments[0].tilopay_method).toBe('||Visa|4242')
+  })
+
+  it('alerts staff once about an approved payment on an order with a treatment, and books nothing', async () => {
+    const tables = bagTables({ itemType: 'service' })
+    const db = fakeSupabase(tables)
+    const { svc, calls, sent } = services(tables, { consult: { ok: true, transactions: [tx({ capture: 'Authorization' })] } })
+
+    const first = await recoverOrderPayment(db, 'o1', svc)
+    const second = await recoverOrderPayment(db, 'o1', svc)
+
+    expect(first).toEqual({ result: 'review', reason: 'has_services', transactionId: '6590904', notified: true })
+    expect(second).toEqual({ result: 'review', reason: 'has_services', transactionId: '6590904', notified: false })
+    expect(sent.map((e) => e.subject)).toEqual([
+      'Pago aprobado en Tilopay sin pedido completado: MO-0003FD, $1,000.00, transacción 6590904',
+    ])
+    expect(calls.pipeline).toEqual([])
+    expect(tables.orders[0].status).toBe('totals_verified')
+    expect(tables.order_payments[0].status).toBe('pending')
+    expect(tables.orders[0].failure_detail).toContain('transacción 6590904')
+  })
+
+  it('tries the alert again on the next run when the email was not accepted', async () => {
+    const tables = bagTables({ itemType: 'service' })
+    const { svc } = services(tables, { notify: false })
+    expect(await recoverOrderPayment(fakeSupabase(tables), 'o1', svc)).toMatchObject({ result: 'review', notified: false })
+    expect(tables.orders[0].failure_detail).toBeNull()
+  })
+})
+
+const gcTables = (over: Record<string, unknown> = {}): FakeTables => ({
+  gc_orders: [{
+    id: 'g1', order_number: 'GC261202-AB12CD', status: 'pending', total_cents: 5000,
+    buyer_name: 'Ana Pérez', buyer_email: 'ana@example.com', buyer_phone: null,
+    tilopay_tpt: null, tilopay_auth: null, tilopay_method: null, paid_at: null, fulfillment_error: null,
+    created_at: ago(10), updated_at: ago(10), ...over,
+  }],
+})
+const gcTx = (over: Partial<TilopayTransaction> = {}) =>
+  tx({ orderNumber: 'ABCDEFGHI-GC261202-AB12CD', amountCents: 5000, ...over })
+
+describe('recoverGiftCardOrderPayment — an order from the standalone shop', () => {
+  it('marks a charged order paid and issues the card', async () => {
+    const tables = gcTables()
+    const { svc, calls, sent } = services(tables, { consult: { ok: true, transactions: [gcTx()] } })
+
+    const outcome = await recoverGiftCardOrderPayment(fakeSupabase(tables), 'g1', svc)
+
+    expect(outcome).toEqual({ result: 'completed', transactionId: '6590904', notified: true })
+    expect(calls.consult).toEqual(['GC261202-AB12CD'])
+    expect(calls.fulfill).toEqual(['g1'])
+    expect(tables.gc_orders[0]).toMatchObject({
+      status: 'fulfilled', paid_at: NOW.toISOString(), tilopay_tpt: '6590904', tilopay_auth: '123456', tilopay_response_code: '1',
+    })
+    expect(sent[0].subject).toBe('Pedido completado tras verificar el pago en Tilopay: GC261202-AB12CD, $50.00, transacción 6590904')
+    expect(sent[0].html).toContain('https://mimosa.example/admin/giftcards/orders')
+  })
+
+  it('keeps the order paid when issuing the card fails: the gift card cron retries it', async () => {
+    const tables = gcTables()
+    const { svc, sent } = services(tables, {
+      consult: { ok: true, transactions: [gcTx()] },
+      fulfill: () => { throw new Error('Mindbody down') },
+    })
+    const outcome = await recoverGiftCardOrderPayment(fakeSupabase(tables), 'g1', svc)
+    expect(outcome).toMatchObject({ result: 'processing' })
+    expect(tables.gc_orders[0]).toMatchObject({ status: 'paid', fulfillment_error: 'Mindbody down' })
+    expect(sent[0].subject).toContain('pedido en proceso')
+  })
+
+  it('does not ask Tilopay about an order that is not pending', async () => {
+    const tables = gcTables({ status: 'paid' })
+    const { svc, calls } = services(tables)
+    expect(await recoverGiftCardOrderPayment(fakeSupabase(tables), 'g1', svc)).toEqual({ result: 'skipped' })
+    expect(calls.consult).toEqual([])
+  })
+
+  it('alerts once when the approved amount is not the order amount, and issues nothing', async () => {
+    const tables = gcTables()
+    const db = fakeSupabase(tables)
+    const { svc, calls, sent } = services(tables, { consult: { ok: true, transactions: [gcTx({ amountCents: 500 })] } })
+    await recoverGiftCardOrderPayment(db, 'g1', svc)
+    await recoverGiftCardOrderPayment(db, 'g1', svc)
+    expect(sent).toHaveLength(1)
+    expect(sent[0].html).toContain('Tilopay reporta $5.00 y el pedido es por $50.00')
+    expect(calls.fulfill).toEqual([])
+    expect(tables.gc_orders[0].status).toBe('pending')
+  })
+})
+
+describe('pendingOrderIds', () => {
+  const order = (id: string, minutesOld: number, over: Record<string, unknown> = {}) =>
+    ({ id, status: 'totals_verified', failure_detail: null, created_at: ago(minutesOld), ...over })
+  const pay = (order_id: string, over: Record<string, unknown> = {}) =>
+    ({ id: `p-${order_id}`, order_id, kind: 'tilopay', status: 'pending', ...over })
+
+  it('lists unpaid orders that reached Tilopay, old enough to have paid and young enough to matter', async () => {
+    const tables: FakeTables = {
+      orders: [
+        order('too-fresh', 2),
+        order('ready', 6),
+        order('older', 90),
+        order('too-old', 121),
+        order('paid', 6, { status: 'captured' }),
+        order('alerted', 6, { failure_detail: 'Pago aprobado en Tilopay…' }),
+        order('never-reached-tilopay', 6),
+        order('gift-card-covered', 6),
+      ],
+      order_payments: [
+        pay('too-fresh'), pay('ready'), pay('older'), pay('too-old'), pay('paid', { status: 'captured' }), pay('alerted'),
+        pay('never-reached-tilopay', { status: 'failed' }),
+        pay('gift-card-covered', { kind: 'gift_card' }),
+      ],
+    }
+    expect(await pendingOrderIds(fakeSupabase(tables), NOW)).toEqual(['ready', 'older'])
+  })
+
+  it('asks about the newest first and caps the list', async () => {
+    const tables: FakeTables = {
+      orders: [order('a', 60), order('b', 30), order('c', 10)],
+      order_payments: [pay('a'), pay('b'), pay('c')],
+    }
+    expect(await pendingOrderIds(fakeSupabase(tables), NOW, 2)).toEqual(['c', 'b'])
+  })
+})
+
+describe('pendingGiftCardOrderIds', () => {
+  it('lists pending standalone orders inside the same window', async () => {
+    const row = (id: string, minutesOld: number, over: Record<string, unknown> = {}) =>
+      ({ id, status: 'pending', fulfillment_error: null, created_at: ago(minutesOld), ...over })
+    const tables: FakeTables = {
+      gc_orders: [
+        row('too-fresh', 1), row('ready', 5), row('too-old', 200),
+        row('paid', 5, { status: 'paid' }), row('alerted', 5, { fulfillment_error: 'Pago aprobado en Tilopay…' }),
+      ],
+    }
+    expect(await pendingGiftCardOrderIds(fakeSupabase(tables), NOW)).toEqual(['ready'])
+  })
+})
+
+describe('claimCallbackCheck', () => {
+  it('lets one redirect per order through every 30 seconds', async () => {
+    const tables: FakeTables = { orders: [{ id: 'o1', status: 'totals_verified', updated_at: ago(2) }] }
+    const db = fakeSupabase(tables)
+    expect(await claimCallbackCheck(db, 'orders', 'o1', 'totals_verified', NOW)).toBe(true)
+    expect(await claimCallbackCheck(db, 'orders', 'o1', 'totals_verified', NOW)).toBe(false)
+    expect(await claimCallbackCheck(db, 'orders', 'o1', 'totals_verified', new Date(NOW.getTime() + 29_000))).toBe(false)
+    expect(await claimCallbackCheck(db, 'orders', 'o1', 'totals_verified', new Date(NOW.getTime() + 31_000))).toBe(true)
+  })
+
+  it('refuses an order that is no longer waiting for payment', async () => {
+    const tables: FakeTables = { orders: [{ id: 'o1', status: 'captured', updated_at: ago(2) }] }
+    expect(await claimCallbackCheck(fakeSupabase(tables), 'orders', 'o1', 'totals_verified', NOW)).toBe(false)
+  })
+})
+
+describe('recoverPendingPayments — one cron pass', () => {
+  it('asks about every order and counts what happened', async () => {
+    const outcomes: Record<string, RecoveryOutcome> = {
+      a: { result: 'not_paid' },
+      b: { result: 'completed', transactionId: '1', notified: true },
+      c: { result: 'processing', transactionId: '2', notified: true },
+      d: { result: 'review', reason: 'has_services', transactionId: '3', notified: true },
+      e: { result: 'claimed_elsewhere' },
+      f: { result: 'skipped' },
+    }
+    const asked: string[] = []
+    const tally = await recoverPendingPayments(Object.keys(outcomes), async (id) => {
+      asked.push(id)
+      return outcomes[id]
+    })
+    expect(asked).toEqual(['a', 'b', 'c', 'd', 'e', 'f'])
+    expect(tally).toEqual({ checked: 6, recovered: 2, needReview: 1, failed: 0, outcomes })
+  })
+
+  it('stops after two failures in a row: Tilopay is down, and the next run starts over', async () => {
+    const asked: string[] = []
+    const tally = await recoverPendingPayments(['a', 'b', 'c', 'd'], async (id) => {
+      asked.push(id)
+      return { result: 'unknown', error: 'HTTP 503' }
+    })
+    expect(asked).toEqual(['a', 'b'])
+    expect(tally).toMatchObject({ checked: 2, failed: 2 })
+  })
+
+  it('keeps going past a single failure, and past an order that throws', async () => {
+    const asked: string[] = []
+    const tally = await recoverPendingPayments(['a', 'b', 'c', 'd'], async (id) => {
+      asked.push(id)
+      if (id === 'a') return { result: 'unknown', error: 'timeout' }
+      if (id === 'c') throw new Error('boom')
+      return { result: 'not_paid' }
+    })
+    expect(asked).toEqual(['a', 'b', 'c', 'd'])
+    expect(tally).toMatchObject({ checked: 4, failed: 2 })
+  })
+
+  it('stops when the time budget is spent', async () => {
+    let clock = 0
+    const asked: string[] = []
+    await recoverPendingPayments(
+      ['a', 'b', 'c'],
+      async (id) => {
+        asked.push(id)
+        clock += 60_000
+        return { result: 'not_paid' }
+      },
+      { budgetMs: 100_000, clock: () => clock }
+    )
+    expect(asked).toEqual(['a', 'b'])
+  })
+})

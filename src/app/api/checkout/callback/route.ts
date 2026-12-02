@@ -4,6 +4,8 @@ import { SITE_URL } from '@/lib/nav'
 import { signOrderNumber as sig } from '@/lib/giftshop/sign'
 import { isImmediateCapture } from '@/lib/orders/giftCardItems'
 import { loadOrder, ordersAdminClient, runPaidOrderPipeline } from '@/lib/orders/pipeline'
+import { claimCallbackCheck, recoverOrderPayment } from '@/lib/orders/paymentRecovery'
+import { recoveryServices } from '@/lib/orders/paymentRecoveryServices'
 
 /**
  * GET /api/checkout/callback — Tilopay redirect for unified orders.
@@ -65,6 +67,34 @@ export async function GET(request: NextRequest) {
   })
   if (!valid) {
     console.error('Checkout callback hash mismatch for', order.order_number)
+    // This URL is public, so a redirect we cannot verify proves nothing and
+    // changes nothing by itself. But a buyer whose genuine redirect is rejected
+    // has been charged: when the redirect claims an approval for an order that
+    // is still waiting for its card payment, ask Tilopay directly and act on
+    // ITS answer (finish the order, or alert staff — see payments/reconcile.ts).
+    // Rate-limited per order; the orders cron asks again either way.
+    if (q.get('code') === '1' && order.status === 'totals_verified' && tp.status === 'pending') {
+      const services = recoveryServices(request.nextUrl.origin)
+      try {
+        if (await claimCallbackCheck(supabase, 'orders', order.id, 'totals_verified', services.now())) {
+          const outcome = await recoverOrderPayment(supabase, order.id, services, {
+            hint: {
+              tpt: q.get('tpt'),
+              selectedMethod: q.get('selected_method'),
+              crd: q.get('crd'),
+              brand: q.get('brand') ?? q.get('card_type'),
+              lastDigits: q.get('last-digits'),
+            },
+          })
+          console.error('Checkout callback: Tilopay consulted for', order.order_number, '→', outcome.result)
+        }
+      } catch (e) {
+        console.error('Checkout callback: payment check failed (the cron retries):', order.order_number, e)
+      }
+      // One page whatever Tilopay said: it shows nothing about the order, and
+      // never the signed thank-you link, which only a verified redirect earns.
+      return NextResponse.redirect(errorUrl('verifying'), 303)
+    }
     return NextResponse.redirect(errorUrl('invalid'), 303)
   }
 

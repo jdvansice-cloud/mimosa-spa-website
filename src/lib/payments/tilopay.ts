@@ -17,7 +17,8 @@ export function isTilopayConfigured(): boolean {
   return creds() !== null
 }
 
-async function tilopayLogin(): Promise<string> {
+/** API token (valid for a day). Pass it to several calls of one run instead of logging in for each. */
+export async function tilopayLogin(): Promise<string> {
   const c = creds()
   if (!c) throw new Error('Tilopay not configured')
   const res = await fetch(`${TILOPAY_BASE}login`, {
@@ -218,4 +219,113 @@ export function refundTilopayPayment(
   type: 2 | 3 = 2
 ) {
   return processModification(orderNumber, amountCents, type)
+}
+
+// ---- /consult: Tilopay's own record of an order ----------------------------
+//
+// The browser redirect is not the only way to learn that a payment went
+// through: POST /api/v1/consult answers for one order number, server to
+// server, so it does not depend on the buyer coming back or on the signature.
+// Contract checked on 2026-12-02 against tilopay.com/developers and against
+// real answers for this account (there is no sandbox host: the account itself
+// is switched to test mode, and `environment` says which one a row belongs to).
+
+/** One row of a /consult answer, reduced to what the site acts on. */
+export interface TilopayTransaction {
+  /** Tilopay's transaction id (`id_tilopay`) — the `tpt` of the redirect. */
+  id: string
+  /** As Tilopay stores it: our order number behind a merchant prefix ("XXXXXXXXX-MO-0003FD"). */
+  orderNumber: string
+  /** null when the amount could not be read. */
+  amountCents: number | null
+  currency: string
+  /** "1" = approved. Empty for a payment that was started and never completed. */
+  code: string
+  description: string
+  auth: string | null
+  /** "Capture" when the money was taken; anything else is not a completed charge. */
+  capture: string
+  /** First digits of the card, when Tilopay reports them (often empty). */
+  cardPrefix: string | null
+  last4: string | null
+  /** "Test" | "Production" */
+  environment: string
+  /** "Payment" for the charge itself. */
+  type: string
+  date: string
+}
+
+/**
+ * Cents from an amount as Tilopay writes it: "1000.00" in /consult, "1,000.00"
+ * where it groups thousands. null for anything that is not a plain amount —
+ * a caller comparing money must never work from a guess.
+ */
+export function tilopayAmountToCents(amount: unknown): number | null {
+  if (typeof amount === 'number') {
+    return Number.isFinite(amount) && amount >= 0 ? Math.round(amount * 100) : null
+  }
+  if (typeof amount !== 'string') return null
+  const m = amount.trim().match(/^(\d{1,3}(?:,\d{3})+|\d+)(?:\.(\d{1,2}))?$/)
+  if (!m) return null
+  const whole = Number(m[1].replace(/,/g, ''))
+  const cents = Number((m[2] ?? '').padEnd(2, '0'))
+  return whole * 100 + cents
+}
+
+const text = (v: unknown): string => (typeof v === 'string' ? v.trim() : typeof v === 'number' ? String(v) : '')
+
+/** The transactions in a /consult answer; none when the order is unknown or the body is something else. */
+export function parseTilopayConsult(body: unknown): TilopayTransaction[] {
+  const rows = (body as { response?: unknown } | null)?.response
+  if (!Array.isArray(rows)) return []
+  return rows
+    .filter((r): r is Record<string, unknown> => !!r && typeof r === 'object')
+    .map((r) => ({
+      id: text(r.id_tilopay),
+      orderNumber: text(r.orderNumber),
+      amountCents: tilopayAmountToCents(r.amount),
+      currency: text(r.currency).toUpperCase(),
+      code: text(r.code),
+      description: text(r.response),
+      auth: text(r.auth) || null,
+      capture: text(r.capture),
+      cardPrefix: text(r.card) || null,
+      last4: text(r.last) || null,
+      environment: text(r.environment),
+      type: text(r.type),
+      date: text(r.date),
+    }))
+}
+
+export type TilopayConsultResult =
+  | { ok: true; transactions: TilopayTransaction[] }
+  /** Tilopay could not be asked, or did not answer the question: NOT the same as "not paid". */
+  | { ok: false; error: string }
+
+/**
+ * Ask Tilopay what it has for one of our order numbers. An unknown order is a
+ * successful answer with no transactions. Never throws.
+ */
+export async function consultTilopayOrder(orderNumber: string, token?: string): Promise<TilopayConsultResult> {
+  try {
+    const c = creds()
+    if (!c) return { ok: false, error: 'Tilopay not configured' }
+    const bearer = token ?? (await tilopayLogin())
+    const res = await fetch(`${TILOPAY_BASE}consult`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${bearer}` },
+      body: JSON.stringify({ key: c.key, orderNumber, merchantId: '' }),
+      signal: AbortSignal.timeout(15000),
+    })
+    if (!res.ok) return { ok: false, error: `HTTP ${res.status}` }
+    const body = (await res.json().catch(() => null)) as { type?: unknown; message?: unknown; response?: unknown } | null
+    // Tilopay answers HTTP 200 for errors too: only a "200" envelope carrying a
+    // list is an answer about the order.
+    if (!body || text(body.type) !== '200' || !Array.isArray(body.response)) {
+      return { ok: false, error: text(body?.message) || 'unexpected consult response' }
+    }
+    return { ok: true, transactions: parseTilopayConsult(body) }
+  } catch (e) {
+    return { ok: false, error: e instanceof Error ? e.message : 'consult failed' }
+  }
 }
