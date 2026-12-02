@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest'
-import { expiryDate, validityMonthsOf } from './validity'
+import { expiryDate, validityMonthsOf, conditionsForDatedCard } from './validity'
 
 describe('card validity', () => {
   const now = new Date('2026-12-02T15:00:00.000Z')
@@ -24,5 +24,43 @@ describe('card validity', () => {
     expect(validityMonthsOf(-3)).toBeNull()
     expect(validityMonthsOf(61)).toBeNull()
     expect(validityMonthsOf(null)).toBeNull()
+  })
+})
+
+describe('conditionsForDatedCard', () => {
+  const conditions = [
+    'Presentar la Gift Card el día al momento del canje.',
+    'Validez de 12 meses a partir de la fecha de compra.',
+    'Gift Card no canjeable por dinero.',
+  ]
+
+  // Seen on 2026-12-02 on an 18-month Privilege card: "Válida hasta 2 de junio
+  // de 2028" and, right under it, "Validez de 12 meses".
+  it('leaves out the general validity period on a card that prints its own date', () => {
+    expect(conditionsForDatedCard(conditions, true)).toEqual([
+      'Presentar la Gift Card el día al momento del canje.',
+      'Gift Card no canjeable por dinero.',
+    ])
+  })
+
+  it('keeps every line on a card with no date of its own', () => {
+    expect(conditionsForDatedCard(conditions, false)).toEqual(conditions)
+  })
+
+  it('recognises the period in English and written other ways', () => {
+    expect(conditionsForDatedCard(['Valid for 12 months from the date of purchase.'], true)).toEqual([])
+    expect(conditionsForDatedCard(['Vigencia: 1 año desde la compra.'], true)).toEqual([])
+    expect(conditionsForDatedCard(['Válida por un año.'], true)).toEqual([])
+    expect(conditionsForDatedCard(['Validity: 18 months.'], true)).toEqual([])
+  })
+
+  it('keeps lines that are not about how long the card lasts', () => {
+    const others = [
+      'Válida en Costa del Este y San Francisco.',
+      'Reprograma con 24 horas de anticipación.',
+      'Cambios de cita con 2 días de aviso.',
+      'No válida con otras promociones.',
+    ]
+    expect(conditionsForDatedCard(others, true)).toEqual(others)
   })
 })

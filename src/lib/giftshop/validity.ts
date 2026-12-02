@@ -23,3 +23,20 @@ export function expiryDate(now: Date, validityMonths: unknown): Date {
   d.setUTCDate(Math.min(day, lastDay))
   return d
 }
+
+// The conditions under a card are the spa's general ones, written once in the
+// admin ("Validez de 12 meses a partir de la fecha de compra"). A card that
+// prints its own date ("Válida hasta 2 de junio de 2028") may last longer or
+// shorter than that, and the two lines would then contradict each other.
+const VALIDITY_WORD = /valide[zs]|vigencia|vigente|v[aá]lid[ao]s?|valid(ity)?/i
+const PERIOD = /(?:\d+|\bun|\buna|\bone)\s+(?:mes(?:es)?|months?|a[nñ]os?|years?|semanas?|weeks?|d[ií]as?|days?)\b/i
+
+/**
+ * The conditions to print under a card. On a card that shows its own expiry
+ * date, a line stating a general validity period is left out; the date on the
+ * card is the one that counts.
+ */
+export function conditionsForDatedCard(conditions: string[], hasOwnDate: boolean): string[] {
+  if (!hasOwnDate) return conditions
+  return conditions.filter((line) => !(VALIDITY_WORD.test(line) && PERIOD.test(line)))
+}
