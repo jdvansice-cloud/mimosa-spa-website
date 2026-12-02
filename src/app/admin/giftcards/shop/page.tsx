@@ -169,9 +169,10 @@ export default function AdminGcShopPage() {
     const options = mbProducts.filter(p => p.id === current || (mbSellable(p) && !linkedIds.has(p.id)))
     const known = current == null || mbProducts.some(p => p.id === current)
     return (
-      <div className="min-w-[14rem]">
+      <div className="w-44">
         <select
           className="w-full border border-beige-400 rounded p-1.5 text-sm"
+          title={mbOf(i) ? mbLabel(mbOf(i)!) : undefined}
           aria-label={`Gift card de Mindbody para ${i.name_es}`}
           value={current ?? ''}
           onChange={e => patchItem(i.id, { mindbody_giftcard_id: e.target.value === '' ? null : Number(e.target.value) })}
@@ -188,7 +189,7 @@ export default function AdminGcShopPage() {
             className="mt-1 text-xs text-gold-700 hover:underline"
             onClick={() => patchItem(i.id, { mindbody_giftcard_id: current })}
           >
-            Actualizar valor y precio desde Mindbody
+            Actualizar desde Mindbody
           </button>
         )}
         {!known && <p className="text-xs text-red-600 mt-1" role="alert">Ese ID ya no existe en Mindbody.</p>}
@@ -201,7 +202,7 @@ export default function AdminGcShopPage() {
       <input
         key={`name-${i.id}-${i.name_es}`}
         type="text"
-        className="w-full min-w-[12rem] border border-beige-400 rounded p-1.5 text-sm font-medium"
+        className="w-full min-w-[9rem] border border-beige-400 rounded p-1.5 text-sm font-medium"
         aria-label={`Nombre en la tienda de ${i.name_es}`}
         defaultValue={i.name_es}
         maxLength={80}
@@ -264,7 +265,10 @@ export default function AdminGcShopPage() {
     </button>
   )
 
+  // "Visible" comes first: showing and hiding a card is the everyday action,
+  // and it must not sit off-screen when the table is wider than the window.
   const catalogColumns: Array<AdminColumn<CatalogItem>> = [
+    { key: 'visible', header: 'Visible', render: visibilityToggle },
     { key: 'name', header: 'Nombre en la tienda', render: nameInput },
     {
       key: 'kind',
@@ -280,7 +284,6 @@ export default function AdminGcShopPage() {
     },
     { key: 'sale', header: 'El cliente paga', render: saleInput },
     { key: 'mbid', header: 'Gift card en Mindbody', render: mbIdInput },
-    { key: 'visible', header: 'Visible', render: visibilityToggle },
   ]
 
   const catalogCard = (i: CatalogItem) => (
