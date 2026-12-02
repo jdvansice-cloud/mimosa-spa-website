@@ -22,6 +22,8 @@ export async function POST(request: NextRequest) {
       quantity?: number
       programId?: number
       sessionTypeId?: number
+      /** Gift cards: what the card is worth, when that is more than its price. */
+      faceValueCents?: number
     }>
   }
   try {
@@ -42,6 +44,11 @@ export async function POST(request: NextRequest) {
     taxRateCode: i.itemType === 'gift_card' ? '00' : '01',
     mindbodySessionTypeId: i.sessionTypeId,
     programId: i.programId,
+    // Lets the preview skip Privilege and seasonal cards like the real charge
+    // does. The charge itself takes this value from the catalogue, not from here.
+    ...(i.itemType === 'gift_card' && Number(i.faceValueCents) > 0
+      ? { gcFaceValueCents: Math.round(Number(i.faceValueCents)) }
+      : {}),
   }))
 
   const result = await validatePromoCode(ordersAdminClient(), {
