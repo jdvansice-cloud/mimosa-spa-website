@@ -292,3 +292,62 @@ describe('POST /api/admin/orders/[id] with action "hold_released"', () => {
     expect(world.calls).toEqual([])
   })
 })
+
+// A capture that did not come back approved may have gone through all the
+// same: its answer was lost, or it is a second capture of a hold Tilopay had
+// already captured. Asking again only gets a refusal, so staff look the order
+// up in the Tilopay portal and, when the charge is there, say so here.
+describe('POST /api/admin/orders/[id] with action "charge_confirmed"', () => {
+  it('records the charge and who confirmed it, without calling Tilopay, and finishes the order', async () => {
+    seedServiceOrder(
+      { status: 'booked', booked_at: '2026-12-02T20:31:00.000Z', failure_code: 'capture_failed', notes: 'Pedido web' },
+      { status: 'failed', tilopay_tpt: '6590905' }
+    )
+
+    const res = await act('charge_confirmed')
+
+    expect(res.status).toBe(200)
+    expect((await res.json()).ok).toBe(true)
+    // No capture is asked of Tilopay: the money is already there.
+    expect(world.calls).toEqual(['mindbody:preflight', 'invoice', 'mindbody:sale'])
+    expect(card().status).toBe('captured')
+    expect(order()).toMatchObject({
+      status: 'fulfilled', failure_code: null, mindbody_sale_id: 9001,
+      notes: 'Pedido web | Cobro confirmado en Tilopay por recepcion@example.com',
+    })
+    expect(order().captured_at).toBeTruthy()
+  })
+
+  it('works the same when the capture got no answer and the card row was left as it was', async () => {
+    seedServiceOrder(
+      { status: 'booked', booked_at: '2026-12-02T20:31:00.000Z', failure_code: 'capture_failed' },
+      { status: 'authorized', tilopay_tpt: '6590905' }
+    )
+
+    const res = await act('charge_confirmed')
+
+    expect(res.status).toBe(200)
+    expect(world.calls).toEqual(['mindbody:preflight', 'invoice', 'mindbody:sale'])
+    expect(order().status).toBe('fulfilled')
+  })
+
+  // Saying "it was charged" completes the order with no further check, so it
+  // is only ever accepted for a capture that failed and is still open.
+  it.each([
+    ['a booked order with no failed capture', { status: 'booked', booked_at: '2026-12-02T20:31:00.000Z' }, 'authorized'],
+    ['an order waiting for its booking', { status: 'authorized' }, 'authorized'],
+    ['a declined card', { status: 'totals_verified', failure_code: 'auth_declined' }, 'failed'],
+    ['a lost slot whose hold was not released', { status: 'cancelled', failure_code: 'slot_lost_voided' }, 'failed'],
+    ['a failed capture whose hold was released since', { status: 'booked', failure_code: 'capture_failed' }, 'voided'],
+  ])('refuses %s and changes nothing', async (_what, orderState, cardStatus) => {
+    seedServiceOrder(orderState, { status: cardStatus, tilopay_tpt: '6590905' })
+
+    const res = await act('charge_confirmed')
+
+    expect(res.status).toBe(409)
+    expect((await res.json()).error).toMatch(/no tiene un cobro pendiente de confirmar/)
+    expect(world.calls).toEqual([])
+    expect(card().status).toBe(cardStatus)
+    expect(order()).toMatchObject({ status: orderState.status, captured_at: null, mindbody_sale_id: null })
+  })
+})

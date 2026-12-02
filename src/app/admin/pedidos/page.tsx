@@ -4,7 +4,9 @@ import { useCallback, useEffect, useState } from 'react'
 import { AlertTriangle, Loader2, RefreshCw, ShoppingBag } from 'lucide-react'
 import { AdminPage } from '@/components/admin/AdminPage'
 import { AdminTable, CardField, StatusPill, type AdminColumn } from '@/components/admin/AdminTable'
-import { canRetryOrder, currentFailure, failureIsOver, holdNotReleased, needsAttention, posRefundPending } from '@/lib/orders/paidStatus'
+import {
+  canRetryOrder, captureUnconfirmed, currentFailure, failureIsOver, holdNotReleased, needsAttention, posRefundPending,
+} from '@/lib/orders/paidStatus'
 
 interface OrderItem {
   item_type: string
@@ -118,6 +120,10 @@ export default function AdminPedidosPage() {
       void: '¿Anular la autorización? El cliente no queda cobrado.',
       refund: '¿Reembolsar el pago? Luego debes anular la venta en Mindbody y emitir la nota de crédito.',
       hold_released: '¿Confirmas que la retención ya no aparece en Tilopay? El pedido dejará de contar como pendiente.',
+      charge_confirmed:
+        '¿Confirmas que en el portal de Tilopay este pedido aparece como cobrado (capturado)?\n\n' +
+        'Si solo aparece autorizado, cancela y usa "Reintentar".\n\n' +
+        'El pedido se completará sin volver a cobrar.',
     }
     if (confirmMsg[action] && !confirm(confirmMsg[action])) return
     setBusyId(id)
@@ -225,6 +231,16 @@ export default function AdminPedidosPage() {
           className="min-h-[44px] rounded-lg bg-dark px-3 text-xs font-medium text-cream disabled:opacity-50"
         >
           {busyId === o.id ? <Loader2 className="h-3 w-3 animate-spin" /> : 'Reintentar'}
+        </button>
+      )}
+      {/* A capture that did not come back approved. "Reintentar" asks Tilopay
+          again; this is for when the Tilopay portal already shows the charge
+          (its answer was lost, or the hold had been captured before), and
+          asking again only gets refused. */}
+      {captureUnconfirmed(o) && (
+        <button onClick={() => act(o.id, 'charge_confirmed')} disabled={busyId === o.id}
+          className="min-h-[44px] rounded-lg border border-beige-400 px-3 text-xs disabled:opacity-50">
+          Ya está cobrado
         </button>
       )}
       {posRefundPending(o) && (

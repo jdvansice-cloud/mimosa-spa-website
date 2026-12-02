@@ -1,7 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { getGiftCardAdminContext } from '@/lib/giftcards/auth'
 import { loadOrder, ordersAdminClient, runPaidOrderPipeline } from '@/lib/orders/pipeline'
-import { holdNotReleased } from '@/lib/orders/paidStatus'
+import { captureUnconfirmed, holdNotReleased } from '@/lib/orders/paidStatus'
 import {
   captureTilopayPayment,
   refundTilopayPayment,
@@ -39,6 +39,9 @@ function notDone(res: TilopayModificationResult, rejected: string) {
  *  pos_refund_done  staff confirming that POS refund was recorded
  *  hold_released    staff confirming the hold of a lost slot is gone at Tilopay,
  *                   when `void` could not release it from here
+ *  charge_confirmed staff confirming the charge is in Tilopay after a capture
+ *                   that did not come back approved, when `capture` only gets
+ *                   refused again; then the pipeline
  */
 export async function POST(
   request: NextRequest,
@@ -160,6 +163,31 @@ export async function POST(
       })
       .eq('id', id)
     return NextResponse.json({ ok: true })
+  }
+
+  if (action === 'charge_confirmed') {
+    // A capture did not come back approved, and the charge is in Tilopay all
+    // the same (its answer was lost, or it was a second capture of a hold
+    // already captured). `capture` only gets refused again, so staff confirm
+    // what the Tilopay portal shows and the order goes on from there. Nothing
+    // is asked of Tilopay. Refused for any other order: this marks it charged
+    // with no further check, and the pipeline then completes it.
+    if (!tp || !captureUnconfirmed({ ...loaded.order, payments: loaded.payments })) {
+      return NextResponse.json({ error: 'Este pedido no tiene un cobro pendiente de confirmar.' }, { status: 409 })
+    }
+    await supabase.from('order_payments').update({ status: 'captured', updated_at: now }).eq('id', tp.id)
+    await supabase.from('orders')
+      .update({
+        status: 'captured',
+        captured_at: now,
+        failure_code: null,
+        failure_detail: null,
+        notes: [loaded.order.notes, `Cobro confirmado en Tilopay por ${ctx.email ?? 'admin'}`].filter(Boolean).join(' | '),
+        updated_at: now,
+      })
+      .eq('id', id)
+    const outcome = await runPaidOrderPipeline(id, SITE_URL || request.nextUrl.origin)
+    return NextResponse.json({ ok: outcome.ok, outcome })
   }
 
   return NextResponse.json({ error: 'Acción no válida' }, { status: 400 })
