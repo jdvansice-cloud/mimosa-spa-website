@@ -264,7 +264,7 @@ async function registerInMindbody(orderId: string, giftCardId: string) {
     // customer holding MO000002 while Mindbody knows it as 756806372052.
     const { data: cardRow } = await supabase
       .from('gift_cards')
-      .select('serial')
+      .select('serial, amount_cents')
       .eq('id', giftCardId)
       .single()
 
@@ -295,13 +295,27 @@ async function registerInMindbody(orderId: string, giftCardId: string) {
         .update({ mindbody_barcode_id: result.BarcodeId })
         .eq('id', giftCardId)
     }
+    // Mindbody issues the card at ITS product's value, whatever we charged. If
+    // that is not the value our card shows, the buyer holds a card that says one
+    // amount and redeems for another: flag it loudly. (The admin picker prevents
+    // it by taking value and price from Mindbody.)
+    let valueNote: string | null = null
+    if (typeof result?.Value === 'number' && typeof cardRow?.amount_cents === 'number') {
+      const mindbodyCents = Math.round(result.Value * 100)
+      if (mindbodyCents !== cardRow.amount_cents) {
+        valueNote =
+          `Valor distinto: la tarjeta ${cardRow.serial} dice ${(cardRow.amount_cents / 100).toFixed(2)} ` +
+          `y Mindbody la emitió por ${result.Value.toFixed(2)} (gift card ${item.mindbody_giftcard_id})`
+        console.error(`ALARM: gift card value mismatch on ${order.order_number}: ${valueNote}`)
+      }
+    }
     await supabase
       .from('gc_orders')
       .update({
         mindbody_status: 'registered',
         mindbody_registered_at: new Date().toISOString(),
         mindbody_tender: tender,
-        mindbody_error: null,
+        mindbody_error: valueNote,
       })
       .eq('id', orderId)
   } catch (e) {

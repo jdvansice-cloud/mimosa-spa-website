@@ -23,6 +23,8 @@ interface CatalogItem {
   itbms_cents: number
   sale_amount_cents?: number | null
   discount_percent?: number | null
+  /** How a card sold below its value reads: -N% off, or +N% extra value. */
+  promo?: { kind: 'discount' | 'bonus'; percent: number } | null
   image_url: string | null
   badge_es: string | null
   badge_en: string | null
@@ -148,7 +150,11 @@ export function GiftShopClient({ locale }: { locale: string }) {
       name: name(item),
       amountCents: (item.sale_amount_cents ?? item.amount_cents) + item.itbms_cents,
       ...(item.sale_amount_cents
-        ? { faceValueCents: item.amount_cents, discountPercent: item.discount_percent ?? undefined }
+        ? {
+            faceValueCents: item.amount_cents,
+            discountPercent: item.promo?.percent ?? item.discount_percent ?? undefined,
+            promoKind: item.promo?.kind,
+          }
         : {}),
       recipientName: form.recipientName.trim() || undefined,
       recipientEmail: method === 'email' ? form.recipientEmail.trim() || undefined : undefined,
@@ -283,7 +289,16 @@ export function GiftShopClient({ locale }: { locale: string }) {
                         </span>
                       )}
                       <p className="font-semibold text-dark text-sm mt-1">{name(i)}</p>
-                      {i.sale_amount_cents ? (
+                      {i.sale_amount_cents && i.promo?.kind === 'bonus' ? (
+                        // "Paga 100, recibe 120": the price leads, the extra value is the offer.
+                        <p className="flex flex-wrap items-baseline gap-x-1.5">
+                          <span className="text-gold-600 font-bold text-lg">{money(i.sale_amount_cents)}</span>
+                          <span className="rounded-full bg-rose-100 text-rose-800 text-[11px] font-semibold px-2 py-0.5">
+                            +{i.promo.percent}%
+                          </span>
+                          <span className="basis-full text-xs text-dark">{t('receives', { amount: money(i.amount_cents) })}</span>
+                        </p>
+                      ) : i.sale_amount_cents ? (
                         <p className="flex flex-wrap items-baseline gap-x-1.5">
                           <span className="line-through text-warm-gray">{money(i.amount_cents)}</span>
                           <span className="text-gold-600 font-bold text-lg">{money(i.sale_amount_cents)}</span>

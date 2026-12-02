@@ -195,7 +195,7 @@ export function BagDrawer({ locale }: { locale: string }) {
                       <p className="text-sm font-medium text-dark">
                         {g.name}
                         {g.discountPercent ? (
-                          <span className="text-rose-700"> · −{g.discountPercent}%</span>
+                          <span className="text-rose-700"> · {g.promoKind === 'bonus' ? '+' : '−'}{g.discountPercent}%</span>
                         ) : null}
                       </p>
                       <p className="text-xs text-gray-500">

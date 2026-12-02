@@ -1,6 +1,7 @@
 import { NextResponse } from 'next/server'
 import { getActiveCatalog, getShopSettings, itbmsCentsFor } from '@/lib/giftshop/data'
 import { isTilopayConfigured } from '@/lib/payments/tilopay'
+import { promoLabel } from '@/lib/giftshop/mindbodyProducts'
 
 // Public: active catalog + shop state.
 export async function GET() {
@@ -21,6 +22,9 @@ export async function GET() {
       amount_cents: i.amount_cents,
       sale_amount_cents: sale,
       discount_percent: sale && Math.round(100 * (1 - sale / i.amount_cents)) >= 1 ? Math.round(100 * (1 - sale / i.amount_cents)) : null,
+      // How a card sold below its value reads: 'discount' (a 100 card for 80,
+      // -20%) or 'bonus' (pay 100, get 120, +20%).
+      promo: sale ? promoLabel(i.amount_cents, sale) : null,
       itbms_cents: itbmsCentsFor({ kind: i.kind, amount_cents: sale ?? i.amount_cents }),
       image_url: i.image_url,
       badge_es: i.badge_es,

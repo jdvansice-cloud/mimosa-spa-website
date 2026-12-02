@@ -2,6 +2,24 @@ import { NextRequest, NextResponse } from 'next/server'
 import { revalidateTag } from 'next/cache'
 import { requireAdmin } from '@/lib/auth/require-admin'
 import { giftshopAdminClient, GIFTSHOP_TAG } from '@/lib/giftshop/data'
+import { getGiftCardProducts } from '@/lib/booking/mindbody'
+import {
+  toMbGiftCardProduct,
+  shopValuesFromProduct,
+  divergenceFromProduct,
+  type MbGiftCardProduct,
+} from '@/lib/giftshop/mindbodyProducts'
+
+/** The gift cards configured in Mindbody, or null when Mindbody can't be reached. */
+async function loadMindbodyGiftCards(): Promise<MbGiftCardProduct[] | null> {
+  try {
+    const raw = await getGiftCardProducts()
+    return raw.map(toMbGiftCardProduct)
+  } catch (e) {
+    console.error('admin shop: could not list Mindbody gift cards', e)
+    return null
+  }
+}
 
 // Admin: shop settings + catalog management.
 export async function GET() {
@@ -9,11 +27,69 @@ export async function GET() {
   if (denied) return denied
 
   const supabase = giftshopAdminClient()
-  const [{ data: settings }, { data: catalog }] = await Promise.all([
+  const [{ data: settings }, { data: catalog }, mindbodyProducts] = await Promise.all([
     supabase.from('gc_shop_settings').select('*').eq('id', 1).single(),
     supabase.from('gc_catalog_items').select('*').order('sort_order', { ascending: true }),
+    loadMindbodyGiftCards(),
   ])
-  return NextResponse.json({ settings, catalog })
+  // mindbodyProducts: null = Mindbody unreachable (the page falls back to typing the ID).
+  return NextResponse.json({ settings, catalog, mindbodyProducts })
+}
+
+// POST { mindbodyGiftCardId } — add a Mindbody gift card to the shop as a new
+// item. It takes the card's name, value and price from Mindbody and starts
+// hidden; the admin shows it when the campaign opens and hides it when it ends.
+export async function POST(request: NextRequest) {
+  const denied = await requireAdmin()
+  if (denied) return denied
+
+  const body = await request.json().catch(() => ({}))
+  const mbId = Number(body.mindbodyGiftCardId)
+  if (!Number.isInteger(mbId) || mbId <= 0) {
+    return NextResponse.json({ error: 'Elige una gift card de Mindbody.' }, { status: 400 })
+  }
+
+  const products = await loadMindbodyGiftCards()
+  if (!products) {
+    return NextResponse.json({ error: 'No se pudo consultar Mindbody. Intenta de nuevo.' }, { status: 503 })
+  }
+  const product = products.find(p => p.id === mbId)
+  if (!product) {
+    return NextResponse.json({ error: 'Esa gift card ya no existe en Mindbody.' }, { status: 404 })
+  }
+  const values = shopValuesFromProduct(product)
+  if (!values.ok) return NextResponse.json({ error: values.error }, { status: 400 })
+
+  const supabase = giftshopAdminClient()
+  const { data: existing } = await supabase
+    .from('gc_catalog_items')
+    .select('id, name_es, sort_order, mindbody_giftcard_id')
+  if ((existing ?? []).some(i => Number(i.mindbody_giftcard_id) === mbId)) {
+    return NextResponse.json({ error: `"${product.name}" ya está en el catálogo.` }, { status: 409 })
+  }
+  const nextSort = Math.max(0, ...(existing ?? []).map(i => Number(i.sort_order) || 0)) + 1
+
+  const { data: created, error } = await supabase
+    .from('gc_catalog_items')
+    .insert({
+      kind: 'monetary',
+      name_es: product.name,
+      name_en: product.name,
+      amount_cents: values.amount_cents,
+      sale_amount_cents: values.sale_amount_cents,
+      mindbody_giftcard_id: mbId,
+      default_design_slug: 'general',
+      sort_order: nextSort,
+      is_active: false,
+    })
+    .select('id')
+    .single()
+  if (error || !created) {
+    return NextResponse.json({ error: error?.message ?? 'No se pudo crear el artículo.' }, { status: 500 })
+  }
+
+  revalidateTag(GIFTSHOP_TAG, 'max')
+  return NextResponse.json({ ok: true, id: created.id })
 }
 
 // PUT { settings?: {...}, item?: { id, ...fields } }
@@ -53,10 +129,64 @@ export async function PUT(request: NextRequest) {
     ]) {
       if (f in i) patch[f] = i[f]
     }
-    if ('sale_amount_cents' in i) {
-      const { data: cur } = await supabase.from('gc_catalog_items').select('kind').eq('id', i.id).maybeSingle()
-      if ((i.kind ?? cur?.kind) === 'experience') patch.sale_amount_cents = null
+    for (const f of ['name_es', 'name_en'] as const) {
+      if (f in patch && !String(patch[f] ?? '').trim()) {
+        return NextResponse.json({ error: 'El nombre no puede quedar vacío.' }, { status: 400 })
+      }
     }
+
+    const touchesMoney = 'amount_cents' in i || 'sale_amount_cents' in i || 'mindbody_giftcard_id' in i
+    if (touchesMoney) {
+      const { data: cur } = await supabase
+        .from('gc_catalog_items')
+        .select('kind, amount_cents, sale_amount_cents, mindbody_giftcard_id')
+        .eq('id', i.id)
+        .maybeSingle()
+      const kind = i.kind ?? cur?.kind
+      if (kind === 'experience') {
+        // Experiences carry ITBMS on their own price; no sale price, no adoption.
+        if ('sale_amount_cents' in i) patch.sale_amount_cents = null
+      } else if (cur) {
+        // A monetary item linked to a Mindbody gift card takes its value and
+        // price from that card: Mindbody issues the card at ITS value whatever
+        // we charge, so the shop must show the same numbers.
+        const linkedId =
+          'mindbody_giftcard_id' in i
+            ? (i.mindbody_giftcard_id == null ? null : Number(i.mindbody_giftcard_id))
+            : (cur.mindbody_giftcard_id == null ? null : Number(cur.mindbody_giftcard_id))
+        if (linkedId != null) {
+          const products = await loadMindbodyGiftCards()
+          if (!products) {
+            return NextResponse.json({ error: 'No se pudo consultar Mindbody. Intenta de nuevo.' }, { status: 503 })
+          }
+          const product = products.find(p => p.id === linkedId)
+          if (!product) {
+            return NextResponse.json({ error: `El ID ${linkedId} no existe entre las gift cards de Mindbody.` }, { status: 400 })
+          }
+          const values = shopValuesFromProduct(product)
+          if (!values.ok) return NextResponse.json({ error: values.error }, { status: 400 })
+
+          if ('mindbody_giftcard_id' in i) {
+            // (Re)linking adopts Mindbody's numbers — also how a price change made in Mindbody is pulled in.
+            patch.amount_cents = values.amount_cents
+            patch.sale_amount_cents = values.sale_amount_cents
+          } else {
+            const next = {
+              amount_cents: Number('amount_cents' in i ? i.amount_cents : cur.amount_cents),
+              sale_amount_cents: ('sale_amount_cents' in i ? i.sale_amount_cents : cur.sale_amount_cents) as number | null,
+            }
+            const diff = divergenceFromProduct(next, product)
+            if (diff) {
+              return NextResponse.json(
+                { error: `${diff} Cambia el valor o el precio en Mindbody y vuelve a elegir la gift card aquí.` },
+                { status: 400 }
+              )
+            }
+          }
+        }
+      }
+    }
+
     const { error } = await supabase.from('gc_catalog_items').update(patch).eq('id', i.id)
     if (error) return NextResponse.json({ error: error.message }, { status: 500 })
   }
