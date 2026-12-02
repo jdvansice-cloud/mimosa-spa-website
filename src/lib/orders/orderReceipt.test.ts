@@ -84,9 +84,9 @@ describe('bag order receipt', () => {
     const d = buildOrderReceiptData({ loaded: loaded({ subtotal_cents: 10000, discount_cents: 2000, total_cents: 8000, promo_code: 'MAMA20' }), children: [child(1), child(2)], cards, siteUrl: 'https://x', now })
     expect(d).toMatchObject({ subtotalLabel: '$100.00', discountLabel: '−$20.00 (MAMA20)', taxLabel: null, totalLabel: '$80.00' })
   })
-  it('a discounted card shows its value and what was paid', () => {
-    const d = buildOrderReceiptData({ loaded: loaded(), children: [child(1, { face_value_cents: 10000, base_amount_cents: 8000, total_cents: 8000, item_name: 'Gift Card $100' }), child(2)], cards, siteUrl: 'https://x', now })
-    expect(d.lines[0]).toMatchObject({ valueLabel: '$100', paidLine: 'Pagaste $80 (20% de descuento)' })
+  it('a card worth more than it cost shows its value and what was paid, in dollars', () => {
+    const d = buildOrderReceiptData({ loaded: loaded(), children: [child(1, { face_value_cents: 12000, base_amount_cents: 10000, total_cents: 10000, item_name: 'Gift Card Regalo 20% - 100' }), child(2)], cards, siteUrl: 'https://x', now })
+    expect(d.lines[0]).toMatchObject({ valueLabel: '$120', paidLine: 'Pagaste $100 y recibes $120' })
   })
   it('still lists a card whose row does not exist yet, without links', () => {
     const d = buildOrderReceiptData({ loaded: loaded(), children: [child(1)], cards, siteUrl: 'https://x', now })

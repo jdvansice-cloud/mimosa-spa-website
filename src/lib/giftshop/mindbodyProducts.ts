@@ -20,6 +20,9 @@ export interface RawMbGiftCard {
   SalePrice?: number | null
 }
 
+/** Where a catalogue item is offered to customers. */
+export type SoldOn = 'giftcards' | 'privilege'
+
 const toCents = (n: number | null | undefined) => Math.round(Number(n ?? 0) * 100)
 const usd = (c: number) => `$${(c / 100).toFixed(c % 100 === 0 ? 0 : 2)}`
 
@@ -33,7 +36,7 @@ export function toMbGiftCardProduct(p: RawMbGiftCard): MbGiftCardProduct {
 }
 
 /**
- * Can this Mindbody card be sold in the shop, and with which numbers?
+ * Can this Mindbody card be sold online, and with which numbers?
  * `amount_cents` is the card's value; `sale_amount_cents` is set only when the
  * buyer pays less than the value.
  */
@@ -67,19 +70,15 @@ export function divergenceFromProduct(
 }
 
 /**
- * How to describe a card that sells below its value. "A $100 card for $80" is
- * a 20% discount; "pay $100, get $120" is a 20% gift. Same mechanism, named by
- * whichever percentage is the round one, which is how the spa advertises it.
+ * Where a card added from Mindbody is offered by default: the Privilege
+ * membership cards go to the Privilege page, everything else to the gift card
+ * shop. The admin can move an item afterwards.
  */
-export function promoLabel(
-  valueCents: number,
-  priceCents: number
-): { kind: 'discount' | 'bonus'; percent: number } | null {
-  if (!(priceCents > 0) || !(valueCents > priceCents)) return null
-  const discount = 100 * (1 - priceCents / valueCents)
-  const bonus = 100 * (valueCents / priceCents - 1)
-  const whole = (n: number) => Math.abs(n - Math.round(n)) < 0.05
-  if (!whole(discount) && whole(bonus)) return { kind: 'bonus', percent: Math.round(bonus) }
-  const pct = Math.round(discount)
-  return pct >= 1 ? { kind: 'discount', percent: pct } : null
+export function defaultSoldOn(name: string): SoldOn {
+  return /privilege/i.test(name) ? 'privilege' : 'giftcards'
+}
+
+/** Normalise a stored value (the column may not exist yet, or hold junk). */
+export function soldOnOf(value: unknown): SoldOn {
+  return value === 'privilege' ? 'privilege' : 'giftcards'
 }

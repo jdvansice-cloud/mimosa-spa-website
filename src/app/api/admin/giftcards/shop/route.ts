@@ -7,8 +7,10 @@ import {
   toMbGiftCardProduct,
   shopValuesFromProduct,
   divergenceFromProduct,
+  defaultSoldOn,
   type MbGiftCardProduct,
 } from '@/lib/giftshop/mindbodyProducts'
+import { validityMonthsOf } from '@/lib/giftshop/validity'
 
 /** The gift cards configured in Mindbody, or null when Mindbody can't be reached. */
 async function loadMindbodyGiftCards(): Promise<MbGiftCardProduct[] | null> {
@@ -81,11 +83,22 @@ export async function POST(request: NextRequest) {
       default_design_slug: 'general',
       sort_order: nextSort,
       is_active: false,
+      // Privilege membership cards are offered on the Privilege page. Written
+      // only for those, so ordinary cards can be added before migration 20261202.
+      ...(defaultSoldOn(product.name) === 'privilege' ? { sold_on: 'privilege' } : {}),
     })
     .select('id')
     .single()
   if (error || !created) {
-    return NextResponse.json({ error: error?.message ?? 'No se pudo crear el artículo.' }, { status: 500 })
+    const missingColumn = /sold_on/.test(error?.message ?? '')
+    return NextResponse.json(
+      {
+        error: missingColumn
+          ? 'Falta aplicar la migración 20261202 (columna sold_on) antes de agregar tarjetas Privilege.'
+          : error?.message ?? 'No se pudo crear el artículo.',
+      },
+      { status: 500 }
+    )
   }
 
   revalidateTag(GIFTSHOP_TAG, 'max')
@@ -128,6 +141,22 @@ export async function PUT(request: NextRequest) {
       'mindbody_layout_id', 'badge_es', 'badge_en', 'sort_order', 'is_active',
     ]) {
       if (f in i) patch[f] = i[f]
+    }
+    // Which page offers the item: the gift card shop or the Privilege page.
+    if ('sold_on' in i) {
+      if (i.sold_on !== 'giftcards' && i.sold_on !== 'privilege') {
+        return NextResponse.json({ error: 'Página de venta no válida.' }, { status: 400 })
+      }
+      patch.sold_on = i.sold_on
+    }
+    // Months a card bought online is valid; empty = one year.
+    if ('validity_months' in i) {
+      const raw = i.validity_months
+      const months = raw == null || raw === '' ? null : validityMonthsOf(raw)
+      if (raw != null && raw !== '' && months == null) {
+        return NextResponse.json({ error: 'La vigencia debe ser un número de meses entre 1 y 60.' }, { status: 400 })
+      }
+      patch.validity_months = months
     }
     for (const f of ['name_es', 'name_en'] as const) {
       if (f in patch && !String(patch[f] ?? '').trim()) {
@@ -188,7 +217,13 @@ export async function PUT(request: NextRequest) {
     }
 
     const { error } = await supabase.from('gc_catalog_items').update(patch).eq('id', i.id)
-    if (error) return NextResponse.json({ error: error.message }, { status: 500 })
+    if (error) {
+      const missingColumn = /sold_on|validity_months/.test(error.message)
+      return NextResponse.json(
+        { error: missingColumn ? 'Falta aplicar la migración 20261202 en Supabase (columnas sold_on y validity_months).' : error.message },
+        { status: 500 }
+      )
+    }
   }
 
   revalidateTag(GIFTSHOP_TAG, 'max')

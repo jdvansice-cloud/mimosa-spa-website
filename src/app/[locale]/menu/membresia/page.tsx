@@ -6,6 +6,7 @@ import Link from 'next/link'
 import { useParams } from 'next/navigation'
 import { useTranslations } from 'next-intl'
 import { Loader2, MessageCircle } from 'lucide-react'
+import { PrivilegeBuy } from '@/components/giftshop/PrivilegeBuy'
 
 interface MembershipTier {
   name: string
@@ -307,6 +308,9 @@ export default function MembresiaPage() {
                 </p>
               </div>
             )}
+
+            {/* Buy a Privilege card online (shown once the cards are on sale in the admin) */}
+            <PrivilegeBuy locale={locale} />
 
             {/* WhatsApp CTA Button */}
             <div className="text-center mb-12">

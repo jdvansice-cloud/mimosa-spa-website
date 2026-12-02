@@ -1,4 +1,4 @@
-import { promoLabel } from './mindbodyProducts'
+import { usdWhole } from '@/lib/money'
 
 // One sentence for the post-payment page: who receives the card, through
 // which channel, and when. Built from the order row, no other input.
@@ -27,10 +27,8 @@ export function giftForwardUrl(giftUrl: string, locale: 'es' | 'en'): string {
 }
 
 /**
- * "You paid" line for a discounted card, or null when the order is not
- * discounted. The percent comes from the pre-tax price (baseAmountCents is
- * the sale price); the amount shown is what was charged, with a tax note
- * when ITBMS is part of it.
+ * "You paid X and get Y" for a card that is worth more than it cost, or null
+ * when value and price are the same (baseAmountCents is the pre-tax price).
  */
 export function discountLine(o: {
   faceValueCents: number | null | undefined
@@ -43,18 +41,12 @@ export function discountLine(o: {
   // A full-price experience card is worth its tax-inclusive total: nothing was discounted.
   if (o.itbmsCents > 0 && o.faceValueCents <= o.totalCents) return null
   const en = o.locale === 'en'
-  const usd = (c: number) => `$${(c / 100).toFixed(c % 100 === 0 ? 0 : 2)}`
-  const paid = usd(o.totalCents)
-  const tax = o.itbmsCents > 0 ? ', incl. ITBMS' : ''
-  const promo = promoLabel(o.faceValueCents, o.baseAmountCents)
-  if (promo?.kind === 'bonus') {
-    // "Compra 100, recibe 120": stated in dollars like the campaign, never as a percentage.
-    return en
-      ? `You paid ${paid} and get ${usd(o.faceValueCents)}`
-      : `Pagaste ${paid} y recibes ${usd(o.faceValueCents)}`
-  }
-  const pct = Math.round(100 * (1 - o.baseAmountCents / o.faceValueCents))
-  return en ? `You paid ${paid} (${pct}% off${tax})` : `Pagaste ${paid} (${pct}% de descuento${tax})`
+  const usd = usdWhole
+  // "Compra 100, recibe 120": always in dollars, the way the spa advertises
+  // these cards (seasonal and Privilege alike), never as a percentage.
+  return en
+    ? `You paid ${usd(o.totalCents)} and get ${usd(o.faceValueCents)}`
+    : `Pagaste ${usd(o.totalCents)} y recibes ${usd(o.faceValueCents)}`
 }
 
 export function isSelfDelivery(o: ThankYouOrder): boolean {

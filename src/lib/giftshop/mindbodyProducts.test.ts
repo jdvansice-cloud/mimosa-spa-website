@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest'
-import { toMbGiftCardProduct, shopValuesFromProduct, divergenceFromProduct, promoLabel } from './mindbodyProducts'
+import { toMbGiftCardProduct, shopValuesFromProduct, divergenceFromProduct, defaultSoldOn, soldOnOf } from './mindbodyProducts'
 
 const regalo = toMbGiftCardProduct({ Id: 11258, Description: 'Gift Card Regalo 20% - 100', CardValue: 120, SalePrice: 100 })
 
@@ -10,6 +10,8 @@ describe('Mindbody gift card to shop item', () => {
   })
   it('a card sold below its value keeps both numbers', () => {
     expect(shopValuesFromProduct(regalo)).toEqual({ ok: true, amount_cents: 12000, sale_amount_cents: 10000 })
+    const privilege = toMbGiftCardProduct({ Id: 10122, Description: 'Membresia Privilege - 500', CardValue: 625, SalePrice: 500 })
+    expect(shopValuesFromProduct(privilege)).toEqual({ ok: true, amount_cents: 62500, sale_amount_cents: 50000 })
   })
   it('a regular card has no sale price', () => {
     expect(shopValuesFromProduct(toMbGiftCardProduct({ Id: 11253, Description: 'Gift Card 100', CardValue: 100, SalePrice: 100 })))
@@ -27,23 +29,19 @@ describe('Mindbody gift card to shop item', () => {
   })
 })
 
-describe('promoLabel', () => {
-  it('pay 100, get 120 is a 20% gift, as advertised', () => {
-    expect(promoLabel(12000, 10000)).toEqual({ kind: 'bonus', percent: 20 })
-    expect(promoLabel(9000, 7500)).toEqual({ kind: 'bonus', percent: 20 })
-    expect(promoLabel(15000, 12500)).toEqual({ kind: 'bonus', percent: 20 })
-    expect(promoLabel(18000, 15000)).toEqual({ kind: 'bonus', percent: 20 })
+describe('where a card is sold', () => {
+  it('Privilege membership cards default to the Privilege page', () => {
+    expect(defaultSoldOn('Membresia Privilege - $500')).toBe('privilege')
+    expect(defaultSoldOn('MEMBRESIA PRIVILEGE - $1000')).toBe('privilege')
   })
-  it('a 100 card for 80 is a 20% discount', () => {
-    expect(promoLabel(10000, 8000)).toEqual({ kind: 'discount', percent: 20 })
-    expect(promoLabel(10000, 5000)).toEqual({ kind: 'discount', percent: 50 })
+  it('everything else defaults to the gift card shop', () => {
+    expect(defaultSoldOn('Gift Card Regalo 20% - 100')).toBe('giftcards')
+    expect(defaultSoldOn('Certicifado Promo 79')).toBe('giftcards')
   })
-  it('neither round: falls back to the rounded discount', () => {
-    expect(promoLabel(10000, 8700)).toEqual({ kind: 'discount', percent: 13 })
-  })
-  it('no promotion when price equals value, or below 1%', () => {
-    expect(promoLabel(10000, 10000)).toBeNull()
-    expect(promoLabel(10000, 9960)).toBeNull()
-    expect(promoLabel(10000, 0)).toBeNull()
+  it('a missing or unknown stored value means the gift card shop', () => {
+    expect(soldOnOf(undefined)).toBe('giftcards')
+    expect(soldOnOf(null)).toBe('giftcards')
+    expect(soldOnOf('whatever')).toBe('giftcards')
+    expect(soldOnOf('privilege')).toBe('privilege')
   })
 })

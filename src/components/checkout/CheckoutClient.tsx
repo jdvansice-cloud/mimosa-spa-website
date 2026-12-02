@@ -9,8 +9,7 @@ import { track } from '@/lib/track'
 import { GIFT_SHOP_PATH } from '@/lib/nav'
 import { readBuyerDraft, writeBuyerDraft } from '@/lib/bag/buyerDraft'
 import { PhoneInput } from '@/components/shared/PhoneInput'
-
-const money = (cents: number) => `$${(cents / 100).toFixed(2)}`
+import { usd as money } from '@/lib/money'
 
 interface CheckoutConfig {
   enabled: boolean

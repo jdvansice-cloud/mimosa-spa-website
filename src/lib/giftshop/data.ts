@@ -41,6 +41,8 @@ export interface GcCatalogItem {
   badge_en: string | null
   sort_order: number
   is_active: boolean
+  /** Page that offers the item; absent until migration 20261202 is applied (= 'giftcards'). */
+  sold_on?: 'giftcards' | 'privilege' | null
 }
 
 const DEFAULT_SHOP_SETTINGS: GcShopSettings = {

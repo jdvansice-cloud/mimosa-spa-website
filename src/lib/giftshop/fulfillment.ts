@@ -6,6 +6,7 @@ import { orderReceiptEmail } from '@/lib/email/templates/orderReceipt'
 import { buildSingleCardReceiptData } from '@/lib/orders/orderReceipt'
 import { isBagChildOrderNumber } from '@/lib/orders/giftCardItems'
 import { deliveryPlan } from '@/lib/giftshop/deliveryPlan'
+import { expiryDate } from '@/lib/giftshop/validity'
 import {
   purchaseGiftCard,
   searchClients,
@@ -146,6 +147,18 @@ export async function fulfillOrder(orderId: string): Promise<void> {
       throw new Error(`Serial mint failed: ${serialError?.message}`)
     }
     const isExperience = order.item_kind === 'experience'
+    // Validity comes from the catalogue item when it sets one (Privilege cards
+    // differ by tier); otherwise one year. select('*') tolerates the column
+    // not existing yet (migration 20261202 pending).
+    let validityMonths: unknown = null
+    if (order.catalog_item_id) {
+      const { data: catItem } = await supabase
+        .from('gc_catalog_items')
+        .select('*')
+        .eq('id', order.catalog_item_id)
+        .maybeSingle()
+      validityMonths = (catItem as { validity_months?: number | null } | null)?.validity_months ?? null
+    }
     const { data: card, error: cardError } = await supabase
       .from('gift_cards')
       .insert({
@@ -164,7 +177,7 @@ export async function fulfillOrder(orderId: string): Promise<void> {
         gift_treatment_names: isExperience && order.item_name ? [order.item_name] : null,
         message: order.gift_message,
         view_token: viewToken(),
-        expires_at: new Date(Date.now() + 365 * 24 * 3600 * 1000).toISOString(),
+        expires_at: expiryDate(new Date(), validityMonths).toISOString(),
         print_amount: true,
         print_message: !!order.gift_message,
         print_recipient: true,

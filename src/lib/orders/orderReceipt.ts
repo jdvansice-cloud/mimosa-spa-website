@@ -16,17 +16,14 @@ import { esc } from '@/lib/email/templates/giftcard'
 import { paymentSummary } from '@/lib/giftshop/paymentSummary'
 import { discountLine, giftForwardUrl, isSelfDelivery, longDateLabel } from '@/lib/giftshop/thankYou'
 import { SITE_URL } from '@/lib/nav'
+import { usd, usdWhole } from '@/lib/money'
 
 type Locale = 'es' | 'en'
 
 /** "$50" for whole amounts, "$53.50" otherwise — a card's value. */
-export function valueLabel(cents: number): string {
-  return `$${(cents / 100).toFixed(cents % 100 === 0 ? 0 : 2)}`
-}
+export const valueLabel = usdWhole
 /** "$50.00" — money in totals and payments. */
-export function moneyLabel(cents: number): string {
-  return `$${(cents / 100).toFixed(2)}`
-}
+export const moneyLabel = usd
 
 /** Purchase date and time in Panama, e.g. "1 de diciembre de 2026, 12:19 p. m.". */
 export function purchaseDateLabel(iso: string, locale: Locale): string {
