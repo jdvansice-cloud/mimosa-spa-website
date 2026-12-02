@@ -9,7 +9,8 @@ import { SITE_URL } from '@/lib/nav'
  *  retry     re-run the pipeline (book/capture/post) — the everyday fix.
  *            Refused for an order that was never paid (declined, abandoned,
  *            cancelled, refunded): the pipeline would complete it for free.
- *  capture   retry only the Tilopay capture after a capture_failed
+ *  capture   retry only the Tilopay capture after a capture_failed (skipped
+ *            when the order already says it was charged), then the pipeline
  *  void      release an authorization (customer never charged)
  *  refund    refund a captured payment (Tilopay leg only — Mindbody cannot
  *            return a Custom-tender sale, so the POS refund is flagged instead)
@@ -46,12 +47,17 @@ export async function POST(
 
   if (action === 'capture') {
     if (!tp) return NextResponse.json({ error: 'No hay pago con tarjeta en esta orden' }, { status: 400 })
-    const res = await captureTilopayPayment(loaded.order.order_number, tp.amount_cents)
-    if (!res.ok) return NextResponse.json({ error: 'Tilopay rechazó la captura', raw: res.raw }, { status: 502 })
-    await supabase.from('order_payments').update({ status: 'captured', updated_at: now }).eq('id', tp.id)
-    await supabase.from('orders')
-      .update({ status: 'captured', captured_at: now, failure_code: null, failure_detail: null, updated_at: now })
-      .eq('id', id)
+    // An order that already says it was charged (captured_at) is not captured
+    // again: Tilopay refuses a second capture, and that refusal is what left
+    // it here. The pipeline puts its card row right and finishes it.
+    if (!loaded.order.captured_at) {
+      const res = await captureTilopayPayment(loaded.order.order_number, tp.amount_cents)
+      if (!res.ok) return NextResponse.json({ error: 'Tilopay rechazó la captura', raw: res.raw }, { status: 502 })
+      await supabase.from('order_payments').update({ status: 'captured', updated_at: now }).eq('id', tp.id)
+      await supabase.from('orders')
+        .update({ status: 'captured', captured_at: now, failure_code: null, failure_detail: null, updated_at: now })
+        .eq('id', id)
+    }
     const outcome = await runPaidOrderPipeline(id, SITE_URL || request.nextUrl.origin)
     return NextResponse.json({ ok: outcome.ok, outcome })
   }

@@ -76,4 +76,38 @@ describe('POST /api/admin/orders/[id] with action "capture"', () => {
     expect(world.tables.order_payments[0].status).toBe('captured')
     expect(order()).toMatchObject({ status: 'fulfilled', mindbody_sale_id: 9001 })
   })
+
+  it('finishes an order that was charged and then marked "capture failed", without asking Tilopay again', async () => {
+    seedServiceOrder(
+      {
+        status: 'captured', booked_at: '2026-12-02T20:31:00.000Z', captured_at: '2026-12-02T20:31:05.000Z',
+        failure_code: 'capture_failed',
+      },
+      { status: 'failed', tilopay_tpt: '6590905' }
+    )
+    world.tilopayRefuses = true // as Tilopay does for a hold it already captured
+
+    const res = await act('capture')
+
+    expect(res.status).toBe(200)
+    expect((await res.json()).ok).toBe(true)
+    expect(world.calls).toEqual(['mindbody:preflight', 'invoice', 'mindbody:sale'])
+    expect(world.tables.order_payments[0].status).toBe('captured')
+    expect(order()).toMatchObject({ status: 'fulfilled', failure_code: null, mindbody_sale_id: 9001 })
+  })
+
+  it('still reports a refused capture on an order that was never charged', async () => {
+    seedServiceOrder(
+      { status: 'booked', booked_at: '2026-12-02T20:31:00.000Z', failure_code: 'capture_failed' },
+      { status: 'failed', tilopay_tpt: '6590905' }
+    )
+    world.tilopayRefuses = true
+
+    const res = await act('capture')
+
+    expect(res.status).toBe(502)
+    expect((await res.json()).error).toBe('Tilopay rechazó la captura')
+    expect(world.calls).toEqual(['tilopay:capture'])
+    expect(order()).toMatchObject({ status: 'booked', failure_code: 'capture_failed', captured_at: null })
+  })
 })
