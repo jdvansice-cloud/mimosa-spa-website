@@ -80,6 +80,19 @@ describe('gift card email when the same person gets several cards', () => {
     expect(en).toContain('each one arrives in its own email and has its own code')
   })
 
+  // Two cards for two people sent to one address (MO-0003FF, 2026-12-02): the
+  // person named on the card did not receive two, the address did.
+  it('does not tell one person they received the other person’s card', () => {
+    const shared = gift({ recipientName: 'TT', position: { index: 1, total: 2, mixed: true } })
+    expect(shared.subject).toContain('(1 de 2)')
+    expect(shared.html).toContain('Gift card 1 de 2')
+    expect(shared.html).toContain('A este correo llegaron 2 gift cards. Esta es la 1 de 2, para TT;')
+    expect(shared.html).not.toContain('Recibiste')
+    const en = gift({ locale: 'en', recipientName: 'TT', position: { index: 1, total: 2, mixed: true } }).html
+    expect(en).toContain('This address received 2 gift cards. This is 1 of 2, for TT;')
+    expect(en).not.toContain('You received')
+  })
+
   it('says none of that for a single card', () => {
     const one = gift()
     expect(one.subject).not.toContain('(')

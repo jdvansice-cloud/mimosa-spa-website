@@ -6,6 +6,11 @@
 export interface CardPosition {
   index: number
   total: number
+  /**
+   * Set when the cards counted together are for different people who share an
+   * address: "you received 2 gift cards" would then be wrong for each of them.
+   */
+  mixed?: true
 }
 
 /** "Gift card 1 de 2" / "Gift card 1 of 2". */
@@ -27,10 +32,14 @@ export interface RecipientCard {
   recipientEmail?: string | null
   /** The day it is sent, when the buyer chose one; empty = at purchase. */
   sendDate?: string | null
+  /** Who the card is for, as the buyer wrote it. */
+  recipientName?: string | null
 }
 
 const sameMoment = (c: RecipientCard) =>
   `${(c.recipientEmail ?? '').trim().toLowerCase()}|${(c.sendDate ?? '').trim()}`
+
+const person = (c: RecipientCard) => (c.recipientName ?? '').trim().replace(/\s+/g, ' ').toLowerCase()
 
 /**
  * The view of the person receiving them: only the cards of the purchase sent
@@ -42,7 +51,10 @@ export function positionForRecipient(cards: RecipientCard[], index0: number): Ca
   if (!mine || !(mine.recipientEmail ?? '').trim()) return null
   const key = sameMoment(mine)
   const together = cards.map((c, i) => (sameMoment(c) === key ? i : -1)).filter((i) => i >= 0)
-  return positionInPurchase(together.indexOf(index0), together.length)
+  const position = positionInPurchase(together.indexOf(index0), together.length)
+  if (!position) return null
+  const people = new Set(together.map((i) => person(cards[i])).filter(Boolean))
+  return people.size > 1 ? { ...position, mixed: true } : position
 }
 
 /** A card's place (from 0) among its purchase's gift cards, read from `<order>-G<n>`. */

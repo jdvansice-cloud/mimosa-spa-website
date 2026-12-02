@@ -2,7 +2,7 @@ import { describe, it, expect } from 'vitest'
 import type { SupabaseClient } from '@supabase/supabase-js'
 import { recipientPosition } from './recipientPosition'
 
-type Line = { item_type: string; gc_recipient_email: string | null; gc_delivery_date: string | null; sort_order: number }
+type Line = { item_type: string; gc_recipient_email: string | null; gc_recipient_name?: string | null; gc_delivery_date: string | null; sort_order: number }
 
 /** A purchase as the database holds it: one order row and its lines. */
 function db(orderNumber: string | null, lines: Line[], opts: { fail?: boolean } = {}) {
@@ -53,6 +53,15 @@ describe('a card’s place among the cards one person receives', () => {
     expect(await recipientPosition(client, 'MO-000400-G1')).toBeNull()
     expect(await recipientPosition(client, 'MO-000400-G2')).toEqual({ index: 1, total: 2 })
     expect(await recipientPosition(client, 'MO-000400-G3')).toEqual({ index: 2, total: 2 })
+  })
+
+  it('notes when the cards for one address are for different people', async () => {
+    const { client } = db('MO-0003FF', [
+      { ...card(1, 'gaby@example.com'), gc_recipient_name: 'TT' },
+      { ...card(2, 'gaby@example.com'), gc_recipient_name: 'PEPE' },
+    ])
+    expect(await recipientPosition(client, 'MO-0003FF-G1')).toEqual({ index: 1, total: 2, mixed: true })
+    expect(await recipientPosition(client, 'MO-0003FF-G2')).toEqual({ index: 2, total: 2, mixed: true })
   })
 
   it('does not number a single card', async () => {

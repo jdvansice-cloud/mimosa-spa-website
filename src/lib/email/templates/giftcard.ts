@@ -56,11 +56,17 @@ export function recipientGiftEmail(d: GiftEmailData): { subject: string; html: s
   const subject = en
     ? `${d.buyerName} sent you a Mimosa Spa gift: ${card} 🎁`
     : `${d.buyerName} te envió un regalo de Mimosa Spa: ${card} 🎁`
-  const several = pos
-    ? en
-      ? `You received ${pos.total} gift cards. This is ${pos.index} of ${pos.total}; each one arrives in its own email and has its own code.`
-      : `Recibiste ${pos.total} gift cards. Esta es la ${pos.index} de ${pos.total}; cada una llega en su propio correo y tiene su propio código.`
-    : ''
+  // Cards for different people sharing one address: the address received
+  // several, the person named on this card did not.
+  const several = !pos
+    ? ''
+    : pos.mixed
+      ? en
+        ? `This address received ${pos.total} gift cards. This is ${pos.index} of ${pos.total}, for ${esc(d.recipientName)}; each one arrives in its own email and has its own code.`
+        : `A este correo llegaron ${pos.total} gift cards. Esta es la ${pos.index} de ${pos.total}, para ${esc(d.recipientName)}; cada una llega en su propio correo y tiene su propio código.`
+      : en
+        ? `You received ${pos.total} gift cards. This is ${pos.index} of ${pos.total}; each one arrives in its own email and has its own code.`
+        : `Recibiste ${pos.total} gift cards. Esta es la ${pos.index} de ${pos.total}; cada una llega en su propio correo y tiene su propio código.`
   const html = shell(`
     <div style="padding:32px 28px;text-align:center">
       <p style="font-size:14px;color:#8B8680;margin:0 0 6px">${

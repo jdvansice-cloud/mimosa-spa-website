@@ -45,6 +45,20 @@ describe('numbering the gift cards of one purchase', () => {
       expect(positionForRecipient([gaby, later], 1)).toBeNull()
       expect(positionForRecipient([later, later], 1)).toEqual({ index: 2, total: 2 })
     })
+    // Seen on 2026-12-02 (MO-0003FF): a card for "TT" and one for "PEPE", both
+    // sent to the same address. They are numbered, but "you received 2 gift
+    // cards" would be wrong for either of them.
+    it('notes when the cards that land together are for different people', () => {
+      const tt = { ...gaby, recipientName: 'TT' }
+      const pepe = { ...gaby, recipientName: 'PEPE' }
+      expect(positionForRecipient([tt, pepe], 0)).toEqual({ index: 1, total: 2, mixed: true })
+      expect(positionForRecipient([tt, pepe], 1)).toEqual({ index: 2, total: 2, mixed: true })
+    })
+    it('takes the same name written differently as one person', () => {
+      const a = { ...gaby, recipientName: 'Gaby  Cambefort' }
+      const b = { ...gaby, recipientName: ' gaby cambefort ' }
+      expect(positionForRecipient([a, b], 1)).toEqual({ index: 2, total: 2 })
+    })
     it('does not number a card that has no address to be sent to', () => {
       const self = { recipientEmail: null, sendDate: null }
       expect(positionForRecipient([self, self], 0)).toBeNull()
