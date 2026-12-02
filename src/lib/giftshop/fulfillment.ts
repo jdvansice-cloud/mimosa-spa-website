@@ -7,6 +7,7 @@ import { buildSingleCardReceiptData } from '@/lib/orders/orderReceipt'
 import { isBagChildOrderNumber } from '@/lib/orders/giftCardItems'
 import { deliveryPlan } from '@/lib/giftshop/deliveryPlan'
 import { expiryDate } from '@/lib/giftshop/validity'
+import { usdWhole } from '@/lib/money'
 import {
   purchaseGiftCard,
   searchClients,
@@ -420,7 +421,9 @@ export async function deliverOrder(
 
   const giftUrl = `${SITE_URL}/gift/${card.view_token}`
   const cardValueCents: number = order.face_value_cents ?? order.total_cents
-  const amountLabel = `$${(cardValueCents / 100).toFixed(0)}`
+  // Written like everywhere else: "$1,350", and "$138.03" for a card that is
+  // not a whole amount (it used to be rounded to "$138").
+  const amountLabel = usdWhole(cardValueCents)
   const itemName = order.item_name || 'Gift Card'
   const buyerName = order.buyer_name || 'Mimosa'
 

@@ -37,9 +37,13 @@ interface GiftEmailData {
 
 export function recipientGiftEmail(d: GiftEmailData): { subject: string; html: string } {
   const en = d.locale === 'en'
+  // The card's name is part of the subject: two cards for the same person
+  // would otherwise share one subject, and mail apps stack those as a single
+  // conversation where the second card is easy to miss.
+  const card = d.itemName.replace(/\s+/g, ' ').trim()
   const subject = en
-    ? `${d.buyerName} sent you a Mimosa Spa gift 🎁`
-    : `${d.buyerName} te envió un regalo de Mimosa Spa 🎁`
+    ? `${d.buyerName} sent you a Mimosa Spa gift: ${card} 🎁`
+    : `${d.buyerName} te envió un regalo de Mimosa Spa: ${card} 🎁`
   const html = shell(`
     <div style="padding:32px 28px;text-align:center">
       <p style="font-size:14px;color:#8B8680;margin:0 0 6px">${
@@ -61,8 +65,8 @@ export function recipientGiftEmail(d: GiftEmailData): { subject: string; html: s
       <p style="font-size:12px;color:#8B8680;margin:20px 0 0">
         ${
           en
-            ? 'Open your card to book online or via WhatsApp +507 6404-9464, and show this code when paying at the spa.'
-            : 'Abre tu gift card, reserva en línea o por WhatsApp +507 6404-9464, y presenta este código al pagar en el spa.'
+            ? "Open your card to book online or via WhatsApp +507 6404-9464, and show your gift card's code when paying at the spa."
+            : 'Abre tu gift card, reserva en línea o por WhatsApp +507 6404-9464, y presenta el código de tu gift card al pagar en el spa.'
         }
       </p>
     </div>`)
