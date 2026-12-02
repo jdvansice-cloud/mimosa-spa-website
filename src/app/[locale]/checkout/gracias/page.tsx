@@ -220,6 +220,13 @@ export default async function CheckoutGraciasPage({
                   const giftUrl = token ? `${SITE_URL}/gift/${token}` : null
                   return (
                     <div key={child.id} className="border border-gold/30 rounded-xl p-4">
+                      {/* With several cards, say which one each box is about:
+                          two cards for the same person read identically otherwise. */}
+                      {children.length > 1 && child.item_name && (
+                        <p className="text-xs font-semibold uppercase tracking-wide text-warm-gray mb-1 break-words">
+                          {child.item_name}
+                        </p>
+                      )}
                       <p className="text-sm text-dark mb-3 break-words">{thankYouSentence(child, loc)}</p>
                       {token && giftUrl ? (
                         <div className="flex flex-col gap-1">

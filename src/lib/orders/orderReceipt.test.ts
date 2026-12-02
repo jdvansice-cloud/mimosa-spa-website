@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest'
-import { buildOrderReceiptData, buildSingleCardReceiptData, deliveryLine, purchaseDateLabel, valueLabel, moneyLabel, type ReceiptChild } from './orderReceipt'
+import { buildOrderReceiptData, buildSingleCardReceiptData, deliveryLine, purchaseDateLabel, valueLabel, moneyLabel, noticeCardLabel, type ReceiptChild } from './orderReceipt'
 import { orderReceiptEmail } from '@/lib/email/templates/orderReceipt'
 import type { LoadedOrder } from './pipeline'
 
@@ -148,5 +148,24 @@ describe('single-card receipt (standalone shop)', () => {
       card: { view_token: 't', serial: 's' }, siteUrl: 'https://x', now,
     })
     expect(d).toMatchObject({ subtotalLabel: '$100.00', taxLabel: '$7.00', totalLabel: '$107.00' })
+  })
+})
+
+// The staff notice of a sale lists each card. Seen on 2026-12-02 (MO-0003FE):
+// "Gift Card $100 $100 → Gaby Cambefort", the amount written twice.
+describe('card label in the staff notice', () => {
+  it('does not repeat a value the card name already says', () => {
+    expect(noticeCardLabel('Gift Card $100', 10000)).toBe('Gift Card $100')
+    expect(noticeCardLabel('Gift Card $50', 5000)).toBe('Gift Card $50')
+  })
+  it('says what a card is worth when its name does not', () => {
+    expect(noticeCardLabel('Membresia Privilege - $1000', 135000)).toBe('Membresia Privilege - $1000 (vale $1,350)')
+    expect(noticeCardLabel('Masaje Relajante 60 min', 10700)).toBe('Masaje Relajante 60 min (vale $107)')
+  })
+  it('is not fooled by a longer amount that starts the same', () => {
+    expect(noticeCardLabel('Gift Card $1000', 10000)).toBe('Gift Card $1000 (vale $100)')
+  })
+  it('names a card that has no name', () => {
+    expect(noticeCardLabel(null, 5000)).toBe('Gift Card (vale $50)')
   })
 })

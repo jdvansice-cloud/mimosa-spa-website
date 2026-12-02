@@ -238,6 +238,17 @@ export function buildSingleCardReceiptData(input: {
   }
 }
 
+/**
+ * A card as the staff notice of a sale lists it. "Gift Card $100" already says
+ * what it is worth; a card whose name does not (an experience, or a Privilege
+ * card worth more than its name) gets its value added.
+ */
+export function noticeCardLabel(name: string | null | undefined, valueCents: number): string {
+  const label = name || 'Gift Card'
+  const value = valueLabel(valueCents)
+  return label.split(/\s+/).includes(value) ? label : `${label} (vale ${value})`
+}
+
 export type OrderReceiptOutcome =
   | { sent: true }
   | { sent: false; reason: 'no_gift_cards' | 'not_ready' | 'already_sent' | 'email_off' | 'no_buyer_email' | 'send_failed' }
@@ -319,7 +330,7 @@ export async function sendOrderReceipt(
   const settings = await getShopSettings()
   if (settings.notify_email) {
     const list = children
-      .map(c => esc(`${c.item_name ?? 'Gift Card'} ${valueLabel(c.face_value_cents ?? c.total_cents)} → ${c.recipient_name} (${cards.get(c.gift_card_id ?? '')?.serial ?? 's/n'})`))
+      .map(c => esc(`${noticeCardLabel(c.item_name, c.face_value_cents ?? c.total_cents)} → ${c.recipient_name} (${cards.get(c.gift_card_id ?? '')?.serial ?? 's/n'})`))
       .join('<br/>')
     await sendEmail({
       to: settings.notify_email,
