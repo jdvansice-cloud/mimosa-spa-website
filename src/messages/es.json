@@ -235,6 +235,7 @@
   "giftShop": {
     "youPay": "Pagas",
     "value": "Valor",
+    "buys": "Compra",
     "receives": "Recibe {amount}",
     "title": "Gift Cards",
     "subtitle": "Regala una experiencia Mimosa en 3 pasos: elige, personaliza y paga con tarjeta. Entrega por correo o WhatsApp.",

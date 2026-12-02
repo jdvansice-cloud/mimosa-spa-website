@@ -48,10 +48,10 @@ export function discountLine(o: {
   const tax = o.itbmsCents > 0 ? ', incl. ITBMS' : ''
   const promo = promoLabel(o.faceValueCents, o.baseAmountCents)
   if (promo?.kind === 'bonus') {
-    // "Paga 100, recibe 120": the extra value is the offer, not a discount.
+    // "Compra 100, recibe 120": stated in dollars like the campaign, never as a percentage.
     return en
-      ? `You paid ${paid} and get ${usd(o.faceValueCents)} (${promo.percent}% extra${tax})`
-      : `Pagaste ${paid} y recibes ${usd(o.faceValueCents)} (${promo.percent}% de regalo${tax})`
+      ? `You paid ${paid} and get ${usd(o.faceValueCents)}`
+      : `Pagaste ${paid} y recibes ${usd(o.faceValueCents)}`
   }
   const pct = Math.round(100 * (1 - o.baseAmountCents / o.faceValueCents))
   return en ? `You paid ${paid} (${pct}% off${tax})` : `Pagaste ${paid} (${pct}% de descuento${tax})`

@@ -9,6 +9,8 @@ import { GIFT_SHOP_PATH } from '@/lib/nav'
 import { bagDisplayTotals, selectBagCount, useBagStore } from '@/lib/bag/store'
 
 const money = (cents: number) => `$${(cents / 100).toFixed(2)}`
+/** "$120" for whole amounts: a card's value, as the campaign artwork writes it. */
+const wholeMoney = (cents: number) => `$${(cents / 100).toFixed(cents % 100 === 0 ? 0 : 2)}`
 
 function formatSlot(startDateTime: string, locale: string): string {
   const hasOffset = /Z$|[+-]\d{2}:\d{2}$/.test(startDateTime)
@@ -194,8 +196,11 @@ export function BagDrawer({ locale }: { locale: string }) {
                     <div>
                       <p className="text-sm font-medium text-dark">
                         {g.name}
-                        {g.discountPercent ? (
-                          <span className="text-rose-700"> · {g.promoKind === 'bonus' ? '+' : '−'}{g.discountPercent}%</span>
+                        {g.promoKind === 'bonus' && g.faceValueCents ? (
+                          // "Compra 100, recibe 120": say what the card is worth, in dollars.
+                          <span className="text-rose-700"> · {en ? 'get' : 'recibe'} {wholeMoney(g.faceValueCents)}</span>
+                        ) : g.discountPercent ? (
+                          <span className="text-rose-700"> · −{g.discountPercent}%</span>
                         ) : null}
                       </p>
                       <p className="text-xs text-gray-500">
