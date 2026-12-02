@@ -4,6 +4,8 @@ import { verifyTilopayHash } from '@/lib/payments/tilopay'
 import { fulfillOrder } from '@/lib/giftshop/fulfillment'
 import { SITE_URL } from '@/lib/nav'
 import { signOrderNumber as sig } from '@/lib/giftshop/sign'
+import { claimCallbackCheck, recoverGiftCardOrderPayment } from '@/lib/orders/paymentRecovery'
+import { recoveryServices } from '@/lib/orders/paymentRecoveryServices'
 
 // GET /api/giftcards/checkout/callback — Tilopay browser redirect.
 // Hash-verified, idempotent: refreshes and double-hits are safe.
@@ -61,6 +63,30 @@ export async function GET(request: NextRequest) {
   })
   if (!valid) {
     console.error('Tilopay callback hash mismatch for', orderRow.order_number)
+    // Same rule as /api/checkout/callback: an unverified redirect changes
+    // nothing by itself, but when it claims an approval for an order still
+    // pending, Tilopay is asked directly and its answer decides (rate-limited
+    // per order; the gift card cron asks again either way).
+    if (q.get('code') === '1' && orderRow.status === 'pending') {
+      const services = recoveryServices(request.nextUrl.origin)
+      try {
+        if (await claimCallbackCheck(supabase, 'gc_orders', orderRow.id, 'pending', services.now())) {
+          const outcome = await recoverGiftCardOrderPayment(supabase, orderRow.id, services, {
+            hint: {
+              tpt: q.get('tpt'),
+              selectedMethod: q.get('selected_method'),
+              crd: q.get('crd'),
+              brand: q.get('brand') ?? q.get('card_type'),
+              lastDigits: q.get('last-digits'),
+            },
+          })
+          console.error('Tilopay callback: Tilopay consulted for', orderRow.order_number, '→', outcome.result)
+        }
+      } catch (e) {
+        console.error('Tilopay callback: payment check failed (the cron retries):', orderRow.order_number, e)
+      }
+      return NextResponse.redirect(errorUrl('verifying'), 303)
+    }
     return NextResponse.redirect(errorUrl('invalid'), 303)
   }
 

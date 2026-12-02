@@ -1,10 +1,19 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { giftshopAdminClient, getShopSettings } from '@/lib/giftshop/data'
 import { fulfillOrder, deliverOrder } from '@/lib/giftshop/fulfillment'
+import {
+  RECOVERY_GRACE_MS,
+  pendingGiftCardOrderIds,
+  recoverGiftCardOrderPayment,
+  recoverPendingPayments,
+} from '@/lib/orders/paymentRecovery'
+import { recoveryServices } from '@/lib/orders/paymentRecoveryServices'
+import { SITE_URL } from '@/lib/nav'
 
 // Reconciliation cron for the online gift-card shop:
 // (a) complete stuck paid orders, (b) send due scheduled deliveries,
-// (c) retry failed Mindbody registrations, (d) expire abandoned orders.
+// (c) retry failed Mindbody registrations, (d) expire abandoned orders,
+// (g) ask Tilopay about pending orders that may have been paid after all.
 export async function GET(request: NextRequest) {
   const authHeader = request.headers.get('authorization')
   if (authHeader !== `Bearer ${process.env.CRON_SECRET}`) {
@@ -13,7 +22,29 @@ export async function GET(request: NextRequest) {
 
   const supabase = giftshopAdminClient()
   const now = Date.now()
-  const summary = { refulfilled: 0, scheduledSent: 0, whatsappSent: 0, mindbodyRetried: 0, abandoned: 0, flagged: 0 }
+  const summary = {
+    refulfilled: 0, scheduledSent: 0, whatsappSent: 0, mindbodyRetried: 0, abandoned: 0, flagged: 0,
+    paymentsChecked: 0, paymentsRecovered: 0, paymentsNeedReview: 0, paymentChecksFailed: 0,
+  }
+
+  // (g) charged but unfinished: a pending order Tilopay may have been paid for
+  // (the buyer never came back, or the redirect was rejected). Tilopay is asked
+  // directly; a paid order is completed here, anything else it approved is
+  // emailed to staff once. See lib/payments/reconcile.ts.
+  const recovery = recoveryServices(SITE_URL || request.nextUrl.origin)
+  const recoverOne = (id: string) =>
+    recoverGiftCardOrderPayment(supabase, id, recovery, { graceMs: RECOVERY_GRACE_MS })
+  const addTally = (t: Awaited<ReturnType<typeof recoverPendingPayments>>) => {
+    summary.paymentsChecked += t.checked
+    summary.paymentsRecovered += t.recovered
+    summary.paymentsNeedReview += t.needReview
+    summary.paymentChecksFailed += t.failed
+  }
+  try {
+    addTally(await recoverPendingPayments(await pendingGiftCardOrderIds(supabase, new Date(now)), recoverOne))
+  } catch (e) {
+    console.error('cron payment recovery pass failed', e)
+  }
 
   // (a) paid > 5 min and not fulfilled → re-run pipeline
   const fiveMinAgo = new Date(now - 5 * 60 * 1000).toISOString()
@@ -94,8 +125,20 @@ export async function GET(request: NextRequest) {
     }
   }
 
-  // (d) pending > 24h → abandoned
+  // (d) pending > 24h → abandoned, after one last look at Tilopay: an order
+  // that turns out paid is completed and no longer matches the update below.
   const dayAgo = new Date(now - 24 * 3600 * 1000).toISOString()
+  try {
+    const { data: closing } = await supabase
+      .from('gc_orders')
+      .select('id')
+      .eq('status', 'pending')
+      .lte('created_at', dayAgo)
+      .limit(25)
+    addTally(await recoverPendingPayments((closing ?? []).map((o) => o.id as string), recoverOne))
+  } catch (e) {
+    console.error('cron last payment check before abandoning failed', e)
+  }
   const { data: old } = await supabase
     .from('gc_orders')
     .update({ status: 'abandoned', updated_at: new Date().toISOString() })

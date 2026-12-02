@@ -29,6 +29,12 @@ export default async function CheckoutErrorPage({
       es: 'Tu reserva quedó creada y estamos confirmando el pago. Te escribimos por WhatsApp en cuanto esté listo — no pagues de nuevo.',
       en: 'Your booking was created and we are confirming the payment. We will message you on WhatsApp shortly — do not pay again.',
     },
+    // The redirect from the bank could not be validated, so the site asked the
+    // payment processor directly. Fixed text: it says nothing about the order.
+    verifying: {
+      es: 'Estamos verificando tu pago. Si fue aprobado, te llegará la confirmación por correo en unos minutos — no pagues de nuevo. Si no te llega, escríbenos por WhatsApp.',
+      en: 'We are verifying your payment. If it was approved, your confirmation will arrive by email in a few minutes — do not pay again. If it does not arrive, message us on WhatsApp.',
+    },
     invalid: {
       es: 'No pudimos verificar el pago. Si se te cobró, escríbenos por WhatsApp y lo resolvemos.',
       en: 'We could not verify the payment. If you were charged, message us on WhatsApp and we will sort it out.',
@@ -39,7 +45,8 @@ export default async function CheckoutErrorPage({
     },
   }
   const msg = messages[reason || ''] || messages.declined
-  const isPending = reason === 'pending'
+  // "Wait, do not pay again": no retry button on these.
+  const isPending = reason === 'pending' || reason === 'verifying'
 
   return (
     <div className="min-h-[70vh] bg-cream flex items-center justify-center px-4 py-16">
