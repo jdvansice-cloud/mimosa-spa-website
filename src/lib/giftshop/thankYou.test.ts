@@ -17,6 +17,14 @@ describe('discountLine', () => {
   it('null when face equals base', () => {
     expect(discountLine({ ...o, faceValueCents: 8000 })).toBeNull()
   })
+  it('pay 100, get 120 reads as a gift, not as a 17% discount', () => {
+    const regalo = { faceValueCents: 12000, baseAmountCents: 10000, totalCents: 10000, itbmsCents: 0 }
+    expect(discountLine({ ...regalo, locale: 'es' })).toBe('Pagaste $100 y recibes $120 (20% de regalo)')
+    expect(discountLine({ ...regalo, locale: 'en' })).toBe('You paid $100 and get $120 (20% extra)')
+  })
+  it('a full-price experience card is not a discount (its value is tax-inclusive)', () => {
+    expect(discountLine({ faceValueCents: 10700, baseAmountCents: 10000, totalCents: 10700, itbmsCents: 700, locale: 'es' })).toBeNull()
+  })
 })
 
 const base: ThankYouOrder = {

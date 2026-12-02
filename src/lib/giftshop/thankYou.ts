@@ -1,3 +1,5 @@
+import { promoLabel } from './mindbodyProducts'
+
 // One sentence for the post-payment page: who receives the card, through
 // which channel, and when. Built from the order row, no other input.
 export interface ThankYouOrder {
@@ -38,10 +40,20 @@ export function discountLine(o: {
   locale: string | null | undefined
 }): string | null {
   if (!o.faceValueCents || o.faceValueCents <= o.baseAmountCents) return null
+  // A full-price experience card is worth its tax-inclusive total: nothing was discounted.
+  if (o.itbmsCents > 0 && o.faceValueCents <= o.totalCents) return null
   const en = o.locale === 'en'
-  const pct = Math.round(100 * (1 - o.baseAmountCents / o.faceValueCents))
-  const paid = `$${(o.totalCents / 100).toFixed(o.totalCents % 100 === 0 ? 0 : 2)}`
+  const usd = (c: number) => `$${(c / 100).toFixed(c % 100 === 0 ? 0 : 2)}`
+  const paid = usd(o.totalCents)
   const tax = o.itbmsCents > 0 ? ', incl. ITBMS' : ''
+  const promo = promoLabel(o.faceValueCents, o.baseAmountCents)
+  if (promo?.kind === 'bonus') {
+    // "Paga 100, recibe 120": the extra value is the offer, not a discount.
+    return en
+      ? `You paid ${paid} and get ${usd(o.faceValueCents)} (${promo.percent}% extra${tax})`
+      : `Pagaste ${paid} y recibes ${usd(o.faceValueCents)} (${promo.percent}% de regalo${tax})`
+  }
+  const pct = Math.round(100 * (1 - o.baseAmountCents / o.faceValueCents))
   return en ? `You paid ${paid} (${pct}% off${tax})` : `Pagaste ${paid} (${pct}% de descuento${tax})`
 }
 

@@ -43,6 +43,8 @@ export interface BagGiftCard {
   /** Discounted cards: the card's face value (amountCents is what is paid). */
   faceValueCents?: number
   discountPercent?: number
+  /** 'bonus' = pay less, get more (+N%); otherwise it reads as a discount (-N%). */
+  promoKind?: 'discount' | 'bonus'
   recipientName?: string
   recipientEmail?: string
   /** Recipient WhatsApp number, used when deliveryMethod is 'whatsapp'. */

@@ -2041,6 +2041,8 @@ export interface GiftCardProduct {
   Id: number
   ProductId?: number
   Name?: string
+  /** The gift card's name as shown in Mindbody (the API calls it Description). */
+  Description?: string
   CardValue?: number
   SalePrice?: number
   SoldOnline?: boolean

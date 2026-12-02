@@ -1,7 +1,7 @@
 'use client'
 
 import { useState, useEffect, useCallback } from 'react'
-import { Save, Loader2, Eye, EyeOff } from 'lucide-react'
+import { Save, Loader2, Eye, EyeOff, Plus } from 'lucide-react'
 import { Button, Card, CardHeader, CardTitle, CardContent, Spinner } from '@/components/ui'
 import { AdminTable, CardField, type AdminColumn } from '@/components/admin/AdminTable'
 
@@ -26,6 +26,22 @@ interface CatalogItem {
   is_active: boolean
 }
 
+/** A gift card configured in Mindbody (name, value and price come from there). */
+interface MbProduct {
+  id: number
+  name: string
+  valueCents: number
+  priceCents: number
+}
+
+const usd = (cents: number) => `$${(cents / 100).toFixed(cents % 100 === 0 ? 0 : 2)}`
+const mbLabel = (p: MbProduct) =>
+  p.priceCents < p.valueCents
+    ? `${p.name} · vale ${usd(p.valueCents)}, se vende a ${usd(p.priceCents)}`
+    : `${p.name} · ${usd(p.valueCents)}`
+/** Sellable online: a fixed value and a real price (not a courtesy or donation card). */
+const mbSellable = (p: MbProduct) => p.valueCents > 0 && p.priceCents > 0 && p.priceCents <= p.valueCents
+
 interface SerialConfig {
   id: string
   location_name: string
@@ -41,6 +57,12 @@ export default function AdminGcShopPage() {
   const [isLoading, setIsLoading] = useState(true)
   const [isSaving, setIsSaving] = useState(false)
   const [status, setStatus] = useState<string | null>(null)
+  // null = Mindbody could not be reached: fall back to typing the ID.
+  const [mbProducts, setMbProducts] = useState<MbProduct[] | null>(null)
+  const [itemErrors, setItemErrors] = useState<Record<string, string>>({})
+  const [addId, setAddId] = useState('')
+  const [adding, setAdding] = useState(false)
+  const [addError, setAddError] = useState<string | null>(null)
 
   const load = useCallback(async () => {
     try {
@@ -52,6 +74,7 @@ export default function AdminGcShopPage() {
         const data = await res.json()
         setSettings(data.settings)
         setCatalog(data.catalog || [])
+        setMbProducts(Array.isArray(data.mindbodyProducts) ? data.mindbodyProducts : null)
       }
     } finally {
       setIsLoading(false)
@@ -80,36 +103,127 @@ export default function AdminGcShopPage() {
     }
   }
 
-  const patchItem = async (id: string, patch: Partial<CatalogItem>) => {
-    await fetch('/api/admin/giftcards/shop', {
+  const patchItem = async (id: string, patch: Partial<CatalogItem> & { name_en?: string }) => {
+    const res = await fetch('/api/admin/giftcards/shop', {
       method: 'PUT',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ item: { id, ...patch } }),
     })
+    const json = await res.json().catch(() => ({}))
+    setItemErrors(prev => {
+      const { [id]: _drop, ...rest } = prev
+      return res.ok ? rest : { ...rest, [id]: json.error || 'No se pudo guardar' }
+    })
     await load()
+  }
+
+  // Add a Mindbody gift card to the shop: it arrives hidden, with Mindbody's name, value and price.
+  const addFromMindbody = async () => {
+    if (!addId) return
+    setAdding(true)
+    setAddError(null)
+    try {
+      const res = await fetch('/api/admin/giftcards/shop', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ mindbodyGiftCardId: Number(addId) }),
+      })
+      const json = await res.json().catch(() => ({}))
+      if (!res.ok) setAddError(json.error || 'No se pudo agregar')
+      else setAddId('')
+      await load()
+    } finally {
+      setAdding(false)
+    }
   }
 
   if (isLoading || !settings) return <Spinner className="py-12" />
 
   const inputCls = 'w-full border border-beige rounded-lg p-2 text-sm'
 
-  const mbIdInput = (i: CatalogItem) => (
-    <input
-      type="number"
-      className="w-28 border border-beige-400 rounded p-1.5 text-sm"
-      aria-label={`Mindbody Gift Card ID de ${i.name_es}`}
-      defaultValue={i.mindbody_giftcard_id ?? ''}
-      onBlur={e =>
-        patchItem(i.id, {
-          mindbody_giftcard_id: e.target.value === '' ? null : Number(e.target.value),
-        })
-      }
-    />
-  )
+  const linkedIds = new Set(catalog.map(c => c.mindbody_giftcard_id).filter((x): x is number => x != null).map(Number))
+  const mbOf = (i: CatalogItem) =>
+    i.mindbody_giftcard_id != null ? mbProducts?.find(p => p.id === Number(i.mindbody_giftcard_id)) : undefined
+  /** A monetary item tied to a Mindbody gift card: its value and price come from Mindbody. */
+  const isLinked = (i: CatalogItem) => i.kind === 'monetary' && i.mindbody_giftcard_id != null
 
-  const saleInput = (i: CatalogItem) => (
+  const mbIdInput = (i: CatalogItem) => {
+    // Experiences, or Mindbody unreachable: type the ID as before.
+    if (i.kind !== 'monetary' || !mbProducts) {
+      return (
+        <input
+          key={`mb-${i.id}-${i.mindbody_giftcard_id ?? ''}`}
+          type="number"
+          className="w-28 border border-beige-400 rounded p-1.5 text-sm"
+          aria-label={`Mindbody Gift Card ID de ${i.name_es}`}
+          defaultValue={i.mindbody_giftcard_id ?? ''}
+          onBlur={e => {
+            const next = e.target.value === '' ? null : Number(e.target.value)
+            if (next === (i.mindbody_giftcard_id ?? null)) return
+            patchItem(i.id, { mindbody_giftcard_id: next })
+          }}
+        />
+      )
+    }
+    const current = i.mindbody_giftcard_id != null ? Number(i.mindbody_giftcard_id) : null
+    const options = mbProducts.filter(p => p.id === current || (mbSellable(p) && !linkedIds.has(p.id)))
+    const known = current == null || mbProducts.some(p => p.id === current)
+    return (
+      <div className="min-w-[14rem]">
+        <select
+          className="w-full border border-beige-400 rounded p-1.5 text-sm"
+          aria-label={`Gift card de Mindbody para ${i.name_es}`}
+          value={current ?? ''}
+          onChange={e => patchItem(i.id, { mindbody_giftcard_id: e.target.value === '' ? null : Number(e.target.value) })}
+        >
+          <option value="">Sin gift card de Mindbody</option>
+          {!known && <option value={current!}>ID {current} (no existe en Mindbody)</option>}
+          {options.map(p => (
+            <option key={p.id} value={p.id}>{mbLabel(p)}</option>
+          ))}
+        </select>
+        {current != null && (
+          <button
+            type="button"
+            className="mt-1 text-xs text-gold-700 hover:underline"
+            onClick={() => patchItem(i.id, { mindbody_giftcard_id: current })}
+          >
+            Actualizar valor y precio desde Mindbody
+          </button>
+        )}
+        {!known && <p className="text-xs text-red-600 mt-1" role="alert">Ese ID ya no existe en Mindbody.</p>}
+      </div>
+    )
+  }
+
+  const nameInput = (i: CatalogItem) => (
     <div>
       <input
+        key={`name-${i.id}-${i.name_es}`}
+        type="text"
+        className="w-full min-w-[12rem] border border-beige-400 rounded p-1.5 text-sm font-medium"
+        aria-label={`Nombre en la tienda de ${i.name_es}`}
+        defaultValue={i.name_es}
+        maxLength={80}
+        onBlur={e => {
+          const next = e.target.value.trim()
+          if (!next || next === i.name_es) return
+          patchItem(i.id, { name_es: next, name_en: next })
+        }}
+      />
+      {itemErrors[i.id] && <p className="text-xs text-red-600 mt-1" role="alert">{itemErrors[i.id]}</p>}
+    </div>
+  )
+
+  const saleInput = (i: CatalogItem) => isLinked(i) ? (
+    <div className="text-sm tabular-nums">
+      {i.sale_amount_cents != null ? usd(i.sale_amount_cents) : usd(i.amount_cents)}
+      <p className="text-xs text-warm-gray-500">Viene de Mindbody{mbOf(i) ? '' : ' (sin verificar)'}</p>
+    </div>
+  ) : (
+    <div>
+      <input
+        key={`sale-${i.id}-${i.sale_amount_cents ?? ''}`}
         type="number"
         min="0"
         step="0.01"
@@ -151,7 +265,7 @@ export default function AdminGcShopPage() {
   )
 
   const catalogColumns: Array<AdminColumn<CatalogItem>> = [
-    { key: 'name', header: 'Artículo', cellClassName: 'font-medium', render: i => i.name_es },
+    { key: 'name', header: 'Nombre en la tienda', render: nameInput },
     {
       key: 'kind',
       header: 'Tipo',
@@ -160,32 +274,32 @@ export default function AdminGcShopPage() {
     },
     {
       key: 'price',
-      header: 'Precio',
+      header: 'Valor de la tarjeta',
       cellClassName: 'tabular-nums',
-      render: i => `$${(i.amount_cents / 100).toFixed(0)}`,
+      render: i => usd(i.amount_cents),
     },
-    { key: 'sale', header: 'Precio de oferta (opcional)', render: saleInput },
-    { key: 'mbid', header: 'Mindbody GC ID', render: mbIdInput },
+    { key: 'sale', header: 'El cliente paga', render: saleInput },
+    { key: 'mbid', header: 'Gift card en Mindbody', render: mbIdInput },
     { key: 'visible', header: 'Visible', render: visibilityToggle },
   ]
 
   const catalogCard = (i: CatalogItem) => (
     <>
       <div className="flex items-start justify-between gap-3">
-        <div className="min-w-0">
-          <p className="font-medium text-dark">{i.name_es}</p>
-          <p className="text-sm text-warm-gray-500">
+        <div className="min-w-0 flex-1">
+          {nameInput(i)}
+          <p className="mt-1 text-sm text-warm-gray-500">
             {i.kind === 'monetary' ? 'Monto' : 'Experiencia'}
           </p>
         </div>
         {visibilityToggle(i)}
       </div>
       <p className="mt-1 text-2xl font-display font-semibold text-dark tabular-nums">
-        ${(i.amount_cents / 100).toFixed(0)}
+        {usd(i.amount_cents)}
       </p>
       <dl className="mt-3 space-y-1">
-        <CardField label="Precio de oferta (opcional)">{saleInput(i)}</CardField>
-        <CardField label="Mindbody">{mbIdInput(i)}</CardField>
+        <CardField label="El cliente paga">{saleInput(i)}</CardField>
+        <CardField label="Gift card en Mindbody">{mbIdInput(i)}</CardField>
         <CardField label="Estado">{i.is_active ? 'Visible' : 'Oculto'}</CardField>
       </dl>
     </>
@@ -303,9 +417,45 @@ export default function AdminGcShopPage() {
         </CardHeader>
         <CardContent>
           <p className="text-xs text-warm-gray-500 mb-4">
-            Activa cada artículo cuando exista su producto de Gift Card en Mindbody y
-            hayas anotado su ID (necesario para el registro automático de la venta).
+            Cada artículo vende una gift card de Mindbody y toma de allá su valor y su
+            precio. Muéstralo con el ojo cuando empiece la campaña y ocúltalo cuando termine.
           </p>
+          {mbProducts ? (
+            (() => {
+              const addable = mbProducts.filter(p => mbSellable(p) && !linkedIds.has(p.id))
+              return (
+                <div className="mb-5 rounded-lg border border-beige bg-beige/30 p-3">
+                  <label htmlFor="add-mb-card" className="label">Agregar una gift card de Mindbody a la tienda</label>
+                  <div className="flex flex-col gap-2 sm:flex-row sm:items-center">
+                    <select
+                      id="add-mb-card"
+                      className={`${inputCls} sm:flex-1`}
+                      value={addId}
+                      onChange={e => { setAddId(e.target.value); setAddError(null) }}
+                    >
+                      <option value="">{addable.length ? 'Elige una gift card…' : 'Todas las gift cards vendibles ya están en el catálogo'}</option>
+                      {addable.map(p => (
+                        <option key={p.id} value={p.id}>{mbLabel(p)}</option>
+                      ))}
+                    </select>
+                    <Button onClick={addFromMindbody} disabled={!addId || adding}>
+                      {adding ? <Loader2 className="h-4 w-4 animate-spin" /> : <Plus className="h-4 w-4" />}
+                      <span className="ml-2">Agregar</span>
+                    </Button>
+                  </div>
+                  <p className="text-xs text-warm-gray-500 mt-2">
+                    Se agrega oculta, con el nombre, el valor y el precio que tiene en Mindbody. Luego puedes
+                    cambiarle el nombre que ve el cliente. Las de cortesía o donación (precio 0) no aparecen.
+                  </p>
+                  {addError && <p className="text-xs text-red-600 mt-1" role="alert">{addError}</p>}
+                </div>
+              )
+            })()
+          ) : (
+            <p className="mb-4 text-xs text-red-600" role="alert">
+              No se pudo leer la lista de gift cards de Mindbody. Recarga la página; mientras tanto puedes escribir el ID a mano.
+            </p>
+          )}
           <AdminTable
             rows={catalog}
             columns={catalogColumns}
