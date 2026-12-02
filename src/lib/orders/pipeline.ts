@@ -14,6 +14,7 @@ import { isPaymentClaimed } from './paidStatus'
 import { fulfillOrder, resolvePaymentInfo, tenderNameFor } from '@/lib/giftshop/fulfillment'
 import { sendOrderReceipt } from './orderReceipt'
 import { centsToDollars } from './totals'
+import { PANAMA_TIMEZONE } from '@/lib/booking/constants'
 
 /**
  * Paid-order pipeline: authorized → booked → captured → posted → fulfilled.
@@ -149,6 +150,14 @@ async function fail(
     .update({ failure_code: code, failure_detail: detail.slice(0, 500), updated_at: nowIso() })
     .eq('id', orderId)
 }
+
+/**
+ * The calendar date at the spa (YYYY-MM-DD) of a moment stored in UTC.
+ * Mindbody keeps and filters its sales in the spa's local time, and from 7 pm
+ * in Panama the UTC date is already the next day.
+ */
+const spaLocalDate = (iso: string) =>
+  new Intl.DateTimeFormat('en-CA', { timeZone: PANAMA_TIMEZONE }).format(new Date(iso))
 
 const serviceItems = (l: LoadedOrder) => l.items.filter(i => i.item_type === 'service')
 const giftCardItems = (l: LoadedOrder) => l.items.filter(i => i.item_type === 'gift_card')
@@ -553,10 +562,13 @@ async function commitServiceSale(
 
   try {
     // Verify-on-timeout: if a previous attempt died mid-flight, look for a
-    // committed sale before trying again (checkout has no dedup).
+    // committed sale before trying again (checkout has no dedup). Sales since
+    // the day of the charge AT THE SPA: taking the date from the UTC timestamp
+    // started the search a day late for every order charged after 7 pm, so
+    // the sale it was looking for was never in the answer and was posted twice.
     if (order.posting_attempts > 0 && order.captured_at) {
       const serviceTotalCents = serviceItems(loaded).reduce((s, i) => s + i.total_cents, 0)
-      const sales = await getRecentSales({ startSaleDateTime: order.captured_at.slice(0, 10) })
+      const sales = await getRecentSales({ startSaleDateTime: spaLocalDate(order.captured_at) })
       const match = sales.find(s =>
         String(s.ClientId ?? '') === String(order.mindbody_client_id ?? '') &&
         Math.round(((s.Payments ?? []).reduce((sum, p) => sum + (p.Amount ?? 0), 0)) * 100) === serviceTotalCents
