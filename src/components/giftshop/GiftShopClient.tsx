@@ -11,6 +11,7 @@ import { useBagStore } from '@/lib/bag/store'
 import { ShopStepHeader } from './ShopStepHeader'
 import { ShopBottomBar } from './ShopBottomBar'
 import { recapLine } from '@/lib/giftshop/recap'
+import { usdWhole } from '@/lib/money'
 
 interface CatalogItem {
   id: string
@@ -23,8 +24,6 @@ interface CatalogItem {
   itbms_cents: number
   sale_amount_cents?: number | null
   discount_percent?: number | null
-  /** How a card sold below its value reads: -N% off, or +N% extra value. */
-  promo?: { kind: 'discount' | 'bonus'; percent: number } | null
   image_url: string | null
   badge_es: string | null
   badge_en: string | null
@@ -133,7 +132,7 @@ export function GiftShopClient({ locale }: { locale: string }) {
   const name = (i: CatalogItem) => (en ? i.name_en : i.name_es)
   const description = (i: CatalogItem) => (en ? i.description_en : i.description_es)
   const badge = (i: CatalogItem) => (en ? i.badge_en : i.badge_es)
-  const money = (cents: number) => `$${(cents / 100).toFixed(cents % 100 === 0 ? 0 : 2)}`
+  const money = usdWhole
   const whatsappAvailable = !!catalog?.whatsappDeliveryEnabled
   const todayIso = new Date().toISOString().slice(0, 10)
 
@@ -149,13 +148,8 @@ export function GiftShopClient({ locale }: { locale: string }) {
       catalogItemId: item.id,
       name: name(item),
       amountCents: (item.sale_amount_cents ?? item.amount_cents) + item.itbms_cents,
-      ...(item.sale_amount_cents
-        ? {
-            faceValueCents: item.amount_cents,
-            discountPercent: item.promo?.percent ?? item.discount_percent ?? undefined,
-            promoKind: item.promo?.kind,
-          }
-        : {}),
+      // Worth more than it costs: the bag shows what the card is worth.
+      ...(item.sale_amount_cents ? { faceValueCents: item.amount_cents } : {}),
       recipientName: form.recipientName.trim() || undefined,
       recipientEmail: method === 'email' ? form.recipientEmail.trim() || undefined : undefined,
       recipientPhone: method === 'whatsapp' ? form.recipientPhone || undefined : undefined,
@@ -289,8 +283,9 @@ export function GiftShopClient({ locale }: { locale: string }) {
                         </span>
                       )}
                       <p className="font-semibold text-dark text-sm mt-1">{name(i)}</p>
-                      {i.sale_amount_cents && i.promo?.kind === 'bonus' ? (
-                        // "Compra 100, recibe 120", in dollars like the campaign artwork: no percentage.
+                      {i.sale_amount_cents ? (
+                        // Worth more than it costs: "Compra 100, recibe 120", in dollars
+                        // like the campaign artwork. Never a percentage.
                         <p className="mt-0.5 flex flex-wrap items-center gap-x-2 gap-y-1">
                           <span className="text-gold-600 font-bold text-lg leading-none">
                             <span className="mr-1 text-[11px] font-semibold uppercase tracking-wide text-warm-gray">{t('buys')}</span>
@@ -299,16 +294,6 @@ export function GiftShopClient({ locale }: { locale: string }) {
                           <span className="rounded-full bg-rose-100 text-rose-800 text-xs font-semibold px-2.5 py-0.5">
                             {t('receives', { amount: money(i.amount_cents) })}
                           </span>
-                        </p>
-                      ) : i.sale_amount_cents ? (
-                        <p className="flex flex-wrap items-baseline gap-x-1.5">
-                          <span className="line-through text-warm-gray">{money(i.amount_cents)}</span>
-                          <span className="text-gold-600 font-bold text-lg">{money(i.sale_amount_cents)}</span>
-                          {i.discount_percent ? (
-                            <span className="ml-1 rounded-full bg-rose-100 text-rose-800 text-[11px] font-semibold px-2 py-0.5">
-                              −{i.discount_percent}%
-                            </span>
-                          ) : null}
                         </p>
                       ) : (
                         <p className="text-gold-600 font-bold text-lg">{money(i.amount_cents)}</p>

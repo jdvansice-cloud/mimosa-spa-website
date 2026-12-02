@@ -24,6 +24,10 @@ interface CatalogItem {
   mindbody_layout_id: number | null
   sort_order: number
   is_active: boolean
+  /** Page that offers the item: the gift card shop or the Privilege page. */
+  sold_on?: 'giftcards' | 'privilege' | null
+  /** Months a card bought online is valid; empty = one year. */
+  validity_months?: number | null
 }
 
 /** A gift card configured in Mindbody (name, value and price come from there). */
@@ -216,6 +220,52 @@ export default function AdminGcShopPage() {
     </div>
   )
 
+  // Months a card bought online is valid; empty = one year.
+  const validityInput = (i: CatalogItem) => (
+    <label className="mt-1 flex items-center gap-1 text-xs text-warm-gray-500">
+      Vigencia
+      <input
+        key={`validity-${i.id}-${i.validity_months ?? ''}`}
+        type="number"
+        min="1"
+        max="60"
+        step="1"
+        inputMode="numeric"
+        placeholder="12"
+        className="w-14 border border-beige-400 rounded p-1 text-sm text-dark"
+        aria-label={`Vigencia en meses de ${i.name_es}`}
+        defaultValue={i.validity_months ?? ''}
+        onBlur={e => {
+          const raw = e.target.value.trim()
+          const next = raw === '' ? null : Number(raw)
+          if (next === (i.validity_months ?? null)) return
+          patchItem(i.id, { validity_months: next })
+        }}
+      />
+      meses
+    </label>
+  )
+
+  // Privilege membership cards are sold from the Privilege page, not the gift card shop.
+  const soldOnSelect = (i: CatalogItem) => (
+    <div>
+      {i.kind !== 'monetary' ? (
+        <span className="text-sm text-warm-gray-500">Gift Cards</span>
+      ) : (
+        <select
+          className="w-28 border border-beige-400 rounded p-1.5 text-sm"
+          aria-label={`Página donde se vende ${i.name_es}`}
+          value={i.sold_on === 'privilege' ? 'privilege' : 'giftcards'}
+          onChange={e => patchItem(i.id, { sold_on: e.target.value === 'privilege' ? 'privilege' : 'giftcards' })}
+        >
+          <option value="giftcards">Gift Cards</option>
+          <option value="privilege">Privilege</option>
+        </select>
+      )}
+      {validityInput(i)}
+    </div>
+  )
+
   const saleInput = (i: CatalogItem) => isLinked(i) ? (
     <div className="text-sm tabular-nums">
       {i.sale_amount_cents != null ? usd(i.sale_amount_cents) : usd(i.amount_cents)}
@@ -270,12 +320,7 @@ export default function AdminGcShopPage() {
   const catalogColumns: Array<AdminColumn<CatalogItem>> = [
     { key: 'visible', header: 'Visible', render: visibilityToggle },
     { key: 'name', header: 'Nombre en la tienda', render: nameInput },
-    {
-      key: 'kind',
-      header: 'Tipo',
-      cellClassName: 'text-warm-gray-500',
-      render: i => (i.kind === 'monetary' ? 'Monto' : 'Experiencia'),
-    },
+    { key: 'sold_on', header: 'Se vende en', render: soldOnSelect },
     {
       key: 'price',
       header: 'Valor de la tarjeta',
@@ -301,6 +346,7 @@ export default function AdminGcShopPage() {
         {usd(i.amount_cents)}
       </p>
       <dl className="mt-3 space-y-1">
+        <CardField label="Se vende en">{soldOnSelect(i)}</CardField>
         <CardField label="El cliente paga">{saleInput(i)}</CardField>
         <CardField label="Gift card en Mindbody">{mbIdInput(i)}</CardField>
         <CardField label="Estado">{i.is_active ? 'Visible' : 'Oculto'}</CardField>

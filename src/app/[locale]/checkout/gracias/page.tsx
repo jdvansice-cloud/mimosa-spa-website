@@ -6,11 +6,12 @@ import { ClearBagOnMount } from '@/components/checkout/ClearBagOnMount'
 import { WhatsAppBookingLink } from '@/components/shared/WhatsAppBookingLink'
 import { SITE_URL } from '@/lib/nav'
 import { thankYouSentence, isSelfDelivery, isPaidStatus, giftForwardUrl } from '@/lib/giftshop/thankYou'
+import { usd } from '@/lib/money'
 
 export const dynamic = 'force-dynamic'
 export const metadata = { robots: { index: false, follow: false } }
 
-const money = (cents: number) => `$${(cents / 100).toFixed(2)}`
+const money = usd
 
 // Unified-order confirmation. Details load only with a valid HMAC (?k=).
 export default async function CheckoutGraciasPage({

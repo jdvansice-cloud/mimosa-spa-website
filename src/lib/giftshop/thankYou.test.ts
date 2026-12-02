@@ -3,13 +3,15 @@ import { thankYouSentence, isSelfDelivery, discountLine, isPaidStatus, giftForwa
 
 describe('discountLine', () => {
   const o = { faceValueCents: 10000, baseAmountCents: 8000, totalCents: 8000, itbmsCents: 0, locale: 'es' }
-  it('monetary, es', () => {
-    expect(discountLine(o)).toBe('Pagaste $80 (20% de descuento)')
+  it('a 100 card bought for 80 reads in dollars too', () => {
+    expect(discountLine(o)).toBe('Pagaste $80 y recibes $100')
   })
-  it('experience with ITBMS, en: percent from the pre-tax price', () => {
-    expect(discountLine({ ...o, totalCents: 8560, itbmsCents: 560, locale: 'en' })).toBe(
-      'You paid $85.60 (20% off, incl. ITBMS)'
-    )
+  it('shows the amount actually charged when tax is part of it', () => {
+    expect(discountLine({ ...o, totalCents: 8560, itbmsCents: 560, locale: 'en' })).toBe('You paid $85.60 and get $100')
+  })
+  it('Privilege: pay 500, get 625', () => {
+    expect(discountLine({ faceValueCents: 62500, baseAmountCents: 50000, totalCents: 50000, itbmsCents: 0, locale: 'es' })).toBe('Pagaste $500 y recibes $625')
+    expect(discountLine({ faceValueCents: 135000, baseAmountCents: 100000, totalCents: 100000, itbmsCents: 0, locale: 'es' })).toBe('Pagaste $1,000 y recibes $1,350')
   })
   it('null without a face value', () => {
     expect(discountLine({ ...o, faceValueCents: null })).toBeNull()
