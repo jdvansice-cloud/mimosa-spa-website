@@ -1,6 +1,6 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 import { NextRequest } from 'next/server'
-import { bookRoute, seedGiftCardOrder, world } from '@/lib/testing/orderPipelineWorld'
+import { bookRoute, resetWorld, seedGiftCardOrder, seedServiceOrder, world } from '@/lib/testing/orderPipelineWorld'
 
 // The admin "Reintentar" button, through the real route and the real pipeline,
 // against an in-memory database (see lib/testing/orderPipelineWorld.ts).
@@ -15,18 +15,19 @@ vi.mock('@/lib/efactura/emit', async () => (await import('@/lib/testing/orderPip
 
 import { POST } from './route'
 
-const retry = () =>
+const act = (action: string) =>
   POST(
     new NextRequest('https://mimosa.example/api/admin/orders/o1', {
       method: 'POST',
-      body: JSON.stringify({ action: 'retry' }),
+      body: JSON.stringify({ action }),
     }),
     { params: Promise.resolve({ id: 'o1' }) }
   )
+const retry = () => act('retry')
 const order = () => world.tables.orders[0]
 
 beforeEach(() => {
-  world.calls = []
+  resetWorld()
   vi.stubGlobal('fetch', bookRoute)
 })
 afterEach(() => vi.unstubAllGlobals())
@@ -56,5 +57,23 @@ describe('POST /api/admin/orders/[id] with action "retry"', () => {
     expect((await res.json()).ok).toBe(true)
     expect(world.calls).toContain('giftcard:issue MO-0004AB-G1')
     expect(order().status).toBe('fulfilled')
+  })
+})
+
+describe('POST /api/admin/orders/[id] with action "capture"', () => {
+  it('captures a hold whose capture had failed, then posts the sale', async () => {
+    seedServiceOrder(
+      { status: 'booked', booked_at: '2026-12-02T20:31:00.000Z', failure_code: 'capture_failed' },
+      { status: 'failed', tilopay_tpt: '6590905' }
+    )
+
+    const res = await act('capture')
+
+    expect(res.status).toBe(200)
+    expect((await res.json()).ok).toBe(true)
+    // Captured once, by the action: the pipeline does not capture it again.
+    expect(world.calls).toEqual(['tilopay:capture', 'mindbody:preflight', 'invoice', 'mindbody:sale'])
+    expect(world.tables.order_payments[0].status).toBe('captured')
+    expect(order()).toMatchObject({ status: 'fulfilled', mindbody_sale_id: 9001 })
   })
 })

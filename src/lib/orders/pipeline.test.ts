@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
-import { bookRoute, seedGiftCardOrder, seedServiceOrder, world } from '@/lib/testing/orderPipelineWorld'
+import { bookRoute, resetWorld, seedGiftCardOrder, seedServiceOrder, world } from '@/lib/testing/orderPipelineWorld'
 
 // The real pipeline against an in-memory database. Only what leaves the
 // process is replaced: see lib/testing/orderPipelineWorld.ts.
@@ -18,7 +18,7 @@ const run = () => runPaidOrderPipeline('o1', 'https://mimosa.example')
 const order = () => world.tables.orders[0]
 
 beforeEach(() => {
-  world.calls = []
+  resetWorld()
   vi.stubGlobal('fetch', bookRoute)
 })
 afterEach(() => vi.unstubAllGlobals())
@@ -100,6 +100,77 @@ describe('runPaidOrderPipeline on a paid order', () => {
     expect(order()).toMatchObject({ status: 'fulfilled', mindbody_sale_id: 9001 })
     expect(order().booked_at).toBeTruthy()
     expect(order().captured_at).toBeTruthy()
+  })
+})
+
+describe('runPaidOrderPipeline and the money on the card', () => {
+  const card = () => world.tables.order_payments[0]
+  // Booked, and the capture of the hold did not go through.
+  const captureFailedOrder = () =>
+    seedServiceOrder(
+      { status: 'booked', booked_at: '2026-12-02T20:31:00.000Z', failure_code: 'capture_failed' },
+      { status: 'failed', tilopay_tpt: '6590905' }
+    )
+
+  it('does not post the sale of a booked order while its capture still fails', async () => {
+    captureFailedOrder()
+    world.tilopayRefuses = true
+
+    const outcome = await run()
+
+    expect(world.calls).toEqual(['tilopay:capture'])
+    expect(order()).toMatchObject({ status: 'booked', failure_code: 'capture_failed', captured_at: null, mindbody_sale_id: null })
+    expect(card().status).toBe('failed')
+    expect(outcome).toEqual({ ok: false, reason: 'capture_failed' })
+  })
+
+  it('captures before it posts when a failed capture is run again and now goes through', async () => {
+    captureFailedOrder()
+
+    expect(await run()).toEqual({ ok: true })
+
+    expect(world.calls).toEqual(['tilopay:capture', 'mindbody:preflight', 'invoice', 'mindbody:sale'])
+    expect(card().status).toBe('captured')
+    expect(order()).toMatchObject({ status: 'fulfilled', failure_code: null, mindbody_sale_id: 9001 })
+  })
+
+  it('captures the hold of an order that was claimed just before the process died (card row still pending)', async () => {
+    seedServiceOrder({ status: 'authorized' }, { status: 'pending' })
+
+    expect(await run()).toEqual({ ok: true })
+
+    expect(world.calls).toEqual(['book', 'tilopay:capture', 'mindbody:preflight', 'invoice', 'mindbody:sale'])
+    expect(card().status).toBe('captured')
+    expect(order().status).toBe('fulfilled')
+  })
+
+  it.each(['voided', 'refunded'])('does not book or post an order whose card row is %s', async (status) => {
+    seedServiceOrder({ status: 'authorized' }, { status })
+
+    const outcome = await run()
+
+    expect(world.calls).toEqual([])
+    expect(order()).toMatchObject({ status: 'authorized', booked_at: null, captured_at: null })
+    expect(outcome).toEqual({ ok: false, reason: 'not_paid' })
+  })
+
+  it('does not issue the gift card of an order whose charge was refunded', async () => {
+    seedGiftCardOrder({ status: 'captured', captured_at: '2026-12-02T20:31:00.000Z' }, { status: 'refunded' })
+
+    const outcome = await run()
+
+    expect(world.calls).toEqual([])
+    expect(world.tables.gc_orders).toEqual([])
+    expect(outcome).toEqual({ ok: false, reason: 'not_paid' })
+  })
+
+  it('still issues a gift card charged at once, when the process died before the card row was updated', async () => {
+    seedGiftCardOrder({ status: 'captured', captured_at: '2026-12-02T20:31:00.000Z' }, { status: 'pending' })
+
+    expect(await run()).toEqual({ ok: true })
+
+    expect(world.calls).toEqual(['invoice', 'giftcard:issue MO-0004AB-G1', 'receipt'])
+    expect(order().status).toBe('fulfilled')
   })
 })
 
