@@ -290,13 +290,15 @@ export function GiftShopClient({ locale }: { locale: string }) {
                       )}
                       <p className="font-semibold text-dark text-sm mt-1">{name(i)}</p>
                       {i.sale_amount_cents && i.promo?.kind === 'bonus' ? (
-                        // "Paga 100, recibe 120": the price leads, the extra value is the offer.
-                        <p className="flex flex-wrap items-baseline gap-x-1.5">
-                          <span className="text-gold-600 font-bold text-lg">{money(i.sale_amount_cents)}</span>
-                          <span className="rounded-full bg-rose-100 text-rose-800 text-[11px] font-semibold px-2 py-0.5">
-                            +{i.promo.percent}%
+                        // "Compra 100, recibe 120", in dollars like the campaign artwork: no percentage.
+                        <p className="mt-0.5 flex flex-wrap items-center gap-x-2 gap-y-1">
+                          <span className="text-gold-600 font-bold text-lg leading-none">
+                            <span className="mr-1 text-[11px] font-semibold uppercase tracking-wide text-warm-gray">{t('buys')}</span>
+                            {money(i.sale_amount_cents)}
                           </span>
-                          <span className="basis-full text-xs text-dark">{t('receives', { amount: money(i.amount_cents) })}</span>
+                          <span className="rounded-full bg-rose-100 text-rose-800 text-xs font-semibold px-2.5 py-0.5">
+                            {t('receives', { amount: money(i.amount_cents) })}
+                          </span>
                         </p>
                       ) : i.sale_amount_cents ? (
                         <p className="flex flex-wrap items-baseline gap-x-1.5">

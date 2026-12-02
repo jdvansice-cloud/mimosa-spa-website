@@ -235,6 +235,7 @@
   "giftShop": {
     "youPay": "You pay",
     "value": "Value",
+    "buys": "Buy",
     "receives": "Get {amount}",
     "title": "Gift Cards",
     "subtitle": "Gift a Mimosa experience in 3 steps: choose, personalize and pay by card. Delivered by email or WhatsApp.",
