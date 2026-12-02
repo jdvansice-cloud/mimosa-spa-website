@@ -363,7 +363,7 @@ export default function AdminPedidosPage() {
           mobileCard={mobileCard}
           loading={loading}
           error={error}
-          empty="No hay pedidos todavía."
+          empty={onlyAttention ? 'Ningún pedido necesita atención.' : 'No hay pedidos todavía.'}
         />
       </div>
     </AdminPage>
