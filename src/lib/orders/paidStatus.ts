@@ -115,6 +115,48 @@ export function captureUnconfirmed(o: AttentionOrder & { captured_at?: string | 
   return (o.payments ?? []).some((p) => p.kind === 'tilopay' && HOLD_OPEN_STATUSES.includes(p.status))
 }
 
+// ---- What the admin money actions (api/admin/orders/[id]) may be asked ----
+// The buttons are drawn from a list that can be minutes old, and the route
+// answers whatever an admin session sends, so each action reads the order as
+// it is now and asks nothing of Tilopay unless the money is where it expects.
+
+const cardRow = (o: AttentionOrder) => (o.payments ?? []).find((p) => p.kind === 'tilopay')
+
+/** Card rows that say the money is gone: the hold was released, or the charge was returned. */
+const MONEY_GONE: readonly string[] = ['voided', 'refunded']
+
+/** Statuses an order only has once its card was charged. */
+const CHARGED: readonly OrderStatus[] = ['captured', 'posted', 'invoiced', 'fulfilled']
+
+/**
+ * `capture`: a claimed payment whose hold was neither released nor refunded.
+ * Never a declined, cancelled or refunded order: capturing there charges a
+ * card for an order that has no booking.
+ */
+export function hasPaymentToCapture(o: AttentionOrder): boolean {
+  const row = cardRow(o)
+  return isPaymentClaimed(o.status) && !!row && !MONEY_GONE.includes(row.status)
+}
+
+/**
+ * `void`: a hold that may still be on the card and was never turned into a
+ * charge. An order waiting for its booking or its capture, or a lost slot
+ * whose hold was not released. Never an order that was charged (that needs a
+ * refund), nor one where nothing is held (a declined card leaves the same
+ * `failed` card row).
+ */
+export function hasHoldToRelease(o: AttentionOrder & { captured_at?: string | null }): boolean {
+  const row = cardRow(o)
+  if (o.captured_at || !row || !HOLD_OPEN_STATUSES.includes(row.status)) return false
+  return o.status === 'authorized' || o.status === 'booked' || holdNotReleased(o)
+}
+
+/** `refund`: a charge that was taken and not yet returned. */
+export function hasChargeToRefund(o: AttentionOrder): boolean {
+  const row = cardRow(o)
+  return isOneOf(CHARGED, o.status) && !!row && !MONEY_GONE.includes(row.status)
+}
+
 /** Paid, and the paid-order pipeline has something left to do for it. */
 function hasPipelineWorkLeft(o: OrderState): boolean {
   if (isOneOf(IN_FLIGHT, o.status)) return true
