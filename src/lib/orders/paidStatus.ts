@@ -10,13 +10,17 @@ import type { OrderStatus } from './types'
  * cancelled, refunded) has no money behind it, whatever its failure_code says:
  * a declined card leaves `totals_verified` + `auth_declined`.
  *
- * `invoiced` and `fulfilled` belong here: running such an order again only
- * finishes what is left (the invoice, the receipt) and repeats nothing.
+ * `fulfilled` belongs here too: running a finished order again only completes
+ * what is left (the invoice, the receipt) and repeats nothing.
  */
 const PAYMENT_CLAIMED: readonly OrderStatus[] = ['authorized', 'booked', 'captured', 'posted', 'invoiced', 'fulfilled']
 
-/** Paid, and stopped before the work was done. */
-const IN_FLIGHT: readonly OrderStatus[] = ['authorized', 'booked', 'captured']
+/**
+ * Paid and not finished: every claimed status short of `fulfilled`. `posted`
+ * and `invoiced` are steps on the way, not places an order rests; one that
+ * stays there had its run cut short.
+ */
+const IN_FLIGHT: readonly OrderStatus[] = ['authorized', 'booked', 'captured', 'posted', 'invoiced']
 
 const isOneOf = (list: readonly OrderStatus[], status: string | null | undefined): boolean =>
   (list as readonly string[]).includes(status ?? '')
@@ -26,10 +30,21 @@ export function isPaymentClaimed(status: string | null | undefined): boolean {
 }
 
 /**
+ * What the admin list counts as "necesitan atención": a recorded failure, or a
+ * paid order that is not finished.
+ */
+export function needsAttention(o: { status: string; failure_code: string | null }): boolean {
+  return !!o.failure_code || isOneOf(IN_FLIGHT, o.status)
+}
+
+/** The same rule as a PostgREST `or` filter, for the list's "solo los que necesitan atención". */
+export const ATTENTION_FILTER = `failure_code.not.is.null,status.in.(${IN_FLIGHT.join(',')})`
+
+/**
  * Whether the admin list offers "Reintentar". The button runs the paid-order
  * pipeline again, so it needs a claimed payment and something left to do: a
  * recorded failure, or an order stopped part-way.
  */
 export function canRetryOrder(o: { status: string; failure_code: string | null }): boolean {
-  return isPaymentClaimed(o.status) && (!!o.failure_code || isOneOf(IN_FLIGHT, o.status))
+  return isPaymentClaimed(o.status) && needsAttention(o)
 }

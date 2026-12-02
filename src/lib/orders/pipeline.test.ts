@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
-import { bookRoute, resetWorld, seedGiftCardOrder, seedServiceOrder, world } from '@/lib/testing/orderPipelineWorld'
+import { bookRoute, resetWorld, seedGiftCardOrder, seedMixedOrder, seedServiceOrder, world } from '@/lib/testing/orderPipelineWorld'
 
 // The real pipeline against an in-memory database. Only what leaves the
 // process is replaced: see lib/testing/orderPipelineWorld.ts.
@@ -118,6 +118,22 @@ describe('runPaidOrderPipeline on an order the cron picks up again', () => {
     // Charged once already: nothing is booked or captured again.
     expect(world.calls).toEqual(['mindbody:preflight', 'invoice', 'mindbody:sale'])
     expect(order()).toMatchObject({ status: 'fulfilled', failure_code: null, mindbody_sale_id: 9001, posting_attempts: 2 })
+  })
+
+  it('issues the gift card of a posted order whose run died right after the sale, and posts nothing twice', async () => {
+    seedMixedOrder(
+      {
+        status: 'posted', booked_at: '2026-12-02T20:31:00.000Z', captured_at: '2026-12-02T20:31:05.000Z',
+        mindbody_sale_id: 9001, posting_attempts: 1,
+      },
+      { status: 'captured', tilopay_tpt: '6590905' }
+    )
+
+    expect(await run()).toEqual({ ok: true })
+
+    expect(world.calls).toEqual(['invoice', 'giftcard:issue MO-0004AB-G1', 'receipt'])
+    expect(world.tables.gc_orders).toHaveLength(1)
+    expect(order()).toMatchObject({ status: 'fulfilled', mindbody_sale_id: 9001, posting_attempts: 1 })
   })
 })
 

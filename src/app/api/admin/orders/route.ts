@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { getGiftCardAdminContext } from '@/lib/giftcards/auth'
 import { ordersAdminClient } from '@/lib/orders/pipeline'
+import { ATTENTION_FILTER } from '@/lib/orders/paidStatus'
 
 // GET /api/admin/orders — unified checkout orders (services + gift cards).
 export async function GET(request: NextRequest) {
@@ -20,8 +21,8 @@ export async function GET(request: NextRequest) {
     .limit(limit)
 
   if (status) query = query.eq('status', status)
-  // "Needs attention": any failure, or stuck in-flight (paid but not finished).
-  if (attention) query = query.or('failure_code.not.is.null,status.in.(authorized,booked,captured)')
+  // "Needs attention": any failure, or paid but not finished (lib/orders/paidStatus.ts).
+  if (attention) query = query.or(ATTENTION_FILTER)
 
   const { data, error } = await query
   if (error) return NextResponse.json({ error: error.message }, { status: 500 })

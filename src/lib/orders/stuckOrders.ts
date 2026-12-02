@@ -16,7 +16,14 @@ export interface StuckOrder {
  *  - posted or invoiced, not fulfilled, posting_failed: the sale could not be
  *    posted, or it is in Mindbody and the gift-card hand-off then failed;
  *  - invoiced, not fulfilled, no sale in Mindbody: the run died between the
- *    invoice and the sale, so no failure was recorded.
+ *    invoice and the sale, so no failure was recorded;
+ *  - posted or invoiced, not fulfilled, sale in Mindbody: the run died after
+ *    the sale, before the gift cards or the final `fulfilled`. Nothing is
+ *    posted twice: with a sale number the poster does not post again.
+ *
+ * Left out on purpose: posted, no sale number, no failure. Running it again
+ * could post the sale a second time, so the admin list shows it and a person
+ * decides.
  *
  * `invoiced` is not a finished state. The pipeline's invoice step moves a
  * captured order there BEFORE its sale is posted, and the invoicing cron does
@@ -27,6 +34,7 @@ export const STUCK_ORDERS_FILTER = [
   'status.in.(authorized,booked,captured)',
   'and(status.in.(posted,invoiced),fulfilled_at.is.null,failure_code.eq.posting_failed)',
   'and(status.eq.invoiced,fulfilled_at.is.null,mindbody_sale_id.is.null)',
+  'and(status.in.(posted,invoiced),fulfilled_at.is.null,mindbody_sale_id.not.is.null)',
 ].join(',')
 
 /**

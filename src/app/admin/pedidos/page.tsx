@@ -4,7 +4,7 @@ import { useCallback, useEffect, useState } from 'react'
 import { AlertTriangle, Loader2, RefreshCw, ShoppingBag } from 'lucide-react'
 import { AdminPage } from '@/components/admin/AdminPage'
 import { AdminTable, CardField, StatusPill, type AdminColumn } from '@/components/admin/AdminTable'
-import { canRetryOrder } from '@/lib/orders/paidStatus'
+import { canRetryOrder, needsAttention } from '@/lib/orders/paidStatus'
 
 interface OrderItem {
   item_type: string
@@ -62,7 +62,7 @@ const STATUS: Record<string, { label: string; tone: Tone }> = {
   booked: { label: 'Reservada', tone: 'amber' },
   captured: { label: 'Cobrada', tone: 'amber' },
   posted: { label: 'En Mindbody', tone: 'amber' },
-  invoiced: { label: 'Facturada', tone: 'green' },
+  invoiced: { label: 'Facturada', tone: 'amber' },
   fulfilled: { label: 'Completada', tone: 'green' },
   expired: { label: 'Expirada', tone: 'gray' },
   cancelled: { label: 'Cancelada', tone: 'red' },
@@ -132,9 +132,7 @@ export default function AdminPedidosPage() {
     }
   }
 
-  const attentionCount = orders.filter(
-    o => o.failure_code || ['authorized', 'booked', 'captured'].includes(o.status)
-  ).length
+  const attentionCount = orders.filter(needsAttention).length
 
   const posRefundPending = (o: OrderRow) => o.pos_refund_required && !o.pos_refund_done_at
 
