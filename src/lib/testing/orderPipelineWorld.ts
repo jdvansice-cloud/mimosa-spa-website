@@ -23,7 +23,16 @@ export const world = {
   tilopayUnanswered: null as null | 'not_sent' | 'no_answer',
   /** The invoice cannot be issued (it still records the call). */
   invoiceFails: false,
+  /**
+   * Sales already in Mindbody. `SaleDateTime` is the spa's local time with no
+   * zone, the way Mindbody keeps it: '2026-12-02T19:30:07' is 7:30 pm in Panama.
+   */
+  mindbodySales: [] as MindbodySale[],
+  /** Every `startSaleDateTime` the sales were asked for. */
+  salesLookups: [] as string[],
 }
+
+type MindbodySale = { Id: number; SaleDateTime: string; ClientId: string; Payments: Array<{ Amount: number }> }
 
 /** Call in beforeEach: forgets the recorded calls and the switches above (seeding replaces the tables). */
 export function resetWorld(): void {
@@ -31,6 +40,8 @@ export function resetWorld(): void {
   world.tilopayRefuses = false
   world.tilopayUnanswered = null
   world.invoiceFails = false
+  world.mindbodySales = []
+  world.salesLookups = []
 }
 
 const serviceTotalCents = () =>
@@ -49,7 +60,12 @@ export const mindbodyModule = {
     return cart.test ? { GrandTotal: serviceTotalCents() / 100 } : { SaleId: 9001 }
   },
   getGiftCardBalance: async () => null,
-  getRecentSales: async () => [],
+  // Like Mindbody, reads the start as local time: both sides are local ISO
+  // strings with no zone, which compare as text.
+  getRecentSales: async ({ startSaleDateTime }: { startSaleDateTime: string }) => {
+    world.salesLookups.push(startSaleDateTime)
+    return world.mindbodySales.filter((sale) => sale.SaleDateTime >= startSaleDateTime)
+  },
 }
 
 const tilopayCall = (name: string) => async () => {

@@ -141,6 +141,51 @@ describe('runPaidOrderPipeline on an order the cron picks up again', () => {
   })
 })
 
+// Posting a sale to Mindbody has no deduplication, so before a second attempt
+// the pipeline looks for a sale the first one may have left: same client, same
+// total, made since the day the card was charged. Mindbody keeps its sales in
+// the spa's local time and the order's dates are UTC: from 7 pm in Panama the
+// UTC date is already tomorrow.
+describe('runPaidOrderPipeline when the first attempt may have posted the sale', () => {
+  const seedSecondAttempt = (capturedAt: string) =>
+    seedServiceOrder(
+      { status: 'invoiced', booked_at: capturedAt, captured_at: capturedAt, failure_code: 'posting_failed', posting_attempts: 1 },
+      { status: 'captured', tilopay_tpt: '6590905' }
+    )
+  const saleAt = (localTime: string) => ({ Id: 7777, SaleDateTime: localTime, ClientId: '100', Payments: [{ Amount: 100 }] })
+
+  it('finds the sale of an order charged in the afternoon and does not post it again', async () => {
+    seedSecondAttempt('2026-12-02T20:31:05.000Z') // 3:31 pm in Panama
+    world.mindbodySales = [saleAt('2026-12-02T15:31:12')]
+
+    expect(await run()).toEqual({ ok: true })
+
+    expect(world.calls).not.toContain('mindbody:sale')
+    expect(order()).toMatchObject({ status: 'fulfilled', mindbody_sale_id: 7777, posting_attempts: 1 })
+  })
+
+  it('finds the sale of an order charged in the evening, when the UTC date is already the next day', async () => {
+    seedSecondAttempt('2026-12-03T00:30:00.000Z') // 7:30 pm on December 2 in Panama
+    world.mindbodySales = [saleAt('2026-12-02T19:30:07')]
+
+    expect(await run()).toEqual({ ok: true })
+
+    expect(world.salesLookups).toEqual(['2026-12-02'])
+    expect(world.calls).not.toContain('mindbody:sale')
+    expect(order()).toMatchObject({ status: 'fulfilled', mindbody_sale_id: 7777, posting_attempts: 1 })
+  })
+
+  it('posts the sale when Mindbody has none for this client and total', async () => {
+    seedSecondAttempt('2026-12-03T00:30:00.000Z')
+    world.mindbodySales = [{ ...saleAt('2026-12-02T19:30:07'), ClientId: '200' }]
+
+    expect(await run()).toEqual({ ok: true })
+
+    expect(world.calls).toContain('mindbody:sale')
+    expect(order()).toMatchObject({ status: 'fulfilled', mindbody_sale_id: 9001, posting_attempts: 2 })
+  })
+})
+
 describe('runPaidOrderPipeline and a failure left by an earlier attempt', () => {
   const paidAt = { booked_at: '2026-12-02T20:31:00.000Z', captured_at: '2026-12-02T20:31:05.000Z' }
   const firstAttempt = {
