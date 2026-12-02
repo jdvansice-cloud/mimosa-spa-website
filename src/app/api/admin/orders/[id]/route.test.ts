@@ -142,6 +142,54 @@ describe('POST /api/admin/orders/[id] with action "void"', () => {
   })
 })
 
+// Tilopay could not be asked, or did not answer: the admin is told which, in
+// place of "Tilopay rechazó", because the second may have moved the money.
+describe('POST /api/admin/orders/[id] when there is no answer from Tilopay', () => {
+  const seedCaptureFailed = () =>
+    seedServiceOrder(
+      { status: 'booked', booked_at: '2026-12-02T20:31:00.000Z', failure_code: 'capture_failed' },
+      { status: 'failed', tilopay_tpt: '6590905' }
+    )
+
+  it('says that Tilopay could not be reached and that nothing was changed', async () => {
+    seedCaptureFailed()
+    world.tilopayUnanswered = 'not_sent'
+
+    const res = await act('capture')
+
+    expect(res.status).toBe(502)
+    expect((await res.json()).error).toMatch(/No se pudo conectar con Tilopay.*No se hizo ningún cambio/)
+    expect(order()).toMatchObject({ status: 'booked', failure_code: 'capture_failed', captured_at: null })
+  })
+
+  it('says to check Tilopay first when the capture was sent and no answer came back', async () => {
+    seedCaptureFailed()
+    world.tilopayUnanswered = 'no_answer'
+
+    const res = await act('capture')
+
+    expect(res.status).toBe(502)
+    expect((await res.json()).error).toMatch(/Tilopay no respondió.*revisa la transacción en Tilopay/)
+    expect(order()).toMatchObject({ status: 'booked', failure_code: 'capture_failed', captured_at: null })
+  })
+
+  it('does not mark an order refunded when the refund got no answer', async () => {
+    seedServiceOrder(
+      { status: 'fulfilled', captured_at: '2026-12-02T20:31:05.000Z', mindbody_sale_id: 9001 },
+      { status: 'captured', tilopay_tpt: '6590905' }
+    )
+    world.tilopayUnanswered = 'no_answer'
+
+    const res = await act('refund')
+
+    expect(res.status).toBe(502)
+    expect((await res.json()).error).toMatch(/Tilopay no respondió.*revisa la transacción en Tilopay/)
+    expect(world.calls).toEqual(['tilopay:refund'])
+    expect(world.tables.order_payments[0].status).toBe('captured')
+    expect(order().status).toBe('fulfilled')
+  })
+})
+
 describe('POST /api/admin/orders/[id] with action "refund"', () => {
   const seedFinished = () =>
     seedServiceOrder(

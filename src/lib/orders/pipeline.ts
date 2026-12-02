@@ -226,6 +226,32 @@ export async function runPaidOrderPipeline(
   }
   if (tp && needsCapture) {
     const cap = await captureTilopayPayment(loaded.order.order_number, tp.amount_cents)
+    if (!cap.ok && cap.unanswered === 'not_sent') {
+      // Tilopay could not be reached and nothing was asked of it: the hold is
+      // as it was, so asking again is safe. The reason is noted on the order
+      // WITHOUT a failure code, on purpose: the cron leaves `capture_failed`
+      // to a person, and this order it should simply run again. A later
+      // capture clears the note.
+      await setOrder(supabase, orderId, {
+        failure_detail: (
+          'Tilopay could not be reached to capture the hold; nothing was asked of it. ' +
+          `It is tried again automatically: ${JSON.stringify(cap.raw)}`
+        ).slice(0, 500),
+      })
+      return { ok: false, reason: 'capture_failed' }
+    }
+    if (!cap.ok && cap.unanswered === 'no_answer') {
+      // Sent, and no answer came back: the card may have been charged. Never
+      // sent again blind (Tilopay does not deduplicate), so this stops for a
+      // person like any failed capture. The card row is left as it is:
+      // nothing says the capture failed.
+      await fail(
+        supabase, orderId, 'capture_failed',
+        'No answer from Tilopay to the capture, which may have gone through. ' +
+        `Check the transaction in Tilopay before capturing again: ${JSON.stringify(cap.raw)}`
+      )
+      return { ok: false, reason: 'capture_failed' }
+    }
     if (!cap.ok) {
       await supabase.from('order_payments')
         .update({ status: 'failed', updated_at: nowIso() }).eq('id', tp.id)

@@ -15,6 +15,12 @@ export const world = {
   calls: [] as string[],
   /** Tilopay answers "no" to a capture, void or refund (it still records the call). */
   tilopayRefuses: false,
+  /**
+   * There is no answer from Tilopay to a capture, void or refund: 'not_sent'
+   * (it could not be reached, nothing was asked) or 'no_answer' (the request
+   * went out and nothing came back).
+   */
+  tilopayUnanswered: null as null | 'not_sent' | 'no_answer',
   /** The invoice cannot be issued (it still records the call). */
   invoiceFails: false,
 }
@@ -23,6 +29,7 @@ export const world = {
 export function resetWorld(): void {
   world.calls = []
   world.tilopayRefuses = false
+  world.tilopayUnanswered = null
   world.invoiceFails = false
 }
 
@@ -47,6 +54,9 @@ export const mindbodyModule = {
 
 const tilopayCall = (name: string) => async () => {
   world.calls.push(`tilopay:${name}`)
+  if (world.tilopayUnanswered) {
+    return { ok: false, raw: { error: 'socket hang up' }, unanswered: world.tilopayUnanswered }
+  }
   return { ok: !world.tilopayRefuses, raw: {} }
 }
 export const tilopayModule = {

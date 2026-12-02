@@ -16,6 +16,7 @@ import { runPaidOrderPipeline } from './pipeline'
 import { recoverOrderPayment, type RecoveryServices } from './paymentRecovery'
 import { fakeSupabase } from '@/lib/testing/fakeSupabase'
 import { holdNotReleased } from './paidStatus'
+import { stuckOrders } from './stuckOrders'
 
 const run = () => runPaidOrderPipeline('o1', 'https://mimosa.example')
 const order = () => world.tables.orders[0]
@@ -364,6 +365,59 @@ describe('runPaidOrderPipeline when the time was taken while the customer paid',
     expect(world.calls).toEqual(['book', 'tilopay:void'])
     expect(card().status).toBe('voided')
     expect(holdNotReleased(listedOrder())).toBe(false)
+  })
+})
+
+describe('runPaidOrderPipeline when there is no answer from Tilopay to the capture', () => {
+  const card = () => world.tables.order_payments[0]
+  const authorizedOrder = () =>
+    seedServiceOrder({ status: 'authorized' }, { status: 'authorized', tilopay_tpt: '6590905' })
+  /** The orders the cron would run again, were nothing to touch them from now on. */
+  const cronWouldResume = async () =>
+    (await stuckOrders(fakeSupabase(world.tables) as never, '2999-01-01T00:00:00.000Z'))
+      .filter((o) => o.failure_code !== 'capture_failed')
+      .map((o) => o.id)
+
+  it('keeps the booking, notes why, and leaves the order to the cron when Tilopay could not be reached', async () => {
+    authorizedOrder()
+    world.tilopayUnanswered = 'not_sent'
+
+    expect(await run()).toEqual({ ok: false, reason: 'capture_failed' })
+
+    expect(world.calls).toEqual(['book', 'tilopay:capture'])
+    expect(order()).toMatchObject({ status: 'booked', captured_at: null, mindbody_sale_id: null })
+    expect(order().failure_detail).toMatch(/could not be reached/)
+    // Nothing was asked of Tilopay, so the hold is as it was and asking again
+    // is safe. No `capture_failed`: the cron leaves that one to a person.
+    expect(card().status).toBe('authorized')
+    expect(await cronWouldResume()).toEqual(['o1'])
+  })
+
+  it('captures on the next run and clears the note', async () => {
+    authorizedOrder()
+    world.tilopayUnanswered = 'not_sent'
+    await run()
+    world.tilopayUnanswered = null
+    world.calls = []
+
+    expect(await run()).toEqual({ ok: true })
+
+    expect(world.calls).toEqual(['tilopay:capture', 'mindbody:preflight', 'invoice', 'mindbody:sale'])
+    expect(order()).toMatchObject({ status: 'fulfilled', failure_code: null, failure_detail: null })
+  })
+
+  it('stops for a person when the capture was sent and no answer came back: Tilopay may have charged', async () => {
+    authorizedOrder()
+    world.tilopayUnanswered = 'no_answer'
+
+    expect(await run()).toEqual({ ok: false, reason: 'capture_failed' })
+
+    expect(world.calls).toEqual(['book', 'tilopay:capture'])
+    expect(order()).toMatchObject({ status: 'booked', failure_code: 'capture_failed', captured_at: null, mindbody_sale_id: null })
+    expect(order().failure_detail).toMatch(/may have gone through/)
+    // Not known to have failed, so the card row is not marked "failed".
+    expect(card().status).toBe('authorized')
+    expect(await cronWouldResume()).toEqual([])
   })
 })
 

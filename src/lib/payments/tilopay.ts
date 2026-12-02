@@ -214,39 +214,78 @@ export function readTilopayModification(body: unknown): TilopayModificationVerdi
 
 const MODIFICATION_NAME = { 1: 'capture', 2: 'refund', 3: 'reversal' } as const
 
+export interface TilopayModificationResult {
+  /** Tilopay approved the change. */
+  ok: boolean
+  /** Tilopay's answer. When there was none, `{ error }` with the reason. */
+  raw: unknown
+  /**
+   * Set when there was no answer from Tilopay to read:
+   *  - 'not_sent': nothing was asked of it (no credentials, or the login did
+   *    not go through). Nothing changed, and asking again is safe.
+   *  - 'no_answer': the request went out and no answer came back. Tilopay may
+   *    have done it, and it does not deduplicate: its guidance (reintentos
+   *    seguros) is to look the order up before sending anything again.
+   */
+  unanswered?: 'not_sent' | 'no_answer'
+}
+
+const why = (e: unknown): string => (e instanceof Error ? e.message : String(e))
+
+/**
+ * Never throws. These calls move money, so the caller always gets a result
+ * to deal with; an exception here used to leave the order with no trace of
+ * what happened, and to be retried blind.
+ */
 async function processModification(
   orderNumber: string,
   amountCents: number,
   type: 1 | 2 | 3
-): Promise<{ ok: boolean; raw: unknown }> {
-  const c = creds()
-  if (!c) throw new Error('Tilopay not configured')
-  const token = await tilopayLogin()
+): Promise<TilopayModificationResult> {
+  const what = `${MODIFICATION_NAME[type]} of ${orderNumber}`
 
-  const res = await fetch(`${TILOPAY_BASE}processModification`, {
-    method: 'POST',
-    headers: {
-      'Content-Type': 'application/json',
-      Authorization: `Bearer ${token}`,
-    },
-    body: JSON.stringify({
-      orderNumber,
-      key: c.key,
-      amount: (amountCents / 100).toFixed(2),
-      type,
-      hashVersion: 'V2',
-    }),
-  })
+  let key: string
+  let token: string
+  try {
+    const c = creds()
+    if (!c) throw new Error('Tilopay not configured')
+    key = c.key
+    token = await tilopayLogin()
+  } catch (e) {
+    console.error(`Tilopay could not be asked for the ${what}; nothing was sent:`, why(e))
+    return { ok: false, raw: { error: why(e) }, unanswered: 'not_sent' }
+  }
+
+  let res: Response
+  try {
+    res = await fetch(`${TILOPAY_BASE}processModification`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${token}`,
+      },
+      body: JSON.stringify({
+        orderNumber,
+        key,
+        amount: (amountCents / 100).toFixed(2),
+        type,
+        hashVersion: 'V2',
+      }),
+    })
+  } catch (e) {
+    console.error(`No answer from Tilopay to the ${what}; it may have been done:`, why(e))
+    return { ok: false, raw: { error: why(e) }, unanswered: 'no_answer' }
+  }
   const raw = await res.json().catch(() => null)
   const verdict = readTilopayModification(raw)
   const ok = res.ok && verdict !== 'rejected'
   // Only Tilopay's answer is logged, never the request (it carries the key).
   const answer = (JSON.stringify(raw) ?? '').slice(0, 400)
   if (!ok) {
-    console.error(`Tilopay did not approve the ${MODIFICATION_NAME[type]} of ${orderNumber} (HTTP ${res.status}):`, answer)
+    console.error(`Tilopay did not approve the ${what} (HTTP ${res.status}):`, answer)
   } else if (verdict === 'unrecognized') {
     console.warn(
-      `Tilopay answered the ${MODIFICATION_NAME[type]} of ${orderNumber} in a shape that is not the documented one; ` +
+      `Tilopay answered the ${what} in a shape that is not the documented one; ` +
       `read as done from HTTP ${res.status}:`,
       answer
     )
