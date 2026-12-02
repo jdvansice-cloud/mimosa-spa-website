@@ -54,3 +54,36 @@ describe('gift card email to the recipient', () => {
     expect(html).toContain('Ver mi gift card')
   })
 })
+
+// Owner, 2026-12-02: with more than one card, the person must be able to tell
+// they are different cards and not the same one sent twice.
+describe('gift card email when the same person gets several cards', () => {
+  const first = gift({ position: { index: 1, total: 2 } })
+  const second = gift({ position: { index: 2, total: 2 } })
+
+  it('numbers the card in the subject, so two cards of the same name still differ', () => {
+    expect(first.subject).toBe('Juan David Vansice te envió un regalo de Mimosa Spa: Gift Card $100 (1 de 2) 🎁')
+    expect(second.subject).toBe('Juan David Vansice te envió un regalo de Mimosa Spa: Gift Card $100 (2 de 2) 🎁')
+    expect(gift({ locale: 'en', position: { index: 1, total: 2 } }).subject).toBe(
+      'Juan David Vansice sent you a Mimosa Spa gift: Gift Card $100 (1 of 2) 🎁'
+    )
+  })
+
+  it('says in the email that there are several cards and which one this is', () => {
+    expect(first.html).toContain('Gift card 1 de 2')
+    expect(first.html).toContain('Recibiste 2 gift cards. Esta es la 1 de 2;')
+    expect(first.html).toContain('cada una llega en su propio correo y tiene su propio código')
+    expect(second.html).toContain('Gift card 2 de 2')
+    const en = gift({ locale: 'en', position: { index: 2, total: 2 } }).html
+    expect(en).toContain('Gift card 2 of 2')
+    expect(en).toContain('You received 2 gift cards. This is 2 of 2;')
+    expect(en).toContain('each one arrives in its own email and has its own code')
+  })
+
+  it('says none of that for a single card', () => {
+    const one = gift()
+    expect(one.subject).not.toContain('(')
+    expect(one.html).not.toContain(' de 1')
+    expect(one.html).not.toContain('gift cards')
+  })
+})

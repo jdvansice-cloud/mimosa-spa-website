@@ -8,6 +8,7 @@ import { isBagChildOrderNumber } from '@/lib/orders/giftCardItems'
 import { deliveryPlan } from '@/lib/giftshop/deliveryPlan'
 import { expiryDate } from '@/lib/giftshop/validity'
 import { usdWhole } from '@/lib/money'
+import { recipientPosition } from '@/lib/giftshop/recipientPosition'
 import {
   purchaseGiftCard,
   searchClients,
@@ -444,6 +445,8 @@ export async function deliverOrder(
         itemName,
         message: order.gift_message,
         giftUrl,
+        // "1 de 2" when the same person gets several cards from this purchase.
+        position: bagChild ? await recipientPosition(supabase, order.order_number) : null,
       })
       const sentGift = await sendEmail({ to: order.recipient_email, ...mail, kind: 'gift' })
       giftOk = sentGift.ok
