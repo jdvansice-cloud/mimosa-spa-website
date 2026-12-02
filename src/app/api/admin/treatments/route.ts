@@ -5,6 +5,9 @@ import { requireAdmin } from '@/lib/auth/require-admin'
 import { revalidateTag } from 'next/cache'
 import { TREATMENTS_TAG } from '@/lib/treatments'
 
+// `expire: 0`: the next visit waits for the saved prices and visibility; 'max' would show the old menu once more.
+const refreshTreatments = () => revalidateTag(TREATMENTS_TAG, { expire: 0 })
+
 // Lazy-initialized Supabase client to avoid build-time errors
 let supabaseAdmin: SupabaseClient | null = null
 
@@ -82,7 +85,7 @@ export async function GET() {
         .in('mindbody_service_id', orphanedIds)
 
       if (!deleteError) {
-        revalidateTag(TREATMENTS_TAG, 'max')
+        refreshTreatments()
       }
       if (deleteError) {
         console.error('Error deleting orphaned settings:', deleteError)
@@ -212,7 +215,7 @@ export async function POST(request: NextRequest) {
       )
     }
 
-    revalidateTag(TREATMENTS_TAG, 'max')
+    refreshTreatments()
     return NextResponse.json({ success: true, data })
   } catch (error) {
     console.error('Error updating treatments:', error)
@@ -286,7 +289,7 @@ export async function PATCH(request: NextRequest) {
       )
     }
 
-    revalidateTag(TREATMENTS_TAG, 'max')
+    refreshTreatments()
     return NextResponse.json({ success: true, data: result.data })
   } catch (error) {
     console.error('Error updating treatment:', error)

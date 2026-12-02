@@ -86,7 +86,7 @@ describe('POST /api/admin/site-images/upload', () => {
     const json = await res.json()
     expect(json.data).toEqual(db.rows[0])
     expect(json.url).toMatch(/site-images\/home_hero_\d+\.webp$/)
-    expect(revalidateTag).toHaveBeenCalledWith('site-images', 'max')
+    expect(revalidateTag).toHaveBeenCalledWith('site-images', { expire: 0 })
   })
 
   it('reports a failure when the database refuses the update', async () => {

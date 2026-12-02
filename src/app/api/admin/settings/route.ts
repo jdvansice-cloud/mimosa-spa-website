@@ -7,6 +7,9 @@ import { SETTINGS_TAG } from '@/lib/settings'
 const supabaseUrl = process.env.NEXT_PUBLIC_SUPABASE_URL!
 const supabaseServiceKey = process.env.SUPABASE_SERVICE_ROLE_KEY!
 
+// `expire: 0`: the next visit waits for the saved settings; 'max' would show the old ones once more.
+const refreshSettings = () => revalidateTag(SETTINGS_TAG, { expire: 0 })
+
 export interface SiteSettings {
   id?: string
   phone_costa_del_este: string
@@ -161,7 +164,7 @@ export async function PUT(request: NextRequest) {
       return NextResponse.json({ error: result.error.message }, { status: 500 })
     }
 
-    revalidateTag(SETTINGS_TAG, 'max')
+    refreshSettings()
     return NextResponse.json({ data: result.data })
   } catch (error) {
     console.error('Error in site settings API:', error)
