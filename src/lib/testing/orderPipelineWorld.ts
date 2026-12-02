@@ -77,6 +77,10 @@ export const efacturaModule = {
     world.calls.push('invoice')
     return { ok: true, skipped: true, reason: 'efactura no configurada' }
   },
+  emitCreditNoteForOrder: async () => {
+    world.calls.push('credit-note')
+    return { ok: true, skipped: true, reason: 'efactura no configurada' }
+  },
 }
 
 /** Stand-in for POST /api/mindbody/book, which the pipeline calls with fetch. */
