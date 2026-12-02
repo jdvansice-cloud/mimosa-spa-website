@@ -57,6 +57,9 @@ export function fakeSupabase(tables: FakeTables): SupabaseClient {
     let inserted: FakeRow[] | null = null
     let sort: { col: string; asc: boolean } | null = null
     let max: number | null = null
+    // select('id', { count: 'exact', head: true }): the number of rows, and no rows.
+    let counted = false
+    let headOnly = false
 
     const run = (): FakeRow[] => {
       if (inserted) return inserted.map((r) => ({ ...r }))
@@ -71,7 +74,11 @@ export function fakeSupabase(tables: FakeTables): SupabaseClient {
     }
 
     const q = {
-      select: () => q,
+      select: (_columns?: string, opts?: { count?: string; head?: boolean }) => {
+        if (opts?.count) counted = true
+        if (opts?.head) headOnly = true
+        return q
+      },
       // Rows are stored at once and get an id when they bring none.
       insert: (rows: FakeRow | FakeRow[]) => {
         const stored = (tables[table] ??= [])
@@ -108,8 +115,11 @@ export function fakeSupabase(tables: FakeTables): SupabaseClient {
         const rows = run()
         return { data: rows[0] ?? null, error: null }
       },
-      then: <T>(resolve: (v: { data: FakeRow[]; error: null }) => T, reject?: (e: unknown) => T) =>
-        Promise.resolve({ data: run(), error: null }).then(resolve, reject),
+      then: <T>(resolve: (v: { data: FakeRow[]; error: null; count?: number }) => T, reject?: (e: unknown) => T) => {
+        const rows = run()
+        const answer = { data: (headOnly ? null : rows) as FakeRow[], error: null, ...(counted ? { count: rows.length } : {}) }
+        return Promise.resolve(answer).then(resolve, reject)
+      },
     }
     return q
   }

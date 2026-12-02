@@ -21,7 +21,7 @@ export async function GET(request: NextRequest) {
     .limit(limit)
 
   if (status) query = query.eq('status', status)
-  // "Needs attention": any failure, or paid but not finished (lib/orders/paidStatus.ts).
+  // "Needs attention": paid and not done (lib/orders/paidStatus.ts). A declined card is not.
   if (attention) query = query.or(ATTENTION_FILTER)
 
   const { data, error } = await query

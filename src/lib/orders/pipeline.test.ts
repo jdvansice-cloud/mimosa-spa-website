@@ -137,6 +137,73 @@ describe('runPaidOrderPipeline on an order the cron picks up again', () => {
   })
 })
 
+describe('runPaidOrderPipeline and a failure left by an earlier attempt', () => {
+  const paidAt = { booked_at: '2026-12-02T20:31:00.000Z', captured_at: '2026-12-02T20:31:05.000Z' }
+  const firstAttempt = {
+    failure_code: 'posting_failed',
+    failure_detail: "gc child insert failed: Could not find the 'gift_treatment_names' column of 'gc_orders' in the schema cache",
+  }
+
+  it('no longer says "failed" on a gift-card order that finishes on a later attempt', async () => {
+    seedGiftCardOrder(
+      { status: 'captured', captured_at: paidAt.captured_at, ...firstAttempt },
+      { status: 'captured', tilopay_tpt: '6590904' }
+    )
+
+    expect(await run()).toEqual({ ok: true })
+
+    expect(world.tables.gc_orders[0]).toMatchObject({ order_number: 'MO-0004AB-G1', status: 'fulfilled' })
+    expect(order()).toMatchObject({ status: 'fulfilled', failure_code: null, failure_detail: null })
+  })
+
+  // What the database holds for an order finished before this fix: complete,
+  // and still carrying the first attempt's failure.
+  it('clears it from an order that is already finished, and issues nothing again', async () => {
+    seedGiftCardOrder(
+      { status: 'fulfilled', captured_at: paidAt.captured_at, ...firstAttempt },
+      { status: 'captured', tilopay_tpt: '6590904' }
+    )
+    world.tables.gc_orders = [{ id: 'g1', order_number: 'MO-0004AB-G1', status: 'fulfilled' }]
+
+    expect(await run()).toEqual({ ok: true })
+
+    expect(world.calls.filter((c) => c.startsWith('giftcard:issue'))).toEqual([])
+    expect(world.tables.gc_orders).toHaveLength(1)
+    expect(order()).toMatchObject({ status: 'fulfilled', failure_code: null, failure_detail: null })
+  })
+
+  // The invoice never holds an order back, so this one finishes. It is still
+  // owed, and the failure is what lets the admin list offer to run it again.
+  it('keeps "invoice failed" on an order that finishes while its invoice cannot be issued', async () => {
+    seedServiceOrder(
+      { status: 'posted', ...paidAt, mindbody_sale_id: 9001, posting_attempts: 1 },
+      { status: 'captured', tilopay_tpt: '6590905' }
+    )
+    world.invoiceFails = true
+
+    expect(await run()).toEqual({ ok: true })
+
+    expect(world.calls).toEqual(['invoice'])
+    expect(order()).toMatchObject({ status: 'fulfilled', failure_code: 'invoice_failed', failure_detail: 'el PAC no responde' })
+  })
+
+  it('clears "invoice failed" when the finished order is run again and the invoice goes through', async () => {
+    seedServiceOrder(
+      {
+        status: 'fulfilled', ...paidAt, mindbody_sale_id: 9001, posting_attempts: 1,
+        failure_code: 'invoice_failed', failure_detail: 'el PAC no responde',
+      },
+      { status: 'captured', tilopay_tpt: '6590905' }
+    )
+
+    expect(await run()).toEqual({ ok: true })
+
+    // Posted once already: only the invoice is attempted.
+    expect(world.calls).toEqual(['invoice'])
+    expect(order()).toMatchObject({ status: 'fulfilled', failure_code: null, failure_detail: null })
+  })
+})
+
 describe('runPaidOrderPipeline and the money on the card', () => {
   const card = () => world.tables.order_payments[0]
   // Booked, and the capture of the hold did not go through.

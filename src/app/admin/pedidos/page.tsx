@@ -4,7 +4,7 @@ import { useCallback, useEffect, useState } from 'react'
 import { AlertTriangle, Loader2, RefreshCw, ShoppingBag } from 'lucide-react'
 import { AdminPage } from '@/components/admin/AdminPage'
 import { AdminTable, CardField, StatusPill, type AdminColumn } from '@/components/admin/AdminTable'
-import { canRetryOrder, needsAttention } from '@/lib/orders/paidStatus'
+import { canRetryOrder, currentFailure, failureIsOver, needsAttention } from '@/lib/orders/paidStatus'
 
 interface OrderItem {
   item_type: string
@@ -136,6 +136,15 @@ export default function AdminPedidosPage() {
 
   const posRefundPending = (o: OrderRow) => o.pos_refund_required && !o.pos_refund_done_at
 
+  /**
+   * Why the order went no further ("Pago rechazado"), or what it still lacks.
+   * Nothing for a finished order that only carries an earlier attempt's failure.
+   */
+  const failureLabel = (o: OrderRow, margin = 'mt-1') => {
+    const failure = currentFailure(o)
+    return failure ? <p className={`${margin} text-[11px] text-red-600`}>{FAILURE[failure] ?? failure}</p> : null
+  }
+
   const orderCell = (o: OrderRow) => (
     <>
       <button onClick={() => setExpanded(expanded === o.id ? null : o.id)}
@@ -171,9 +180,7 @@ export default function AdminPedidosPage() {
     return (
       <>
         <StatusPill tone={st.tone}>{st.label}</StatusPill>
-        {o.failure_code && (
-          <p className="mt-1 text-[11px] text-red-600">{FAILURE[o.failure_code] ?? o.failure_code}</p>
-        )}
+        {failureLabel(o)}
         {posRefundPending(o) && (
           <p className="mt-1 text-[11px] text-amber-700">
             Falta registrar el reembolso de la venta #{o.mindbody_sale_id} en Mindbody (POS)
@@ -200,7 +207,7 @@ export default function AdminPedidosPage() {
     <div className="flex flex-wrap gap-1.5">
       {/* Only for a paid order with work left: "Reintentar" runs the paid-order
           pipeline, so it is never offered for a declined, abandoned, cancelled
-          or refunded order. */}
+          or refunded order, nor for a finished one with nothing owed. */}
       {canRetryOrder(o) && !posRefundPending(o) && (
         <button
           onClick={() => act(o.id, o.failure_code === 'capture_failed' ? 'capture' : 'retry')}
@@ -246,7 +253,7 @@ export default function AdminPedidosPage() {
           Mindbody calculó {money(o.mindbody_grand_total_cents)} vs {money(o.total_cents)} de la orden.
         </p>
       )}
-      {o.failure_detail && <p className="text-red-600">{o.failure_detail}</p>}
+      {o.failure_detail && !failureIsOver(o) && <p className="text-red-600">{o.failure_detail}</p>}
       {o.notes && <p>{o.notes}</p>}
       <p>Autorizada {dt(o.authorized_at)} · Cobrada {dt(o.captured_at)} · Registrada {dt(o.posted_at)}</p>
     </div>
@@ -317,9 +324,7 @@ export default function AdminPedidosPage() {
           <CardField label="Creada">{dt(o.created_at)}</CardField>
           <CardField label="Mindbody">{mindbodyCell(o)}</CardField>
         </dl>
-        {o.failure_code && (
-          <p className="mt-2 text-[11px] text-red-600">{FAILURE[o.failure_code] ?? o.failure_code}</p>
-        )}
+        {failureLabel(o, 'mt-2')}
         <div className="mt-3">{actions(o)}</div>
         {expanded === o.id && details(o)}
       </>
