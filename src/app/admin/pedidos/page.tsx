@@ -79,6 +79,10 @@ const FAILURE: Record<string, string> = {
 }
 
 const HOLD_NOT_RELEASED = 'Horario perdido — falta liberar la retención en la tarjeta'
+// An order that carries a note and no failure code: the pipeline leaves one
+// when it could not reach Tilopay to capture, which the cron tries again by
+// itself. The note is in the detail of the order.
+const NOTE_WITHOUT_FAILURE = 'Con un aviso — abre el pedido para ver el detalle'
 
 const money = (c: number) => `$${(c / 100).toFixed(2)}`
 const dt = (s: string | null) =>
@@ -143,9 +147,11 @@ export default function AdminPedidosPage() {
    */
   const failureLabel = (o: OrderRow, margin = 'mt-1') => {
     const failure = currentFailure(o)
-    if (!failure) return null
-    // "Autorización anulada" would be false here: the hold is still on the card.
-    const text = holdNotReleased(o) ? HOLD_NOT_RELEASED : FAILURE[failure] ?? failure
+    const text = failure
+      // "Autorización anulada" would be false here: the hold is still on the card.
+      ? holdNotReleased(o) ? HOLD_NOT_RELEASED : FAILURE[failure] ?? failure
+      : !o.failure_code && o.failure_detail ? NOTE_WITHOUT_FAILURE : null
+    if (!text) return null
     return <p className={`${margin} text-[11px] text-red-600`}>{text}</p>
   }
 

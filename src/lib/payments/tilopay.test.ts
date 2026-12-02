@@ -425,4 +425,61 @@ describe('captureTilopayPayment, voidTilopayPayment and refundTilopayPayment', (
     tilopay(() => new Response('<html>ok</html>', { status: 200 }))
     expect(await captureTilopayPayment('MO-0004AB', 10000)).toEqual({ ok: true, raw: null })
   })
+
+  // Tilopay could not be asked, or did not answer. These calls move money, so
+  // they never throw: the caller always gets a result it has to deal with,
+  // and the result says whether Tilopay may have acted.
+  describe('when there is no answer to read', () => {
+    const modificationCalls = (fetchMock: ReturnType<typeof vi.fn>) =>
+      fetchMock.mock.calls.filter(([url]) => String(url).endsWith('/processModification')).length
+
+    it.each([
+      ['the login is refused', async () => json({ error: 'Unauthorized' }, 401)],
+      ['the login answers without a token', async () => json({ message: 'ok' })],
+      ['the login cannot be reached', async () => { throw new Error('getaddrinfo ENOTFOUND app.tilopay.com') }],
+    ])('says nothing was sent when %s, and never asks for the modification', async (_what, login) => {
+      const fetchMock = vi.fn(async (url: string) => (url.endsWith('/login') ? login() : json(APPROVED)))
+      vi.stubGlobal('fetch', fetchMock)
+
+      const result = await captureTilopayPayment('MO-0004AB', 10000)
+
+      expect(result).toMatchObject({ ok: false, unanswered: 'not_sent' })
+      expect(modificationCalls(fetchMock)).toBe(0)
+      expect(logged.error).toHaveBeenCalledTimes(1)
+    })
+
+    it('says nothing was sent when Tilopay is not configured', async () => {
+      const fetchMock = vi.fn(async () => json(APPROVED))
+      vi.stubGlobal('fetch', fetchMock)
+      const key = process.env.TILOPAY_API_KEY
+      delete process.env.TILOPAY_API_KEY
+      try {
+        expect(await voidTilopayPayment('MO-0004AB', 10000)).toMatchObject({ ok: false, unanswered: 'not_sent' })
+      } finally {
+        process.env.TILOPAY_API_KEY = key
+      }
+      expect(fetchMock).not.toHaveBeenCalled()
+    })
+
+    it.each([
+      ['capture', () => captureTilopayPayment('MO-0004AB', 10000)],
+      ['void', () => voidTilopayPayment('MO-0004AB', 10000)],
+      ['refund', () => refundTilopayPayment('MO-0004AB', 10000)],
+    ])('says Tilopay may have done it when the %s was sent and no answer came back', async (_what, call) => {
+      tilopay(() => { throw new Error('socket hang up') })
+
+      const result = await call()
+
+      expect(result).toMatchObject({ ok: false, unanswered: 'no_answer' })
+      expect((result.raw as { error: string }).error).toMatch(/socket hang up/)
+      expect(logged.error).toHaveBeenCalledTimes(1)
+    })
+
+    it('does not mark an answer that did come back, approved or rejected', async () => {
+      tilopay(() => json(APPROVED))
+      expect((await captureTilopayPayment('MO-0004AB', 10000)).unanswered).toBeUndefined()
+      tilopay(() => json(REJECTED))
+      expect((await captureTilopayPayment('MO-0004AB', 10000)).unanswered).toBeUndefined()
+    })
+  })
 })

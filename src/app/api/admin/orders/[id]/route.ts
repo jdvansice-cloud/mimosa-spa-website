@@ -2,8 +2,29 @@ import { NextRequest, NextResponse } from 'next/server'
 import { getGiftCardAdminContext } from '@/lib/giftcards/auth'
 import { loadOrder, ordersAdminClient, runPaidOrderPipeline } from '@/lib/orders/pipeline'
 import { holdNotReleased } from '@/lib/orders/paidStatus'
-import { captureTilopayPayment, refundTilopayPayment, voidTilopayPayment } from '@/lib/payments/tilopay'
+import {
+  captureTilopayPayment,
+  refundTilopayPayment,
+  voidTilopayPayment,
+  type TilopayModificationResult,
+} from '@/lib/payments/tilopay'
 import { SITE_URL } from '@/lib/nav'
+
+/**
+ * The answer for a capture, void or refund that was not done. "Tilopay
+ * rechazó" only when Tilopay said no: when it could not be reached nothing
+ * changed, and when it was asked and did not answer the money may have moved,
+ * which the admin has to know before pressing the button again.
+ */
+function notDone(res: TilopayModificationResult, rejected: string) {
+  const error =
+    res.unanswered === 'not_sent'
+      ? 'No se pudo conectar con Tilopay. No se hizo ningún cambio: intenta de nuevo en unos minutos.'
+      : res.unanswered === 'no_answer'
+        ? 'Tilopay no respondió. Puede que la operación sí se haya hecho: revisa la transacción en Tilopay antes de intentar de nuevo.'
+        : rejected
+  return NextResponse.json({ error, raw: res.raw }, { status: 502 })
+}
 
 /**
  * POST /api/admin/orders/[id] — manual recovery actions.
@@ -55,7 +76,7 @@ export async function POST(
     // it here. The pipeline puts its card row right and finishes it.
     if (!loaded.order.captured_at) {
       const res = await captureTilopayPayment(loaded.order.order_number, tp.amount_cents)
-      if (!res.ok) return NextResponse.json({ error: 'Tilopay rechazó la captura', raw: res.raw }, { status: 502 })
+      if (!res.ok) return notDone(res, 'Tilopay rechazó la captura')
       await supabase.from('order_payments').update({ status: 'captured', updated_at: now }).eq('id', tp.id)
       await supabase.from('orders')
         .update({ status: 'captured', captured_at: now, failure_code: null, failure_detail: null, updated_at: now })
@@ -68,7 +89,7 @@ export async function POST(
   if (action === 'void') {
     if (!tp) return NextResponse.json({ error: 'No hay pago con tarjeta en esta orden' }, { status: 400 })
     const res = await voidTilopayPayment(loaded.order.order_number, tp.amount_cents)
-    if (!res.ok) return NextResponse.json({ error: 'Tilopay rechazó la anulación', raw: res.raw }, { status: 502 })
+    if (!res.ok) return notDone(res, 'Tilopay rechazó la anulación')
     await supabase.from('order_payments').update({ status: 'voided', updated_at: now }).eq('id', tp.id)
     await supabase.from('orders')
       .update({ status: 'cancelled', cancelled_at: now, updated_at: now })
@@ -80,7 +101,7 @@ export async function POST(
     if (!tp) return NextResponse.json({ error: 'No hay pago con tarjeta en esta orden' }, { status: 400 })
     const amountCents = Math.min(Number(body.amountCents) || tp.amount_cents, tp.amount_cents)
     const res = await refundTilopayPayment(loaded.order.order_number, amountCents, 2)
-    if (!res.ok) return NextResponse.json({ error: 'Tilopay rechazó el reembolso', raw: res.raw }, { status: 502 })
+    if (!res.ok) return notDone(res, 'Tilopay rechazó el reembolso')
     await supabase.from('order_payments').update({ status: 'refunded', updated_at: now }).eq('id', tp.id)
     await supabase.from('orders')
       .update({
