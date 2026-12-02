@@ -27,12 +27,12 @@ export async function recipientPosition(
     if (!order) return null
     const { data: lines } = await supabase
       .from('order_items')
-      .select('item_type, gc_recipient_email, gc_delivery_date, sort_order')
+      .select('item_type, gc_recipient_email, gc_recipient_name, gc_delivery_date, sort_order')
       .eq('order_id', order.id)
       .order('sort_order')
-    const cards = ((lines ?? []) as Array<{ item_type: string; gc_recipient_email: string | null; gc_delivery_date: string | null }>)
+    const cards = ((lines ?? []) as Array<{ item_type: string; gc_recipient_email: string | null; gc_recipient_name?: string | null; gc_delivery_date: string | null }>)
       .filter(l => l.item_type === 'gift_card')
-      .map(l => ({ recipientEmail: l.gc_recipient_email, sendDate: l.gc_delivery_date }))
+      .map(l => ({ recipientEmail: l.gc_recipient_email, recipientName: l.gc_recipient_name, sendDate: l.gc_delivery_date }))
     return positionForRecipient(cards, index0)
   } catch (e) {
     console.error(`card numbering for ${childOrderNumber} skipped:`, e instanceof Error ? e.message : e)
