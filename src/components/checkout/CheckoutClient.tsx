@@ -216,10 +216,19 @@ export function CheckoutClient({ locale }: { locale: string }) {
         unitPriceCents: Math.round(s.priceCents * 1.07),
         sessionTypeId: s.sessionTypeId,
       })) ?? []),
-      ...giftCards.map(g => ({ itemType: 'gift_card' as const, unitPriceCents: g.amountCents })),
+      ...giftCards.map(g => ({
+        itemType: 'gift_card' as const,
+        unitPriceCents: g.amountCents,
+        ...(g.faceValueCents ? { faceValueCents: g.faceValueCents } : {}),
+      })),
     ],
     [session, giftCards]
   )
+
+  // Privilege and seasonal cards are worth more than they cost and take no
+  // discount code. A bag holding nothing else has no use for the code field.
+  const codesCanApply =
+    hasServices || giftCards.some(g => !(g.faceValueCents && g.faceValueCents > g.amountCents))
 
   const applyPromo = useCallback(async () => {
     const code = promoInput.trim()
@@ -535,6 +544,7 @@ export function CheckoutClient({ locale }: { locale: string }) {
           </section>
         )}
 
+        {(codesCanApply || promo) && (
         <section className="rounded-2xl bg-white p-6 shadow-card">
           {!promoOpen && !promo ? (
             <button
@@ -583,6 +593,7 @@ export function CheckoutClient({ locale }: { locale: string }) {
             </div>
           )}
         </section>
+        )}
       </div>
 
       {/* Right: order summary + pay */}

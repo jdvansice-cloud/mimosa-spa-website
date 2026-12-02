@@ -8,9 +8,25 @@ import type { OrderItemInput, PromoCode, PromoResult } from './types'
  * — nothing downstream ever recomputes a discount.
  */
 
+/**
+ * A gift card worth more than it costs: the Privilege cards ("compra 1,000,
+ * recibe 1,350") and the seasonal ones ("compra 100, recibe 120"). Its extra
+ * value IS the offer, so no discount code applies to it, whatever the code's
+ * scope (owner, 2026-12-02). A regular card and an experience are worth what
+ * they cost and stay eligible.
+ */
+export function isBonusGiftCard(item: OrderItemInput): boolean {
+  return (
+    item.itemType === 'gift_card' &&
+    typeof item.gcFaceValueCents === 'number' &&
+    item.gcFaceValueCents > item.unitPriceCents
+  )
+}
+
 function eligibleIndexes(promo: PromoCode, items: OrderItemInput[]): number[] {
   return items
     .map((item, i) => {
+      if (isBonusGiftCard(item)) return -1
       if (promo.scope === 'all') return i
       if (promo.scope === 'services') return item.itemType === 'service' ? i : -1
       if (promo.scope === 'gift_cards') return item.itemType === 'gift_card' ? i : -1

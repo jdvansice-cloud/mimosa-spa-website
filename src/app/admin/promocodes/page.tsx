@@ -306,6 +306,11 @@ export default function AdminPromoCodesPage() {
                   <option value="all">Todo</option>
                   <option value="gift_cards">Solo gift cards</option>
                 </select>
+                {form.scope !== 'services' && (
+                  <p className="mt-1 text-xs text-warm-gray-500">
+                    No aplica a las tarjetas Privilege ni a las de temporada (las que valen más de lo que cuestan).
+                  </p>
+                )}
               </div>
               <div>
                 <label className="mb-1 block text-xs text-warm-gray-500">Compra mínima ($)</label>
