@@ -10,6 +10,7 @@ import {
   withPendingCardPayment,
 } from '@/lib/orders/paymentRecovery'
 import { recoveryServices } from '@/lib/orders/paymentRecoveryServices'
+import { stuckOrders } from '@/lib/orders/stuckOrders'
 import { SITE_URL } from '@/lib/nav'
 
 export const maxDuration = 300
@@ -18,7 +19,8 @@ export const maxDuration = 300
  * GET /api/cron/orders — every 10 min. Finishes what the callback started
  * whenever a step died mid-flight, and expires abandoned drafts.
  *
- *  - authorized/booked/captured (and posted-but-unfulfilled posting_failed) orders older than 3 min → re-run the pipeline
+ *  - authorized/booked/captured orders, posted or invoiced ones whose posting failed, and invoiced ones
+ *    whose sale never reached Mindbody, untouched for 3 min → re-run the pipeline
  *    (every step is status-guarded + the poster verifies /sale/sales before
  *    retrying, so re-runs are safe). ≤5 posting attempts, then admin-only.
  *  - totals_verified with a card payment still open, 4 min to 2 h old → ask
@@ -42,19 +44,8 @@ export async function GET(request: NextRequest) {
     paymentsChecked: 0, paymentsRecovered: 0, paymentsNeedReview: 0, paymentChecksFailed: 0,
   }
 
-  // Resume stuck in-flight orders.
-  const { data: stuck } = await supabase
-    .from('orders')
-    .select('id, status, posting_attempts, failure_code')
-    // Plus mixed orders already posted to Mindbody whose gift-card hand-off
-    // then failed (posted, un-fulfilled, posting_failed). Gift-card-only
-    // orders stay 'captured' on hand-off failure and use the first clause.
-    .or('status.in.(authorized,booked,captured),and(status.eq.posted,fulfilled_at.is.null,failure_code.eq.posting_failed)')
-    .lt('updated_at', threeMinAgo)
-    .order('created_at')
-    .limit(20)
-
-  for (const o of stuck ?? []) {
+  // Resume stuck in-flight orders (which ones: lib/orders/stuckOrders.ts).
+  for (const o of await stuckOrders(supabase, threeMinAgo)) {
     if (o.failure_code === 'capture_failed') { results.needsAdmin++; continue }
     if (o.posting_attempts >= 5) { results.needsAdmin++; continue }
     results.resumed++

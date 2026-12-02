@@ -103,6 +103,24 @@ describe('runPaidOrderPipeline on a paid order', () => {
   })
 })
 
+describe('runPaidOrderPipeline on an order the cron picks up again', () => {
+  it('posts the sale of an invoiced order whose first attempt at Mindbody failed', async () => {
+    seedServiceOrder(
+      {
+        status: 'invoiced', booked_at: '2026-12-02T20:31:00.000Z', captured_at: '2026-12-02T20:31:05.000Z',
+        failure_code: 'posting_failed', posting_attempts: 1,
+      },
+      { status: 'captured', tilopay_tpt: '6590905' }
+    )
+
+    expect(await run()).toEqual({ ok: true })
+
+    // Charged once already: nothing is booked or captured again.
+    expect(world.calls).toEqual(['mindbody:preflight', 'invoice', 'mindbody:sale'])
+    expect(order()).toMatchObject({ status: 'fulfilled', failure_code: null, mindbody_sale_id: 9001, posting_attempts: 2 })
+  })
+})
+
 describe('runPaidOrderPipeline and the money on the card', () => {
   const card = () => world.tables.order_payments[0]
   // Booked, and the capture of the hold did not go through.
