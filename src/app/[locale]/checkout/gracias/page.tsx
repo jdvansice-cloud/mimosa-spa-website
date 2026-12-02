@@ -3,10 +3,12 @@ import { Check, Calendar, Gift, Clock } from 'lucide-react'
 import { signOrderNumber } from '@/lib/giftshop/sign'
 import { ordersAdminClient } from '@/lib/orders/pipeline'
 import { ClearBagOnMount } from '@/components/checkout/ClearBagOnMount'
+import { RefreshWhilePreparing } from '@/components/checkout/RefreshWhilePreparing'
 import { WhatsAppBookingLink } from '@/components/shared/WhatsAppBookingLink'
 import { SITE_URL } from '@/lib/nav'
-import { thankYouSentence, isSelfDelivery, isPaidStatus, giftForwardUrl } from '@/lib/giftshop/thankYou'
-import { childIndex, positionInPurchase, positionLabel } from '@/lib/giftshop/cardNumbering'
+import { isPaidStatus, giftForwardUrl } from '@/lib/giftshop/thankYou'
+import { PREPARING_WINDOW_MS, thankYouCards, type IssuedCard } from '@/lib/giftshop/thankYouCards'
+import { positionLabel } from '@/lib/giftshop/cardNumbering'
 import { usd, usdWhole } from '@/lib/money'
 
 export const dynamic = 'force-dynamic'
@@ -29,10 +31,12 @@ export default async function CheckoutGraciasPage({
   let order: {
     order_number: string
     status: string
+    buyer_name: string | null
     buyer_email: string | null
     total_cents: number
     notes: string | null
     location_id: number
+    captured_at: string | null
   } | null = null
   let items: Array<{
     item_type: string
@@ -41,55 +45,57 @@ export default async function CheckoutGraciasPage({
     total_cents: number
     appointment_start: string | null
     gc_recipient_name: string | null
+    gc_recipient_email: string | null
+    gc_recipient_phone: string | null
+    gc_delivery_method: string | null
+    gc_delivery_date: string | null
     gc_face_value_cents: number | null
   }> = []
 
-  type GcChild = {
-    id: string
-    order_number: string
-    recipient_name: string
-    recipient_email: string | null
-    recipient_phone: string | null
-    delivery_email: boolean
-    delivery_whatsapp: boolean
-    scheduled_send_at: string | null
-    buyer_email: string | null
-    gift_card_id: string | null
-    item_name: string | null
-  }
-  let children: GcChild[] = []
+  let children: IssuedCard[] = []
   const tokens = new Map<string, string>()
+  // The page reloads itself while cards are being issued, so it reads the
+  // database many times over. A read that fails must not leave what it shows
+  // then (an unconfirmed payment, no cards) standing: it asks again. A signed
+  // link always names an order that exists, so finding none is a failed read.
+  let readFailed = false
 
   if (o && k && k === signOrderNumber(o)) {
     const supabase = ordersAdminClient()
     const { data } = await supabase
       .from('orders')
-      .select('id, order_number, status, buyer_email, total_cents, notes, location_id')
+      .select('id, order_number, status, buyer_name, buyer_email, total_cents, notes, location_id, captured_at')
       .eq('order_number', o)
       .single()
     order = data
+    if (!data) readFailed = true
     if (data) {
-      const { data: rows } = await supabase
+      const { data: rows, error: rowsError } = await supabase
         .from('order_items')
-        .select('item_type, name_es, name_en, total_cents, appointment_start, gc_recipient_name, gc_face_value_cents')
+        .select('item_type, name_es, name_en, total_cents, appointment_start, gc_recipient_name, gc_recipient_email, gc_recipient_phone, gc_delivery_method, gc_delivery_date, gc_face_value_cents')
         .eq('order_id', data.id)
         .order('sort_order')
+      if (rowsError) readFailed = true
       items = rows ?? []
       // Children are `<order>-G<n>`; escape LIKE wildcards in the number.
       const prefix = `${o}-G`.replace(/[\\%_]/g, c => `\\${c}`)
       const { data: kids, error: kidsError } = await supabase
         .from('gc_orders')
-        .select('id, order_number, status, recipient_name, recipient_email, recipient_phone, delivery_email, delivery_whatsapp, scheduled_send_at, buyer_email, gift_card_id, item_name')
+        .select('id, order_number, status, recipient_name, recipient_email, recipient_phone, delivery_email, delivery_whatsapp, scheduled_send_at, buyer_email, gift_card_id, item_name, receipt_sent_at')
         .like('order_number', `${prefix}%`)
         .order('order_number')
-      if (kidsError) console.error('gracias: children query failed', kidsError)
-      children = (kids ?? []) as GcChild[]
+      if (kidsError) {
+        console.error('gracias: children query failed', kidsError)
+        readFailed = true
+      }
+      children = (kids ?? []) as IssuedCard[]
       const cardIds = children.map(c => c.gift_card_id).filter((x): x is string => !!x)
       if (cardIds.length > 0) {
-        const { data: cards } = await supabase
+        const { data: cards, error: cardsError } = await supabase
           .from('gift_cards')
           .select('id, view_token, serial')
           .in('id', cardIds)
+        if (cardsError) readFailed = true
         for (const c of cards ?? []) if (c.view_token) tokens.set(c.id, c.view_token)
       }
     }
@@ -100,12 +106,26 @@ export default async function CheckoutGraciasPage({
   const giftCards = items.filter(i => i.item_type === 'gift_card')
   const slot = services[0]?.appointment_start
   const loc = en ? 'en' : 'es'
+  // The buyer arrives as soon as the payment is recorded; the cards are issued
+  // after that. Each one is listed from the purchase's own lines and gets its
+  // link when it exists (the page reloads itself meanwhile).
+  const gift = thankYouCards({
+    orderNumber: order?.order_number ?? '',
+    buyer: { name: order?.buyer_name ?? null, email: order?.buyer_email ?? null },
+    lines: giftCards,
+    issued: children,
+    tokens,
+    paidAt: order?.captured_at ?? null,
+    now: new Date(),
+    locale: loc,
+  })
 
   // A real order that is not paid yet (authorized, cancelled, expired…):
   // never claim payment and never empty the bag.
   if (!order || !isPaidStatus(order.status)) {
     return (
       <div className="min-h-[70vh] bg-cream flex items-center justify-center px-4 py-16">
+        {readFailed && <RefreshWhilePreparing forMs={PREPARING_WINDOW_MS} />}
         <div className="bg-white rounded-3xl shadow-card p-8 md:p-10 max-w-md w-full text-center">
           <div className="w-14 h-14 bg-gold/15 rounded-full flex items-center justify-center mx-auto mb-4">
             <Clock className="h-7 w-7 text-gold-600" />
@@ -152,6 +172,9 @@ export default async function CheckoutGraciasPage({
         valueCents={order?.total_cents}
         locale={locale}
       />
+      {(readFailed || (giftCards.length > 0 && gift.preparing)) && (
+        <RefreshWhilePreparing forMs={PREPARING_WINDOW_MS} />
+      )}
       <div className="bg-white rounded-3xl shadow-card p-8 md:p-10 max-w-md w-full text-center">
         <div className="w-14 h-14 bg-gold/15 rounded-full flex items-center justify-center mx-auto mb-4">
           <Check className="h-7 w-7 text-gold-600" />
@@ -166,9 +189,13 @@ export default async function CheckoutGraciasPage({
                 ? en
                   ? 'Your appointment is confirmed — we also sent it to your WhatsApp.'
                   : 'Tu cita está confirmada — también la enviamos a tu WhatsApp.'
-                : en
-                  ? `We sent the receipt to ${order.buyer_email}.`
-                  : `Enviamos el comprobante a ${order.buyer_email}.`}
+                : gift.receiptSent
+                  ? en
+                    ? `We sent the receipt to ${order.buyer_email}.`
+                    : `Enviamos el comprobante a ${order.buyer_email}.`
+                  : en
+                    ? `Your receipt will reach ${order.buyer_email} in a few minutes.`
+                    : `El comprobante llega a ${order.buyer_email} en unos minutos.`}
             </p>
             <div className="bg-beige/60 rounded-xl p-4 text-sm text-left space-y-2 mb-6">
               <div className="flex justify-between">
@@ -216,31 +243,28 @@ export default async function CheckoutGraciasPage({
             </div>
             {giftCards.length > 0 && (
               <div className="space-y-3 mb-4 text-left">
-                {children.map(child => {
-                  const token = child.gift_card_id ? tokens.get(child.gift_card_id) : undefined
-                  const giftUrl = token ? `${SITE_URL}/gift/${token}` : null
-                  const index0 = childIndex(child.order_number)
-                  const position = index0 == null ? null : positionInPurchase(index0, giftCards.length)
+                {gift.cards.map(card => {
+                  const giftUrl = card.token ? `${SITE_URL}/gift/${card.token}` : null
                   return (
-                    <div key={child.id} className="border border-gold/30 rounded-xl p-4">
+                    <div key={card.key} className="border border-gold/30 rounded-xl p-4">
                       {/* With several cards, number each box and name its card:
                           two cards for the same person read identically otherwise. */}
-                      {position && (
+                      {card.position && (
                         <p className="text-xs font-semibold uppercase tracking-wide text-warm-gray mb-1 break-words">
-                          <span className="text-gold-700">{positionLabel(position, loc)}</span>
-                          {child.item_name ? ` · ${child.item_name}` : ''}
+                          <span className="text-gold-700">{positionLabel(card.position, loc)}</span>
+                          {card.name ? ` · ${card.name}` : ''}
                         </p>
                       )}
-                      <p className="text-sm text-dark mb-3 break-words">{thankYouSentence(child, loc)}</p>
-                      {token && giftUrl ? (
+                      <p className="text-sm text-dark mb-3 break-words">{card.sentence}</p>
+                      {card.token && giftUrl ? (
                         <div className="flex flex-col gap-1">
                           <Link
-                            href={`/gift/${token}`}
+                            href={`/gift/${card.token}`}
                             className="text-sm text-gold-600 hover:text-gold-700 font-medium inline-flex items-center min-h-[44px]"
                           >
                             {en ? 'View gift card' : 'Ver gift card'}
                           </Link>
-                          {isSelfDelivery(child) && (
+                          {card.selfDelivery && (
                             <a
                               href={giftForwardUrl(giftUrl, loc)}
                               target="_blank"
@@ -252,20 +276,13 @@ export default async function CheckoutGraciasPage({
                           )}
                         </div>
                       ) : (
-                        <p className="text-xs text-warm-gray">
-                          {en ? 'On its way in a few minutes.' : 'Te la enviamos en unos minutos.'}
+                        <p className="text-xs text-warm-gray" role="status">
+                          {card.waitingNote}
                         </p>
                       )}
                     </div>
                   )
                 })}
-                {children.length === 0 && (
-                  <p className="text-sm text-dark">
-                    {en
-                      ? 'Your gift cards are on their way; we send them in a few minutes.'
-                      : 'Tus gift cards están en camino; te las enviamos en unos minutos.'}
-                  </p>
-                )}
                 <p className="text-xs text-warm-gray">
                   {en
                     ? 'A receipt for the gift card goes to your email; the invoice is issued when it is redeemed.'

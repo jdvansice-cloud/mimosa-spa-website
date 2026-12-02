@@ -3,7 +3,7 @@
 //    and prices it (used by POST /api/checkout).
 //  - giftCardChildRow: maps a paid order_items gift-card row + its parent
 //    order into a gc_orders insert (used by the orders pipeline hand-off).
-import { resolveDelivery } from '@/lib/giftshop/delivery'
+import { lineDelivery, resolveDelivery } from '@/lib/giftshop/delivery'
 import { itbmsCentsFor } from '@/lib/giftshop/data'
 
 export interface BagGiftCardInput {
@@ -210,7 +210,6 @@ export function giftCardChildRow(args: {
   nowIso: string
 }): Record<string, unknown> {
   const { orderNumber, index, order, item, catalog, payment, nowIso } = args
-  const method = item.gc_delivery_method ?? (item.gc_recipient_email ? 'email' : 'self')
   const row: Record<string, unknown> = {
     order_number: `${orderNumber}-G${index + 1}`,
     status: 'paid',
@@ -229,9 +228,7 @@ export function giftCardChildRow(args: {
     recipient_email: item.gc_recipient_email,
     recipient_phone: item.gc_recipient_phone,
     gift_message: item.gc_message,
-    delivery_email: method === 'email',
-    delivery_whatsapp: method === 'whatsapp',
-    scheduled_send_at: item.gc_delivery_date ? `${item.gc_delivery_date}T14:00:00.000Z` : null,
+    ...lineDelivery(item),
     design_slug: item.gc_design_slug,
     locale: order.locale ?? 'es',
     mindbody_location_id: order.hasServices ? order.location_id : null,

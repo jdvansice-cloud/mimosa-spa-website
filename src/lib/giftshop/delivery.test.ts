@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest'
-import { resolveDelivery } from './delivery'
+import { lineDelivery, resolveDelivery } from './delivery'
 
 describe('resolveDelivery', () => {
   it('email: requires a valid address and sends by email only', () => {
@@ -55,5 +55,30 @@ describe('resolveDelivery', () => {
       ok: true, method: 'self', recipientEmail: null, recipientPhone: null,
       deliveryEmail: false, deliveryWhatsapp: false, allowSchedule: false,
     })
+  })
+})
+
+// A paid line of the bag, read the way its gift card row will be written.
+describe('lineDelivery', () => {
+  const paidLine = { gc_delivery_method: null, gc_recipient_email: null, gc_delivery_date: null }
+
+  it('email, WhatsApp and self are told apart by the method the buyer chose', () => {
+    expect(lineDelivery({ ...paidLine, gc_delivery_method: 'email', gc_recipient_email: 'luis@example.com' }))
+      .toEqual({ delivery_email: true, delivery_whatsapp: false, scheduled_send_at: null })
+    expect(lineDelivery({ ...paidLine, gc_delivery_method: 'whatsapp' }))
+      .toEqual({ delivery_email: false, delivery_whatsapp: true, scheduled_send_at: null })
+    expect(lineDelivery({ ...paidLine, gc_delivery_method: 'self' }))
+      .toEqual({ delivery_email: false, delivery_whatsapp: false, scheduled_send_at: null })
+  })
+
+  it('a line saved before the method was stored goes by email when it has an address, else the buyer delivers it', () => {
+    expect(lineDelivery({ ...paidLine, gc_recipient_email: 'luis@example.com' }).delivery_email).toBe(true)
+    expect(lineDelivery(paidLine)).toEqual({ delivery_email: false, delivery_whatsapp: false, scheduled_send_at: null })
+    expect(lineDelivery({ gc_recipient_email: null, gc_delivery_date: null }).delivery_email).toBe(false)
+  })
+
+  it('a chosen day is sent at 9 in the morning in Panama', () => {
+    expect(lineDelivery({ ...paidLine, gc_delivery_method: 'email', gc_delivery_date: '2026-12-24' }).scheduled_send_at)
+      .toBe('2026-12-24T14:00:00.000Z')
   })
 })

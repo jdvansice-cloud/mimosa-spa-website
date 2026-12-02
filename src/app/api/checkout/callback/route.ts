@@ -1,4 +1,4 @@
-import { NextRequest, NextResponse } from 'next/server'
+import { after, NextRequest, NextResponse } from 'next/server'
 import { verifyTilopayHash } from '@/lib/payments/tilopay'
 import { SITE_URL } from '@/lib/nav'
 import { signOrderNumber as sig } from '@/lib/giftshop/sign'
@@ -7,6 +7,14 @@ import { loadOrder, ordersAdminClient, runPaidOrderPipeline } from '@/lib/orders
 import { claimCallbackCheck, recoverOrderPayment } from '@/lib/orders/paymentRecovery'
 import { recoveryServices } from '@/lib/orders/paymentRecoveryServices'
 
+// Room for the work that runs after the response (see below): ten gift cards,
+// the most one purchase holds, take under a minute. Kept under the three quiet
+// minutes after which the orders cron takes a paid, unfinished order
+// (QUIET_BEFORE_RESUME_MS in lib/orders/stuckOrders.ts): the platform stops
+// this route at the limit, so a run that stalled is over before the cron runs
+// the same order, and no card is sold or mailed by both.
+export const maxDuration = 150
+
 /**
  * GET /api/checkout/callback — Tilopay redirect for unified orders.
  * The Tilopay charge is an AUTHORIZATION ONLY (capture:0) when the bag holds a
@@ -14,8 +22,18 @@ import { recoveryServices } from '@/lib/orders/paymentRecoveryServices'
  * route claims the order, books the appointment, captures on success or voids on slot
  * loss, then posts to Mindbody. Hash-verified and idempotent — refreshes and
  * duplicate hits are safe (status-guarded claim, pipeline steps re-entrant).
+ *
+ * The buyer is on the payment provider's page until this answers, so it does
+ * in line only what decides the page they see next: recording the payment,
+ * and for an order with a service the booking and the capture. The rest
+ * (invoice, Mindbody sale, gift cards, emails) runs after the response.
+ * Measured 2026-12-02: issuing two gift cards in line kept the buyer waiting
+ * 14 s (about 4.7 s per card, and about 4 s around them). If that later run
+ * dies, the order is left paid and unfinished, which is what the orders cron
+ * picks up.
  */
 export async function GET(request: NextRequest) {
+  const startedAt = Date.now()
   const q = request.nextUrl.searchParams
   const supabase = ordersAdminClient()
 
@@ -138,31 +156,51 @@ export async function GET(request: NextRequest) {
     .select('id')
 
   if (claimed && claimed.length > 0) {
-    await supabase.from('order_payments')
-      .update({
-        status: immediate ? 'captured' : 'authorized',
-        tilopay_tpt: q.get('tpt'),
-        tilopay_auth: q.get('auth'),
-        tilopay_method: [
-          q.get('selected_method') ?? '',
-          q.get('crd') ?? '',
-          q.get('brand') ?? q.get('card_type') ?? '',
-          q.get('last-digits') ?? '',
-        ].join('|').slice(0, 160) || null,
-        updated_at: new Date().toISOString(),
-      })
-      .eq('id', tp.id)
-    await supabase.from('order_payments')
-      .update({ status: 'authorized', updated_at: new Date().toISOString() })
-      .eq('order_id', order.id).eq('kind', 'gift_card').eq('status', 'pending')
+    // On record before the buyer leaves: the card payment as Tilopay reported
+    // it, and any gift card that pays part of the order.
+    await Promise.all([
+      supabase.from('order_payments')
+        .update({
+          status: immediate ? 'captured' : 'authorized',
+          tilopay_tpt: q.get('tpt'),
+          tilopay_auth: q.get('auth'),
+          tilopay_method: [
+            q.get('selected_method') ?? '',
+            q.get('crd') ?? '',
+            q.get('brand') ?? q.get('card_type') ?? '',
+            q.get('last-digits') ?? '',
+          ].join('|').slice(0, 160) || null,
+          updated_at: new Date().toISOString(),
+        })
+        .eq('id', tp.id),
+      supabase.from('order_payments')
+        .update({ status: 'authorized', updated_at: new Date().toISOString() })
+        .eq('order_id', order.id).eq('kind', 'gift_card').eq('status', 'pending'),
+    ])
 
-    const outcome = await runPaidOrderPipeline(order.id, request.nextUrl.origin)
-    if (!outcome.ok) {
-      if (outcome.reason === 'slot_lost') return NextResponse.redirect(errorUrl('slot'), 303)
-      if (outcome.reason === 'capture_failed') return NextResponse.redirect(errorUrl('pending'), 303)
-      // posting_failed: customer is booked + charged — their side is fine;
-      // the cron + admin queue finish the Mindbody posting.
+    const origin = request.nextUrl.origin
+    // A gift-card-only order is charged already and has nothing to book.
+    if (!immediate) {
+      const outcome = await runPaidOrderPipeline(order.id, origin, { stopOnceCharged: true })
+      if (!outcome.ok) {
+        if (outcome.reason === 'slot_lost') return NextResponse.redirect(errorUrl('slot'), 303)
+        if (outcome.reason === 'capture_failed') return NextResponse.redirect(errorUrl('pending'), 303)
+        // The booking could not be made (not a lost slot): nothing is charged,
+        // the thank-you page says "confirming" and the cron tries again.
+        return NextResponse.redirect(graciasUrl, 303)
+      }
     }
+
+    // A failure from here on is an ops problem, never the buyer's: they are
+    // charged (and booked), and the cron and the admin queue finish the order.
+    after(async () => {
+      try {
+        await runPaidOrderPipeline(order.id, origin)
+      } catch (e) {
+        console.error(`Checkout callback: finishing ${order.order_number} after the response failed (the cron retries):`, e)
+      }
+    })
+    console.log(`checkout callback ${order.order_number}: answered in ${((Date.now() - startedAt) / 1000).toFixed(1)} s, the rest runs after the response`)
   }
 
   return NextResponse.redirect(graciasUrl, 303)

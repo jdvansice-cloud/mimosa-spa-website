@@ -11,6 +11,14 @@ export interface StuckOrder {
 }
 
 /**
+ * How long nothing must have touched a paid, unfinished order before the cron
+ * runs it again. Whatever may still be working on the order has to be over by
+ * then: the checkout callback finishes an order after its response, and its
+ * time limit is kept under this (api/checkout/callback/route.ts).
+ */
+export const QUIET_BEFORE_RESUME_MS = 3 * 60 * 1000
+
+/**
  * PostgREST filter for "paid, and the pipeline stopped before the end":
  *  - authorized, booked or captured: in flight, whatever the failure;
  *  - posted or invoiced, not fulfilled, posting_failed: the sale could not be
