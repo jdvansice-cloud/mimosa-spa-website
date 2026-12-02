@@ -1,6 +1,8 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 import { NextRequest } from 'next/server'
-import { bookRoute, resetWorld, seedGiftCardOrder, seedServiceOrder, world } from '@/lib/testing/orderPipelineWorld'
+import {
+  bookRoute, resetWorld, seedGiftCardOrder, seedServiceOrder, slotTakenRoute, world,
+} from '@/lib/testing/orderPipelineWorld'
 
 // The admin "Reintentar" button, through the real route and the real pipeline,
 // against an in-memory database (see lib/testing/orderPipelineWorld.ts).
@@ -349,5 +351,145 @@ describe('POST /api/admin/orders/[id] with action "charge_confirmed"', () => {
     expect(world.calls).toEqual([])
     expect(card().status).toBe(cardStatus)
     expect(order()).toMatchObject({ status: orderState.status, captured_at: null, mindbody_sale_id: null })
+  })
+})
+
+// The buttons are drawn from a list that can be minutes old, and the route
+// answers any request an admin session sends. So capture, void and refund read
+// the order as it is now, and ask nothing of Tilopay unless the money is where
+// the action expects it.
+describe('POST /api/admin/orders/[id]: capture, void and refund look at the order first', () => {
+  const BOOKED = '2026-12-02T20:31:00.000Z'
+  const CHARGED = '2026-12-02T20:31:05.000Z'
+
+  describe('capture', () => {
+    it.each([
+      ['a declined card', { status: 'totals_verified', failure_code: 'auth_declined' }, 'failed'],
+      ['a lost slot, whose booking no longer exists', { status: 'cancelled', failure_code: 'slot_lost_voided' }, 'failed'],
+      ['an order whose hold was released', { status: 'cancelled' }, 'voided'],
+      ['a refunded order', { status: 'refunded', captured_at: CHARGED }, 'refunded'],
+      ['a booked order whose hold was released since', { status: 'booked', booked_at: BOOKED, failure_code: 'capture_failed' }, 'voided'],
+    ])('refuses %s and asks nothing of Tilopay', async (_what, orderState, cardStatus) => {
+      seedServiceOrder(orderState, { status: cardStatus, tilopay_tpt: '6590905' })
+
+      const res = await act('capture')
+
+      expect(res.status).toBe(409)
+      expect((await res.json()).error).toMatch(/no tiene una autorización que cobrar/)
+      expect(world.calls).toEqual([])
+      expect(card().status).toBe(cardStatus)
+      expect(order().status).toBe(orderState.status)
+    })
+
+    it('books the appointment before it charges an order that was never booked', async () => {
+      seedServiceOrder({ status: 'authorized' }, { status: 'authorized', tilopay_tpt: '6590905' })
+
+      const res = await act('capture')
+
+      expect(res.status).toBe(200)
+      expect(world.calls.slice(0, 2)).toEqual(['book', 'tilopay:capture'])
+      expect(world.calls.filter((c) => c === 'tilopay:capture')).toHaveLength(1)
+      expect(order().status).toBe('fulfilled')
+    })
+
+    // Charged first, this order lost its slot with the money taken: nothing
+    // to void (a charge needs a refund) and "autorización anulada" on record.
+    it('never charges an order whose slot turns out to be taken: the hold is released', async () => {
+      vi.stubGlobal('fetch', slotTakenRoute)
+      const alarm = vi.spyOn(console, 'error').mockImplementation(() => {})
+      seedServiceOrder({ status: 'authorized' }, { status: 'authorized', tilopay_tpt: '6590905' })
+
+      const res = await act('capture')
+      alarm.mockRestore()
+
+      expect((await res.json()).outcome).toEqual({ ok: false, reason: 'slot_lost' })
+      expect(world.calls).toEqual(['book', 'tilopay:void'])
+      expect(card().status).toBe('voided')
+      expect(order()).toMatchObject({ status: 'cancelled', captured_at: null })
+    })
+  })
+
+  describe('void', () => {
+    it.each([
+      ['an order that was charged since', { status: 'fulfilled', booked_at: BOOKED, captured_at: CHARGED, mindbody_sale_id: 9001 }, 'captured'],
+      ['an order charged a moment ago, its card row not yet updated', { status: 'captured', booked_at: BOOKED, captured_at: CHARGED }, 'authorized'],
+      ['a declined card, where nothing was ever held', { status: 'totals_verified', failure_code: 'auth_declined' }, 'failed'],
+      ['a lost slot whose hold was already released', { status: 'cancelled', failure_code: 'slot_lost_voided' }, 'voided'],
+      ['a refunded order', { status: 'refunded', captured_at: CHARGED }, 'refunded'],
+    ])('refuses %s and asks nothing of Tilopay', async (_what, orderState, cardStatus) => {
+      seedServiceOrder(orderState, { status: cardStatus, tilopay_tpt: '6590905' })
+
+      const res = await act('void')
+
+      expect(res.status).toBe(409)
+      expect((await res.json()).error).toMatch(/no tiene una autorización que anular/)
+      expect(world.calls).toEqual([])
+      expect(card().status).toBe(cardStatus)
+      expect(order().status).toBe(orderState.status)
+    })
+
+    it('releases the hold of a booked order whose capture failed', async () => {
+      seedServiceOrder(
+        { status: 'booked', booked_at: BOOKED, failure_code: 'capture_failed' },
+        { status: 'failed', tilopay_tpt: '6590905' }
+      )
+
+      const res = await act('void')
+
+      expect(res.status).toBe(200)
+      expect(world.calls).toEqual(['tilopay:void'])
+      expect(card().status).toBe('voided')
+      expect(order().status).toBe('cancelled')
+    })
+
+    it('keeps the date the order was cancelled when the hold of a lost slot is released later', async () => {
+      seedServiceOrder(
+        { status: 'cancelled', failure_code: 'slot_lost_voided', cancelled_at: '2026-12-01T15:00:00.000Z' },
+        { status: 'failed', tilopay_tpt: '6590905' }
+      )
+
+      const res = await act('void')
+
+      expect(res.status).toBe(200)
+      expect(card().status).toBe('voided')
+      expect(order()).toMatchObject({ status: 'cancelled', cancelled_at: '2026-12-01T15:00:00.000Z' })
+    })
+  })
+
+  describe('refund', () => {
+    it.each([
+      ['an order that was already refunded', { status: 'refunded', captured_at: CHARGED, mindbody_sale_id: 9001 }, 'refunded'],
+      ['a hold that was never charged', { status: 'authorized' }, 'authorized'],
+      ['a booked order whose capture failed', { status: 'booked', booked_at: BOOKED, failure_code: 'capture_failed' }, 'failed'],
+      ['a declined card', { status: 'totals_verified', failure_code: 'auth_declined' }, 'failed'],
+      ['an order whose hold was released', { status: 'cancelled' }, 'voided'],
+    ])('refuses %s and asks nothing of Tilopay', async (_what, orderState, cardStatus) => {
+      seedServiceOrder(orderState, { status: cardStatus, tilopay_tpt: '6590905' })
+
+      const res = await act('refund')
+
+      expect(res.status).toBe(409)
+      expect((await res.json()).error).toMatch(/no tiene un cobro que reembolsar/)
+      expect(world.calls).toEqual([])
+      expect(card().status).toBe(cardStatus)
+      expect(order().status).toBe(orderState.status)
+    })
+
+    it.each([
+      ['captured', {}],
+      ['posted', { mindbody_sale_id: 9001 }],
+      ['invoiced', { mindbody_sale_id: 9001 }],
+    ])('still refunds a charged order that stopped at "%s"', async (status, extra) => {
+      seedServiceOrder(
+        { status, booked_at: BOOKED, captured_at: CHARGED, ...extra },
+        { status: 'captured', tilopay_tpt: '6590905' }
+      )
+
+      const res = await act('refund')
+
+      expect(res.status).toBe(200)
+      expect(world.calls).toEqual(['tilopay:refund', 'credit-note'])
+      expect(order().status).toBe('refunded')
+    })
   })
 })

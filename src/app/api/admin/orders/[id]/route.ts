@@ -1,7 +1,10 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { getGiftCardAdminContext } from '@/lib/giftcards/auth'
 import { loadOrder, ordersAdminClient, runPaidOrderPipeline } from '@/lib/orders/pipeline'
-import { captureUnconfirmed, holdNotReleased } from '@/lib/orders/paidStatus'
+import {
+  captureUnconfirmed, hasChargeToRefund, hasHoldToRelease, hasPaymentToCapture, holdNotReleased,
+} from '@/lib/orders/paidStatus'
+import { isImmediateCapture } from '@/lib/orders/giftCardItems'
 import {
   captureTilopayPayment,
   refundTilopayPayment,
@@ -32,10 +35,13 @@ function notDone(res: TilopayModificationResult, rejected: string) {
  *            Refused for an order that was never paid (declined, abandoned,
  *            cancelled, refunded): the pipeline would complete it for free.
  *  capture   retry only the Tilopay capture after a capture_failed (skipped
- *            when the order already says it was charged), then the pipeline
+ *            when the order already says it was charged, and left to the
+ *            pipeline when the order is not booked yet), then the pipeline
  *  void      release an authorization (customer never charged)
  *  refund    refund a captured payment (Tilopay leg only — Mindbody cannot
  *            return a Custom-tender sale, so the POS refund is flagged instead)
+ *            capture, void and refund answer 409 and ask nothing of Tilopay
+ *            when the order, as it is now, has no such money to act on
  *  pos_refund_done  staff confirming that POS refund was recorded
  *  hold_released    staff confirming the hold of a lost slot is gone at Tilopay,
  *                   when `void` could not release it from here
@@ -59,6 +65,8 @@ export async function POST(
 
   const tp = loaded.payments.find(p => p.kind === 'tilopay')
   const now = new Date().toISOString()
+  // The order as it is now, for the rules in lib/orders/paidStatus.ts.
+  const current = { ...loaded.order, payments: loaded.payments }
 
   if (action === 'retry') {
     const outcome = await runPaidOrderPipeline(id, SITE_URL || request.nextUrl.origin)
@@ -74,10 +82,24 @@ export async function POST(
 
   if (action === 'capture') {
     if (!tp) return NextResponse.json({ error: 'No hay pago con tarjeta en esta orden' }, { status: 400 })
+    if (!hasPaymentToCapture(current)) {
+      return NextResponse.json(
+        { error: 'Este pedido no tiene una autorización que cobrar: no se pagó, o la autorización ya fue anulada o reembolsada.' },
+        { status: 409 }
+      )
+    }
     // An order that already says it was charged (captured_at) is not captured
     // again: Tilopay refuses a second capture, and that refusal is what left
     // it here. The pipeline puts its card row right and finishes it.
-    if (!loaded.order.captured_at) {
+    //
+    // The capture is only made here for a hold whose appointment is booked.
+    // An order not booked yet goes straight to the pipeline, which books first
+    // and captures after: charged first, a slot that turns out to be taken
+    // would leave the customer charged with no appointment and nothing to
+    // void. A gift-card-only order was charged when it was paid.
+    const holdOfBookedOrder =
+      !isImmediateCapture(loaded.items) && !!loaded.order.booked_at && tp.status !== 'captured'
+    if (!loaded.order.captured_at && holdOfBookedOrder) {
       const res = await captureTilopayPayment(loaded.order.order_number, tp.amount_cents)
       if (!res.ok) return notDone(res, 'Tilopay rechazó la captura')
       await supabase.from('order_payments').update({ status: 'captured', updated_at: now }).eq('id', tp.id)
@@ -91,17 +113,35 @@ export async function POST(
 
   if (action === 'void') {
     if (!tp) return NextResponse.json({ error: 'No hay pago con tarjeta en esta orden' }, { status: 400 })
+    if (!hasHoldToRelease(current)) {
+      return NextResponse.json(
+        { error: 'Este pedido no tiene una autorización que anular. Si ya fue cobrado, usa "Reembolsar".' },
+        { status: 409 }
+      )
+    }
     const res = await voidTilopayPayment(loaded.order.order_number, tp.amount_cents)
     if (!res.ok) return notDone(res, 'Tilopay rechazó la anulación')
     await supabase.from('order_payments').update({ status: 'voided', updated_at: now }).eq('id', tp.id)
+    // A lost slot was cancelled when the slot was lost: releasing its hold
+    // later does not move that date.
     await supabase.from('orders')
-      .update({ status: 'cancelled', cancelled_at: now, updated_at: now })
+      .update(
+        loaded.order.status === 'cancelled'
+          ? { updated_at: now }
+          : { status: 'cancelled', cancelled_at: now, updated_at: now }
+      )
       .eq('id', id)
     return NextResponse.json({ ok: true })
   }
 
   if (action === 'refund') {
     if (!tp) return NextResponse.json({ error: 'No hay pago con tarjeta en esta orden' }, { status: 400 })
+    if (!hasChargeToRefund(current)) {
+      return NextResponse.json(
+        { error: 'Este pedido no tiene un cobro que reembolsar: no se cobró, o ya fue reembolsado.' },
+        { status: 409 }
+      )
+    }
     const amountCents = Math.min(Number(body.amountCents) || tp.amount_cents, tp.amount_cents)
     const res = await refundTilopayPayment(loaded.order.order_number, amountCents, 2)
     if (!res.ok) return notDone(res, 'Tilopay rechazó el reembolso')

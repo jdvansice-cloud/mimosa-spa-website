@@ -135,6 +135,10 @@ export default function AdminPedidosPage() {
         body: JSON.stringify({ action }),
       })
       const json = await res.json()
+      // 409: the order is no longer as this list showed it (someone else, or
+      // the automatic run, got to it first). Show it as it is now, with the
+      // reason the action was refused.
+      if (res.status === 409) await load()
       if (!res.ok) throw new Error(json.error || 'Error')
       if (json.manualSteps) alert(`Reembolso hecho.\n\nPasos manuales:\n• ${json.manualSteps.join('\n• ')}`)
       await load()
