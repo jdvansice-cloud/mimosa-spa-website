@@ -8,6 +8,47 @@ import type { SupabaseClient } from '@supabase/supabase-js'
 export type FakeRow = Record<string, unknown>
 export type FakeTables = Record<string, FakeRow[]>
 
+/** Splits "a,and(b,c),d" on the commas that are not inside parentheses. */
+function splitTopLevel(list: string): string[] {
+  const parts: string[] = []
+  let depth = 0
+  let start = 0
+  for (let i = 0; i < list.length; i++) {
+    if (list[i] === '(') depth++
+    else if (list[i] === ')') depth--
+    else if (list[i] === ',' && depth === 0) {
+      parts.push(list.slice(start, i))
+      start = i + 1
+    }
+  }
+  parts.push(list.slice(start))
+  return parts
+}
+
+/**
+ * One condition of PostgREST's logic syntax, as passed to `.or()`: `col.eq.v`,
+ * `col.in.(a,b)`, `col.is.null`, and nested `and(...)` / `or(...)`. Anything
+ * else throws, so a filter this double cannot read fails the test instead of
+ * matching everything.
+ */
+function logicCondition(expr: string): (r: FakeRow) => boolean {
+  const group = /^(and|or)\((.*)\)$/.exec(expr)
+  if (group) {
+    const parts = splitTopLevel(group[2]).map(logicCondition)
+    return group[1] === 'and' ? (r) => parts.every((p) => p(r)) : (r) => parts.some((p) => p(r))
+  }
+  const eq = /^(\w+)\.eq\.([^(),]+)$/.exec(expr)
+  if (eq) return (r) => r[eq[1]] != null && String(r[eq[1]]) === eq[2]
+  const isNull = /^(\w+)\.is\.null$/.exec(expr)
+  if (isNull) return (r) => (r[isNull[1]] ?? null) === null
+  const oneOf = /^(\w+)\.in\.\(([^()]*)\)$/.exec(expr)
+  if (oneOf) {
+    const values = oneOf[2].split(',')
+    return (r) => r[oneOf[1]] != null && values.includes(String(r[oneOf[1]]))
+  }
+  throw new Error(`fakeSupabase: cannot read this filter: ${expr}`)
+}
+
 export function fakeSupabase(tables: FakeTables): SupabaseClient {
   const from = (table: string) => {
     const filters: Array<(r: FakeRow) => boolean> = []
@@ -49,6 +90,7 @@ export function fakeSupabase(tables: FakeTables): SupabaseClient {
       lt: (col: string, v: unknown) => (filters.push((r) => r[col] != null && String(r[col]) < String(v)), q),
       gte: (col: string, v: unknown) => (filters.push((r) => r[col] != null && String(r[col]) >= String(v)), q),
       in: (col: string, vs: unknown[]) => (filters.push((r) => vs.includes(r[col])), q),
+      or: (conditions: string) => (filters.push(logicCondition(`or(${conditions})`)), q),
       order: (col: string, o?: { ascending?: boolean }) => {
         sort = { col, asc: o?.ascending !== false }
         return q
