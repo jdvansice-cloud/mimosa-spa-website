@@ -1,5 +1,7 @@
 // Inline-styled HTML emails for gift-card delivery (brand: gold/cream, serif display).
 
+import { positionLabel, type CardPosition } from '@/lib/giftshop/cardNumbering'
+
 export const GOLD = '#FCCF08'
 export const CREAM = '#FDFAF5'
 export const DARK = '#333333'
@@ -33,6 +35,12 @@ interface GiftEmailData {
   itemName: string
   message?: string | null
   giftUrl: string
+  /**
+   * Set when the same person gets several cards from one purchase, each in its
+   * own email: this card's place among them, so they do not read as one card
+   * sent twice.
+   */
+  position?: CardPosition | null
 }
 
 export function recipientGiftEmail(d: GiftEmailData): { subject: string; html: string } {
@@ -40,10 +48,19 @@ export function recipientGiftEmail(d: GiftEmailData): { subject: string; html: s
   // The card's name is part of the subject: two cards for the same person
   // would otherwise share one subject, and mail apps stack those as a single
   // conversation where the second card is easy to miss.
-  const card = d.itemName.replace(/\s+/g, ' ').trim()
+  // With several cards the subject also numbers this one ("1 de 2"): two
+  // cards of the same name would share a subject otherwise.
+  const pos = d.position && d.position.total > 1 ? d.position : null
+  const numbered = pos ? (en ? ` (${pos.index} of ${pos.total})` : ` (${pos.index} de ${pos.total})`) : ''
+  const card = d.itemName.replace(/\s+/g, ' ').trim() + numbered
   const subject = en
     ? `${d.buyerName} sent you a Mimosa Spa gift: ${card} 🎁`
     : `${d.buyerName} te envió un regalo de Mimosa Spa: ${card} 🎁`
+  const several = pos
+    ? en
+      ? `You received ${pos.total} gift cards. This is ${pos.index} of ${pos.total}; each one arrives in its own email and has its own code.`
+      : `Recibiste ${pos.total} gift cards. Esta es la ${pos.index} de ${pos.total}; cada una llega en su propio correo y tiene su propio código.`
+    : ''
   const html = shell(`
     <div style="padding:32px 28px;text-align:center">
       <p style="font-size:14px;color:#8B8680;margin:0 0 6px">${
@@ -51,9 +68,15 @@ export function recipientGiftEmail(d: GiftEmailData): { subject: string; html: s
       }</p>
       <h1 style="font-family:Georgia,serif;font-size:26px;margin:0 0 18px">${esc(d.recipientName)}</h1>
       <div style="background:${CREAM};border:2px solid ${GOLD};border-radius:14px;padding:24px;margin-bottom:20px">
+        ${
+          pos
+            ? `<div style="font-size:11px;font-weight:bold;letter-spacing:1px;text-transform:uppercase;color:#a3701c;margin-bottom:8px">${positionLabel(pos, en ? 'en' : 'es')}</div>`
+            : ''
+        }
         <div style="font-size:13px;color:#8B8680;margin-bottom:4px">${esc(d.itemName)}</div>
         <div style="font-family:Georgia,serif;font-size:34px;color:#a3701c">${esc(d.amountLabel)}</div>
       </div>
+      ${several ? `<p style="font-size:13px;color:#5c6157;margin:-6px 0 20px">${several}</p>` : ''}
       ${
         d.message
           ? `<p style="font-style:italic;color:#5c6157;margin:0 0 22px">“${esc(d.message)}”<br/><span style="font-style:normal;font-size:13px">— ${esc(d.buyerName)}</span></p>`

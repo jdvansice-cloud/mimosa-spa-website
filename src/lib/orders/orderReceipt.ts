@@ -15,6 +15,7 @@ import {
 import { esc } from '@/lib/email/templates/giftcard'
 import { paymentSummary } from '@/lib/giftshop/paymentSummary'
 import { discountLine, giftForwardUrl, isSelfDelivery, longDateLabel } from '@/lib/giftshop/thankYou'
+import { positionInPurchase } from '@/lib/giftshop/cardNumbering'
 import { SITE_URL } from '@/lib/nav'
 import { usd, usdWhole } from '@/lib/money'
 
@@ -140,12 +141,19 @@ export function buildOrderReceiptData(input: {
   const en = locale === 'en'
   const byNumber = new Map(children.map(c => [c.order_number, c]))
 
+  // Several cards on one receipt are numbered ("Gift card 1 de 2"), so two
+  // cards for the same person do not read as the same card listed twice.
+  const gcTotal = items.filter(i => i.item_type === 'gift_card').length
   let gcIndex = 0
   const lines: OrderReceiptData['lines'] = items.map(item => {
     if (item.item_type === 'gift_card') {
       const child = byNumber.get(`${order.order_number}-G${++gcIndex}`)
+      const position = positionInPurchase(gcIndex - 1, gcTotal)
       if (child) {
-        return cardLine(child, child.gift_card_id ? cards.get(child.gift_card_id) : undefined, locale, siteUrl, now, item.name_es)
+        return {
+          ...cardLine(child, child.gift_card_id ? cards.get(child.gift_card_id) : undefined, locale, siteUrl, now, item.name_es),
+          position,
+        }
       }
       // Child not created yet: still list what was bought, without links.
       return {
@@ -154,6 +162,7 @@ export function buildOrderReceiptData(input: {
         recipientName: item.gc_recipient_name ?? order.buyer_name ?? '',
         valueLabel: valueLabel(item.gc_face_value_cents ?? item.total_cents),
         deliveryLine: en ? 'being prepared' : 'en preparación',
+        position,
       }
     }
     return {

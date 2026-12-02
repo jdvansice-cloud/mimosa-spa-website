@@ -6,6 +6,7 @@ import { ClearBagOnMount } from '@/components/checkout/ClearBagOnMount'
 import { WhatsAppBookingLink } from '@/components/shared/WhatsAppBookingLink'
 import { SITE_URL } from '@/lib/nav'
 import { thankYouSentence, isSelfDelivery, isPaidStatus, giftForwardUrl } from '@/lib/giftshop/thankYou'
+import { childIndex, positionInPurchase, positionLabel } from '@/lib/giftshop/cardNumbering'
 import { usd, usdWhole } from '@/lib/money'
 
 export const dynamic = 'force-dynamic'
@@ -218,13 +219,16 @@ export default async function CheckoutGraciasPage({
                 {children.map(child => {
                   const token = child.gift_card_id ? tokens.get(child.gift_card_id) : undefined
                   const giftUrl = token ? `${SITE_URL}/gift/${token}` : null
+                  const index0 = childIndex(child.order_number)
+                  const position = index0 == null ? null : positionInPurchase(index0, giftCards.length)
                   return (
                     <div key={child.id} className="border border-gold/30 rounded-xl p-4">
-                      {/* With several cards, say which one each box is about:
+                      {/* With several cards, number each box and name its card:
                           two cards for the same person read identically otherwise. */}
-                      {children.length > 1 && child.item_name && (
+                      {position && (
                         <p className="text-xs font-semibold uppercase tracking-wide text-warm-gray mb-1 break-words">
-                          {child.item_name}
+                          <span className="text-gold-700">{positionLabel(position, loc)}</span>
+                          {child.item_name ? ` · ${child.item_name}` : ''}
                         </p>
                       )}
                       <p className="text-sm text-dark mb-3 break-words">{thankYouSentence(child, loc)}</p>

@@ -4,6 +4,7 @@
 // they are used at the spa) and it says so.
 
 import { shell, esc, GOLD, CREAM, DARK } from './giftcard'
+import { positionLabel, type CardPosition } from '@/lib/giftshop/cardNumbering'
 
 export interface ReceiptCardLine {
   kind: 'gift_card'
@@ -18,6 +19,8 @@ export interface ReceiptCardLine {
   serial?: string | null
   giftUrl?: string | null
   whatsappForwardUrl?: string | null
+  /** This card's place among the purchase's cards; unset for a single card. */
+  position?: CardPosition | null
 }
 
 export interface ReceiptServiceLine {
@@ -83,6 +86,11 @@ function cardBlock(c: ReceiptCardLine, en: boolean): string {
   ].join('')
   return `
   <div style="border:1px solid #eee5d8;border-radius:12px;padding:14px 16px;margin:0 0 12px">
+    ${
+      c.position
+        ? `<div style="font-size:11px;font-weight:bold;letter-spacing:1px;text-transform:uppercase;color:#a3701c;margin:0 0 6px">${positionLabel(c.position, en ? 'en' : 'es')}</div>`
+        : ''
+    }
     <table style="width:100%;border-collapse:collapse"><tr>
       <td style="font-size:15px;font-weight:bold;color:${DARK}">${esc(c.name)}</td>
       <td style="font-size:15px;font-weight:bold;color:${DARK};text-align:right;white-space:nowrap">${esc(c.valueLabel)}</td>
@@ -154,6 +162,15 @@ export function orderReceiptEmail(d: OrderReceiptData): { subject: string; html:
       <div style="font-size:12px;letter-spacing:1px;text-transform:uppercase;color:${MUTED};margin:0 0 8px">
         ${en ? 'What you bought' : 'Tu compra'}
       </div>
+      ${
+        cards.length > 1
+          ? `<p style="font-size:13px;color:${SOFT};margin:0 0 10px">${
+              en
+                ? `These are ${cards.length} separate gift cards: each one has its own code and its own link.`
+                : `Son ${cards.length} gift cards distintas: cada una tiene su propio código y su propio enlace.`
+            }</p>`
+          : ''
+      }
       ${d.lines.map(l => (l.kind === 'gift_card' ? cardBlock(l, en) : serviceBlock(l))).join('')}
 
       <table style="width:100%;border-collapse:collapse;margin:6px 0 18px;border-top:1px solid ${RULE}">

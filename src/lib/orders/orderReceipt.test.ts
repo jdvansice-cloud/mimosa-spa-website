@@ -169,3 +169,49 @@ describe('card label in the staff notice', () => {
     expect(noticeCardLabel(null, 5000)).toBe('Gift Card (vale $50)')
   })
 })
+
+// Owner, 2026-12-02: with more than one card on a receipt, the buyer must be
+// able to tell they are different cards.
+describe('receipt with several gift cards', () => {
+  const two = buildOrderReceiptData({ loaded: loaded(), children: [child(1), child(2)], cards, siteUrl: 'https://x', now })
+
+  it('numbers each card', () => {
+    expect(two.lines[0]).toMatchObject({ position: { index: 1, total: 2 } })
+    expect(two.lines[1]).toMatchObject({ position: { index: 2, total: 2 } })
+  })
+
+  it('numbers a card whose row does not exist yet too', () => {
+    const d = buildOrderReceiptData({ loaded: loaded(), children: [child(1)], cards, siteUrl: 'https://x', now })
+    expect(d.lines[1]).toMatchObject({ deliveryLine: 'en preparación', position: { index: 2, total: 2 } })
+  })
+
+  it('writes the number on each card and says they are separate cards', () => {
+    const { html } = orderReceiptEmail(two)
+    expect(html).toContain('Gift card 1 de 2')
+    expect(html).toContain('Gift card 2 de 2')
+    expect(html).toContain('Son 2 gift cards distintas: cada una tiene su propio código y su propio enlace.')
+    const en = orderReceiptEmail({ ...two, locale: 'en' }).html
+    expect(en).toContain('Gift card 1 of 2')
+    expect(en).toContain('These are 2 separate gift cards: each one has its own code and its own link.')
+  })
+
+  it('does not number a single card', () => {
+    const l = loaded()
+    l.items = [l.items[0]]
+    const one = buildOrderReceiptData({ loaded: l, children: [child(1)], cards, siteUrl: 'https://x', now })
+    expect(one.lines[0].kind === 'gift_card' && one.lines[0].position).toBeFalsy()
+    const { html } = orderReceiptEmail(one)
+    expect(html).not.toContain('Gift card 1 de')
+    expect(html).not.toContain('distintas')
+  })
+
+  it('the old shop’s one-card receipt is not numbered', () => {
+    const d = buildSingleCardReceiptData({
+      order: { ...child(1), order_number: 'GC261201-AAAAAA', buyer_name: 'Juan', buyer_email: 'juan@example.com', locale: 'es' },
+      card: { view_token: 'tokA', serial: 'MO000001' },
+      siteUrl: 'https://x',
+      now,
+    })
+    expect(d.lines[0].kind === 'gift_card' && d.lines[0].position).toBeFalsy()
+  })
+})
