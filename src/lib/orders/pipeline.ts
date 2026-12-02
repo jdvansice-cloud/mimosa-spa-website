@@ -250,6 +250,7 @@ export async function runPaidOrderPipeline(
   // SalesNotes, so Mindbody ↔ efactura reconcile without leaving Mindbody.
   const preflight = await preflightServiceSale(supabase, orderId)
   let posted = preflight.ok
+  let invoiceFailed = false
 
   if (preflight.ok) {
     // Invoicing never blocks the customer: on failure the order stays paid and
@@ -258,8 +259,12 @@ export async function runPaidOrderPipeline(
     try {
       const { emitInvoiceForOrder } = await import('@/lib/efactura/emit')
       const inv = await emitInvoiceForOrder(orderId, { supabase })
-      if (!inv.ok) await fail(supabase, orderId, 'invoice_failed', inv.error)
+      if (!inv.ok) {
+        invoiceFailed = true
+        await fail(supabase, orderId, 'invoice_failed', inv.error)
+      }
     } catch (e) {
+      invoiceFailed = true
       await fail(supabase, orderId, 'invoice_failed', e instanceof Error ? e.message : 'unknown')
     }
     posted = await commitServiceSale(supabase, orderId)
@@ -289,6 +294,12 @@ export async function runPaidOrderPipeline(
     await setOrder(supabase, orderId, {
       status: 'fulfilled',
       fulfilled_at: final.order.status === 'fulfilled' ? undefined : nowIso(),
+      // The sale is posted and every card is issued, so a failure an earlier
+      // attempt left on the order is over: without this a finished order kept
+      // saying "failed" in the admin list. The one thing that can still be
+      // owed is the invoice, and only this run knows: when it failed just
+      // now, what it recorded stays, so the list can offer to run it again.
+      ...(invoiceFailed ? {} : { failure_code: null, failure_detail: null }),
     })
   }
   return { ok: true }
