@@ -75,13 +75,16 @@ export async function POST(request: NextRequest) {
 
     const publicUrl = urlData.publicUrl
 
-    // Update the site_images table
+    // Update the site_images row for this key, when it has one. Gift card and
+    // membership settings keep their image in their own table: they upload
+    // here only to store the file and get its address back, so a key with no
+    // row is not a failure.
     const { data: updateData, error: updateError } = await supabase
       .from('site_images')
       .update({ image_url: publicUrl })
       .eq('key', imageKey)
       .select()
-      .single()
+      .maybeSingle()
 
     if (updateError) {
       console.error('Database update error:', updateError)
@@ -91,7 +94,7 @@ export async function POST(request: NextRequest) {
       )
     }
 
-    revalidateTag(SITE_IMAGES_TAG, 'max')
+    if (updateData) revalidateTag(SITE_IMAGES_TAG, 'max')
     return NextResponse.json({
       data: updateData,
       url: publicUrl
