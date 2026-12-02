@@ -173,8 +173,47 @@ export function verifyTilopayHash(p: TilopayCallbackParams): boolean {
   })
 }
 
-// processModification types: 1 = capture a prior authorization,
-// 2 = refund, 3 = reversal/void.
+// ---- processModification: capture, refund, reversal --------------------------
+//
+// types: 1 = capture a prior authorization, 2 = refund, 3 = reversal/void.
+//
+// An HTTP 200 does not mean the change was made. Tilopay's documentation
+// (procesos-operativos/process-modification and /errors, read on 2026-12-02):
+//   approved   {"type":"100","ReasonCode":"1101","ReasonCodeDescription":"Transaccion aprobada",…}
+//   rejected   {"type":"100","ReasonCode":"3","ReasonCodeDescription":"Invalid Retrieval reference number",…}
+//   error      {"type":"400","message":"Order number: … does not exist"}   (type 300 or 400)
+// and it warns that errors may come with HTTP 200 or with HTTP 4xx. Reading
+// only the status made a rejected capture look charged and a rejected refund
+// look refunded.
+//
+// No real answer of this endpoint had been seen when this was written, so the
+// body is only believed when it speaks clearly: a rejection or an error fails
+// the call; an answer in some other shape is read by its HTTP status, as
+// before, and logged so the real shape shows up the first time it happens.
+
+export type TilopayModificationVerdict = 'approved' | 'rejected' | 'unrecognized'
+
+const MODIFICATION_APPROVED = '1101'
+
+/** What the body of a processModification answer says about the change that was asked for. */
+export function readTilopayModification(body: unknown): TilopayModificationVerdict {
+  if (!body || typeof body !== 'object' || Array.isArray(body)) return 'unrecognized'
+  const b = body as Record<string, unknown>
+  if (text(b.error)) return 'rejected'
+  // "100" is "processed"; the error envelopes carry 300 or 400.
+  if (Number(text(b.type)) >= 300) return 'rejected'
+  const reason = text(b.ReasonCode)
+  if (!reason) return 'unrecognized'
+  if (reason === MODIFICATION_APPROVED) return 'approved'
+  // An approval under a code other than the documented one: Tilopay's own
+  // wording is believed before a change that went through is called a failure.
+  const said = text(b.ReasonCodeDescription)
+  const saysApproved = /aprobad|approved/i.test(said) && !/\bno\b|\bnot\b|rechaz|declin|deneg|denied/i.test(said)
+  return saysApproved ? 'approved' : 'rejected'
+}
+
+const MODIFICATION_NAME = { 1: 'capture', 2: 'refund', 3: 'reversal' } as const
+
 async function processModification(
   orderNumber: string,
   amountCents: number,
@@ -199,10 +238,23 @@ async function processModification(
     }),
   })
   const raw = await res.json().catch(() => null)
-  return { ok: res.ok, raw }
+  const verdict = readTilopayModification(raw)
+  const ok = res.ok && verdict !== 'rejected'
+  // Only Tilopay's answer is logged, never the request (it carries the key).
+  const answer = (JSON.stringify(raw) ?? '').slice(0, 400)
+  if (!ok) {
+    console.error(`Tilopay did not approve the ${MODIFICATION_NAME[type]} of ${orderNumber} (HTTP ${res.status}):`, answer)
+  } else if (verdict === 'unrecognized') {
+    console.warn(
+      `Tilopay answered the ${MODIFICATION_NAME[type]} of ${orderNumber} in a shape that is not the documented one; ` +
+      `read as done from HTTP ${res.status}:`,
+      answer
+    )
+  }
+  return { ok, raw }
 }
 
-/** Capture a `capture: 0` authorization (amount ≤ authorized amount). */
+/** Capture a `capture: 0` authorization (amount ≤ authorized amount). `ok` is false when Tilopay rejects it, whatever the HTTP status. */
 export function captureTilopayPayment(orderNumber: string, amountCents: number) {
   return processModification(orderNumber, amountCents, 1)
 }

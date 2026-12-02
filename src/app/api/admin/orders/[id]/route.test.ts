@@ -111,3 +111,69 @@ describe('POST /api/admin/orders/[id] with action "capture"', () => {
     expect(order()).toMatchObject({ status: 'booked', failure_code: 'capture_failed', captured_at: null })
   })
 })
+
+// What the answer of Tilopay decides here. Whether an answer is a "no" is read
+// from its body, not from the HTTP status: see lib/payments/tilopay.test.ts.
+describe('POST /api/admin/orders/[id] with action "void"', () => {
+  const seedHeld = () =>
+    seedServiceOrder({ status: 'authorized' }, { status: 'authorized', tilopay_tpt: '6590905' })
+
+  it('releases the hold and cancels the order when Tilopay approves', async () => {
+    seedHeld()
+
+    const res = await act('void')
+
+    expect(res.status).toBe(200)
+    expect(world.calls).toEqual(['tilopay:void'])
+    expect(world.tables.order_payments[0].status).toBe('voided')
+    expect(order().status).toBe('cancelled')
+  })
+
+  it('changes nothing when Tilopay rejects the void: the hold is still on the card', async () => {
+    seedHeld()
+    world.tilopayRefuses = true
+
+    const res = await act('void')
+
+    expect(res.status).toBe(502)
+    expect((await res.json()).error).toBe('Tilopay rechazó la anulación')
+    expect(world.tables.order_payments[0].status).toBe('authorized')
+    expect(order().status).toBe('authorized')
+  })
+})
+
+describe('POST /api/admin/orders/[id] with action "refund"', () => {
+  const seedFinished = () =>
+    seedServiceOrder(
+      {
+        status: 'fulfilled', captured_at: '2026-12-02T20:31:05.000Z', fulfilled_at: '2026-12-02T20:31:09.000Z',
+        mindbody_sale_id: 9001, notes: null,
+      },
+      { status: 'captured', tilopay_tpt: '6590905' }
+    )
+
+  it('marks the order refunded and emits the credit note when Tilopay approves', async () => {
+    seedFinished()
+
+    const res = await act('refund')
+
+    expect(res.status).toBe(200)
+    expect(world.calls).toEqual(['tilopay:refund', 'credit-note'])
+    expect(world.tables.order_payments[0].status).toBe('refunded')
+    expect(order()).toMatchObject({ status: 'refunded', pos_refund_required: true })
+  })
+
+  it('changes nothing when Tilopay rejects the refund: no credit note, and the order is not marked refunded', async () => {
+    seedFinished()
+    world.tilopayRefuses = true
+
+    const res = await act('refund')
+
+    expect(res.status).toBe(502)
+    expect((await res.json()).error).toBe('Tilopay rechazó el reembolso')
+    expect(world.calls).toEqual(['tilopay:refund'])
+    expect(world.tables.order_payments[0].status).toBe('captured')
+    expect(order()).toMatchObject({ status: 'fulfilled', notes: null })
+    expect(order().pos_refund_required).toBeFalsy()
+  })
+})

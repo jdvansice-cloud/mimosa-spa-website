@@ -6,6 +6,10 @@ import {
   tilopayAmountToCents,
   parseTilopayConsult,
   consultTilopayOrder,
+  readTilopayModification,
+  captureTilopayPayment,
+  voidTilopayPayment,
+  refundTilopayPayment,
 } from './tilopay'
 
 // Test-only credentials: the hash is keyed with them, nothing is sent anywhere.
@@ -277,5 +281,148 @@ describe('consultTilopayOrder', () => {
   it('reports a failure when Tilopay cannot be reached', async () => {
     vi.stubGlobal('fetch', vi.fn(async () => { throw new Error('socket hang up') }))
     expect(await consultTilopayOrder('MO-0003FD', 'tok')).toEqual({ ok: false, error: 'socket hang up' })
+  })
+})
+
+// processModification (capture, void, refund). The bodies are the ones in
+// Tilopay's documentation (procesos-operativos/process-modification and
+// /errors): the result is in the body, and an HTTP 200 does not mean it worked.
+const APPROVED = { type: '100', transactionId: 954183, ReasonCode: '1101', ReasonCodeDescription: 'Transaccion aprobada', OrderHash: 'abc' }
+const REJECTED = { type: '100', transactionId: 954183, ReasonCode: '3', ReasonCodeDescription: 'Invalid Retrieval reference number', OrderHash: 'abc' }
+const NO_SUCH_ORDER = { type: '400', message: 'Order number: MO-0004AB does not exist' }
+
+describe('readTilopayModification', () => {
+  it('reads the documented approval', () => {
+    expect(readTilopayModification(APPROVED)).toBe('approved')
+  })
+
+  it('reads an approval whose codes come as numbers', () => {
+    expect(readTilopayModification({ ...APPROVED, type: 100, ReasonCode: 1101 })).toBe('approved')
+  })
+
+  it('reads the documented rejection: processed, with a reason code that is not the approval', () => {
+    expect(readTilopayModification(REJECTED)).toBe('rejected')
+  })
+
+  it.each(['300', '400', 400, '500'])('reads an error envelope of type %s as a rejection', (type) => {
+    expect(readTilopayModification({ type, message: 'Order number: MO-0004AB does not exist' })).toBe('rejected')
+  })
+
+  it('reads an { error } body as a rejection', () => {
+    expect(readTilopayModification({ error: 'Unauthorized' })).toBe('rejected')
+  })
+
+  // The documentation gives 1101 as the approval. Should Tilopay ever approve
+  // under another code, its own wording is believed before a charge that went
+  // through is called a failure.
+  it('believes "aprobada" in the description when the code is not the documented one', () => {
+    expect(readTilopayModification({ type: '100', ReasonCode: '00', ReasonCodeDescription: 'Transacción aprobada' })).toBe('approved')
+  })
+
+  it('does not believe a description that says it was not approved', () => {
+    expect(readTilopayModification({ type: '100', ReasonCode: '5', ReasonCodeDescription: 'Transaccion no aprobada' })).toBe('rejected')
+    expect(readTilopayModification({ type: '100', ReasonCode: '5', ReasonCodeDescription: 'Not approved' })).toBe('rejected')
+  })
+
+  it.each([
+    ['nothing', null],
+    ['text', '<html>ok</html>'],
+    ['an empty object', {}],
+    ['a list', []],
+    ['"processed" with no reason code', { type: '100', transactionId: 954183 }],
+    ['a shape nobody documented', { status: 'ok', id: 954183 }],
+  ])('says "unrecognized" for %s, instead of guessing', (_what, body) => {
+    expect(readTilopayModification(body)).toBe('unrecognized')
+  })
+})
+
+describe('captureTilopayPayment, voidTilopayPayment and refundTilopayPayment', () => {
+  const json = (body: unknown, status = 200) =>
+    new Response(JSON.stringify(body), { status, headers: { 'Content-Type': 'application/json' } })
+  /** Tilopay, answering the login and then `answer` to the modification. */
+  const tilopay = (answer: () => Response) => {
+    const fetchMock = vi.fn(async (url: string) =>
+      url.endsWith('/login') ? json({ access_token: 'tok-123' }) : answer()
+    )
+    vi.stubGlobal('fetch', fetchMock)
+    return fetchMock
+  }
+  const sent = (fetchMock: ReturnType<typeof tilopay>) => {
+    const [url, init] = fetchMock.mock.calls[1] as unknown as [string, RequestInit]
+    return { url, auth: (init.headers as Record<string, string>).Authorization, body: JSON.parse(init.body as string) }
+  }
+  let logged: { error: ReturnType<typeof vi.spyOn>; warn: ReturnType<typeof vi.spyOn> }
+
+  beforeAll(() => {
+    logged = {
+      error: vi.spyOn(console, 'error').mockImplementation(() => {}),
+      warn: vi.spyOn(console, 'warn').mockImplementation(() => {}),
+    }
+  })
+  afterEach(() => {
+    vi.unstubAllGlobals()
+    logged.error.mockClear()
+    logged.warn.mockClear()
+  })
+  afterAll(() => {
+    logged.error.mockRestore()
+    logged.warn.mockRestore()
+  })
+
+  it('sends the modification for the order number, as capture (1), refund (2) or reversal (3)', async () => {
+    const capture = tilopay(() => json(APPROVED))
+    await captureTilopayPayment('MO-0004AB', 10000)
+    expect(sent(capture)).toEqual({
+      url: 'https://app.tilopay.com/api/v1/processModification',
+      auth: 'Bearer tok-123',
+      body: { orderNumber: 'MO-0004AB', key: KEY, amount: '100.00', type: 1, hashVersion: 'V2' },
+    })
+
+    const refund = tilopay(() => json(APPROVED))
+    await refundTilopayPayment('MO-0004AB', 2550)
+    expect(sent(refund).body).toMatchObject({ amount: '25.50', type: 2 })
+
+    const reversal = tilopay(() => json(APPROVED))
+    await voidTilopayPayment('MO-0004AB', 10000)
+    expect(sent(reversal).body).toMatchObject({ amount: '100.00', type: 3 })
+  })
+
+  it('is ok when Tilopay approves', async () => {
+    tilopay(() => json(APPROVED))
+    expect(await captureTilopayPayment('MO-0004AB', 10000)).toEqual({ ok: true, raw: APPROVED })
+    expect(logged.error).not.toHaveBeenCalled()
+    expect(logged.warn).not.toHaveBeenCalled()
+  })
+
+  it('is NOT ok when Tilopay rejects a capture with HTTP 200, and keeps its answer', async () => {
+    tilopay(() => json(REJECTED))
+    expect(await captureTilopayPayment('MO-0004AB', 10000)).toEqual({ ok: false, raw: REJECTED })
+    expect(logged.error).toHaveBeenCalledTimes(1)
+  })
+
+  it('is NOT ok when Tilopay rejects a refund with HTTP 200', async () => {
+    tilopay(() => json(REJECTED))
+    expect(await refundTilopayPayment('MO-0004AB', 10000)).toEqual({ ok: false, raw: REJECTED })
+  })
+
+  it('is NOT ok when Tilopay answers a reversal with an error envelope and HTTP 200', async () => {
+    tilopay(() => json(NO_SUCH_ORDER))
+    expect(await voidTilopayPayment('MO-0004AB', 10000)).toEqual({ ok: false, raw: NO_SUCH_ORDER })
+  })
+
+  it('is not ok on an HTTP error, whatever the body says', async () => {
+    tilopay(() => json(APPROVED, 500))
+    expect(await captureTilopayPayment('MO-0004AB', 10000)).toEqual({ ok: false, raw: APPROVED })
+  })
+
+  // Nothing in the body says it failed, and nothing says it worked: read by
+  // the HTTP status as before, and say so in the log.
+  it('falls back to the HTTP status for an answer it does not recognize, and logs it', async () => {
+    tilopay(() => json({ status: 'ok', id: 954183 }))
+    expect(await captureTilopayPayment('MO-0004AB', 10000)).toEqual({ ok: true, raw: { status: 'ok', id: 954183 } })
+    expect(logged.warn).toHaveBeenCalledTimes(1)
+
+    tilopay(() => new Response('<html>ok</html>', { status: 200 }))
+    expect(await captureTilopayPayment('MO-0004AB', 10000)).toEqual({ ok: true, raw: null })
   })
 })
