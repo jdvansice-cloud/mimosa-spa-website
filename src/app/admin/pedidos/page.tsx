@@ -4,6 +4,7 @@ import { useCallback, useEffect, useState } from 'react'
 import { AlertTriangle, Loader2, RefreshCw, ShoppingBag } from 'lucide-react'
 import { AdminPage } from '@/components/admin/AdminPage'
 import { AdminTable, CardField, StatusPill, type AdminColumn } from '@/components/admin/AdminTable'
+import { canRetryOrder } from '@/lib/orders/paidStatus'
 
 interface OrderItem {
   item_type: string
@@ -137,9 +138,6 @@ export default function AdminPedidosPage() {
 
   const posRefundPending = (o: OrderRow) => o.pos_refund_required && !o.pos_refund_done_at
 
-  const needsAttentionFor = (o: OrderRow) =>
-    !!o.failure_code || ['authorized', 'booked', 'captured'].includes(o.status) || posRefundPending(o)
-
   const orderCell = (o: OrderRow) => (
     <>
       <button onClick={() => setExpanded(expanded === o.id ? null : o.id)}
@@ -202,7 +200,10 @@ export default function AdminPedidosPage() {
 
   const actions = (o: OrderRow) => (
     <div className="flex flex-wrap gap-1.5">
-      {needsAttentionFor(o) && !posRefundPending(o) && (
+      {/* Only for a paid order with work left: "Reintentar" runs the paid-order
+          pipeline, so it is never offered for a declined, abandoned, cancelled
+          or refunded order. */}
+      {canRetryOrder(o) && !posRefundPending(o) && (
         <button
           onClick={() => act(o.id, o.failure_code === 'capture_failed' ? 'capture' : 'retry')}
           disabled={busyId === o.id}

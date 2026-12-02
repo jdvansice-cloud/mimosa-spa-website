@@ -1,0 +1,60 @@
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
+import { NextRequest } from 'next/server'
+import { bookRoute, seedGiftCardOrder, world } from '@/lib/testing/orderPipelineWorld'
+
+// The admin "Reintentar" button, through the real route and the real pipeline,
+// against an in-memory database (see lib/testing/orderPipelineWorld.ts).
+vi.mock('@/lib/giftcards/auth', () => ({ getGiftCardAdminContext: async () => ({ email: 'recepcion@example.com' }) }))
+vi.mock('@/lib/nav', () => ({ SITE_URL: 'https://mimosa.example' }))
+vi.mock('@supabase/supabase-js', async () => (await import('@/lib/testing/orderPipelineWorld')).supabaseModule)
+vi.mock('@/lib/booking/mindbody', async () => (await import('@/lib/testing/orderPipelineWorld')).mindbodyModule)
+vi.mock('@/lib/payments/tilopay', async () => (await import('@/lib/testing/orderPipelineWorld')).tilopayModule)
+vi.mock('@/lib/giftshop/fulfillment', async () => (await import('@/lib/testing/orderPipelineWorld')).fulfillmentModule)
+vi.mock('@/lib/orders/orderReceipt', async () => (await import('@/lib/testing/orderPipelineWorld')).orderReceiptModule)
+vi.mock('@/lib/efactura/emit', async () => (await import('@/lib/testing/orderPipelineWorld')).efacturaModule)
+
+import { POST } from './route'
+
+const retry = () =>
+  POST(
+    new NextRequest('https://mimosa.example/api/admin/orders/o1', {
+      method: 'POST',
+      body: JSON.stringify({ action: 'retry' }),
+    }),
+    { params: Promise.resolve({ id: 'o1' }) }
+  )
+const order = () => world.tables.orders[0]
+
+beforeEach(() => {
+  world.calls = []
+  vi.stubGlobal('fetch', bookRoute)
+})
+afterEach(() => vi.unstubAllGlobals())
+
+describe('POST /api/admin/orders/[id] with action "retry"', () => {
+  it('refuses an order whose card was declined, says why in Spanish, and issues no gift card', async () => {
+    seedGiftCardOrder({ status: 'totals_verified', failure_code: 'auth_declined' }, { status: 'failed' })
+
+    const res = await retry()
+
+    expect(world.calls).toEqual([])
+    expect(world.tables.gc_orders).toEqual([])
+    expect(order()).toMatchObject({ status: 'totals_verified', failure_code: 'auth_declined', captured_at: null })
+    expect(res.status).toBe(409)
+    expect((await res.json()).error).toMatch(/no tiene un pago confirmado/)
+  })
+
+  it('finishes a paid order whose gift card was not issued the first time', async () => {
+    seedGiftCardOrder(
+      { status: 'captured', captured_at: '2026-12-02T20:31:00.000Z', failure_code: 'posting_failed' },
+      { status: 'captured', tilopay_tpt: '6590904' }
+    )
+
+    const res = await retry()
+
+    expect(res.status).toBe(200)
+    expect((await res.json()).ok).toBe(true)
+    expect(world.calls).toContain('giftcard:issue MO-0004AB-G1')
+    expect(order().status).toBe('fulfilled')
+  })
+})

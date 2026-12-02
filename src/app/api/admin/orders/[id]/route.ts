@@ -6,7 +6,9 @@ import { SITE_URL } from '@/lib/nav'
 
 /**
  * POST /api/admin/orders/[id] — manual recovery actions.
- *  retry     re-run the pipeline (book/capture/post) — the everyday fix
+ *  retry     re-run the pipeline (book/capture/post) — the everyday fix.
+ *            Refused for an order that was never paid (declined, abandoned,
+ *            cancelled, refunded): the pipeline would complete it for free.
  *  capture   retry only the Tilopay capture after a capture_failed
  *  void      release an authorization (customer never charged)
  *  refund    refund a captured payment (Tilopay leg only — Mindbody cannot
@@ -32,6 +34,12 @@ export async function POST(
 
   if (action === 'retry') {
     const outcome = await runPaidOrderPipeline(id, SITE_URL || request.nextUrl.origin)
+    if (!outcome.ok && outcome.reason === 'not_paid') {
+      return NextResponse.json(
+        { error: 'Este pedido no tiene un pago confirmado, así que no hay nada que reintentar. Si el cliente pagó, revisa la transacción en Tilopay.' },
+        { status: 409 }
+      )
+    }
     const refreshed = await loadOrder(supabase, id)
     return NextResponse.json({ ok: outcome.ok, outcome, order: refreshed?.order })
   }
