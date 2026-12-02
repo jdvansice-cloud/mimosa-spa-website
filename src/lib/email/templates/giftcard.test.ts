@@ -1,0 +1,56 @@
+import { describe, it, expect } from 'vitest'
+import { recipientGiftEmail } from './giftcard'
+
+const gift = (over: Partial<Parameters<typeof recipientGiftEmail>[0]> = {}) =>
+  recipientGiftEmail({
+    locale: 'es',
+    recipientName: 'Gaby Cambefort',
+    buyerName: 'Juan David Vansice',
+    amountLabel: '$100',
+    itemName: 'Gift Card $100',
+    message: null,
+    giftUrl: 'https://www.mimosaretreat.com/gift/abc12345',
+    ...over,
+  })
+
+describe('gift card email to the recipient', () => {
+  // Seen on 2026-12-02 (MO-0003FE): two cards for the same person arrived with
+  // the same subject, so Gmail stacked them as one conversation and the second
+  // card was easy to miss.
+  it('names the card in the subject', () => {
+    expect(gift().subject).toBe('Juan David Vansice te envió un regalo de Mimosa Spa: Gift Card $100 🎁')
+    expect(gift({ locale: 'en' }).subject).toBe('Juan David Vansice sent you a Mimosa Spa gift: Gift Card $100 🎁')
+  })
+
+  it('gives two different cards for the same person two different subjects', () => {
+    const a = gift({ itemName: 'Gift Card $100', amountLabel: '$100' }).subject
+    const b = gift({ itemName: 'Gift Card $50', amountLabel: '$50' }).subject
+    expect(a).not.toBe(b)
+  })
+
+  it('keeps the subject on one line whatever the card is called', () => {
+    expect(gift({ itemName: '  Masaje  Relajante\n60 min ' }).subject).toBe(
+      'Juan David Vansice te envió un regalo de Mimosa Spa: Masaje Relajante 60 min 🎁'
+    )
+  })
+
+  // The email shows no code; the code is on the card page behind the button.
+  it('points to the code on the card instead of "this code"', () => {
+    const es = gift().html
+    expect(es).toContain('presenta el código de tu gift card al pagar en el spa')
+    expect(es).not.toContain('este código')
+    const en = gift({ locale: 'en' }).html
+    expect(en).toContain("show your gift card's code when paying at the spa")
+    expect(en).not.toContain('this code')
+  })
+
+  it('still shows the card, who sent it and the button to open it', () => {
+    const { html } = gift({ message: 'Feliz cumpleaños' })
+    expect(html).toContain('Gaby Cambefort')
+    expect(html).toContain('Gift Card $100')
+    expect(html).toContain('“Feliz cumpleaños”')
+    expect(html).toContain('Juan David Vansice')
+    expect(html).toContain('href="https://www.mimosaretreat.com/gift/abc12345"')
+    expect(html).toContain('Ver mi gift card')
+  })
+})
