@@ -5,6 +5,16 @@ import crypto from 'crypto'
 
 const TILOPAY_BASE = process.env.TILOPAY_API_URL || 'https://app.tilopay.com/api/v1/'
 
+// Every call has a time limit. Without one, a call that hangs holds the
+// request until the platform kills the function, and then nothing is recorded
+// at all: no failure on the order, no answer for the customer. With one, the
+// call ends by itself and the caller deals with it (a capture, void or refund
+// that runs out of time is "sent, no answer": see processModification).
+// A change to the card is given longer than a read: giving up on one that
+// Tilopay is still working on leaves its outcome unknown.
+const TIMEOUT_MS = 15_000
+const MODIFICATION_TIMEOUT_MS = 30_000
+
 function creds() {
   const key = process.env.TILOPAY_API_KEY
   const user = process.env.TILOPAY_API_USER
@@ -25,6 +35,7 @@ export async function tilopayLogin(): Promise<string> {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ apiuser: c.user, password: c.password }),
+    signal: AbortSignal.timeout(TIMEOUT_MS),
   })
   if (!res.ok) throw new Error(`Tilopay login failed: ${res.status}`)
   const data = await res.json()
@@ -91,6 +102,7 @@ export async function createTilopayPayment(input: TilopayPaymentInput): Promise<
       hashVersion: 'V2',
       ...(input.returnData ? { returnData: input.returnData } : {}),
     }),
+    signal: AbortSignal.timeout(TIMEOUT_MS),
   })
   if (!res.ok) {
     const text = await res.text()
@@ -256,7 +268,11 @@ async function processModification(
     return { ok: false, raw: { error: why(e) }, unanswered: 'not_sent' }
   }
 
+  // The answer is read inside the same try: the time limit also covers the
+  // body, and a status line whose body never arrives says nothing about what
+  // Tilopay did.
   let res: Response
+  let text: string
   try {
     res = await fetch(`${TILOPAY_BASE}processModification`, {
       method: 'POST',
@@ -271,12 +287,19 @@ async function processModification(
         type,
         hashVersion: 'V2',
       }),
+      signal: AbortSignal.timeout(MODIFICATION_TIMEOUT_MS),
     })
+    text = await res.text()
   } catch (e) {
     console.error(`No answer from Tilopay to the ${what}; it may have been done:`, why(e))
     return { ok: false, raw: { error: why(e) }, unanswered: 'no_answer' }
   }
-  const raw = await res.json().catch(() => null)
+  let raw: unknown = null
+  try {
+    raw = JSON.parse(text)
+  } catch {
+    // Not JSON: read below as an answer in an unrecognized shape.
+  }
   const verdict = readTilopayModification(raw)
   const ok = res.ok && verdict !== 'rejected'
   // Only Tilopay's answer is logged, never the request (it carries the key).
@@ -406,7 +429,7 @@ export async function consultTilopayOrder(orderNumber: string, token?: string): 
       method: 'POST',
       headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${bearer}` },
       body: JSON.stringify({ key: c.key, orderNumber, merchantId: '' }),
-      signal: AbortSignal.timeout(15000),
+      signal: AbortSignal.timeout(TIMEOUT_MS),
     })
     if (!res.ok) return { ok: false, error: `HTTP ${res.status}` }
     const body = (await res.json().catch(() => null)) as { type?: unknown; message?: unknown; response?: unknown } | null

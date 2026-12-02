@@ -10,6 +10,7 @@ import {
   captureTilopayPayment,
   voidTilopayPayment,
   refundTilopayPayment,
+  createTilopayPayment,
 } from './tilopay'
 
 // Test-only credentials: the hash is keyed with them, nothing is sent anywhere.
@@ -481,5 +482,69 @@ describe('captureTilopayPayment, voidTilopayPayment and refundTilopayPayment', (
       tilopay(() => json(REJECTED))
       expect((await captureTilopayPayment('MO-0004AB', 10000)).unanswered).toBeUndefined()
     })
+
+    // A call that hangs would hold the request until the platform kills the
+    // function, and then nothing at all is recorded. With a time limit the
+    // call ends by itself and is dealt with like any other missing answer.
+    it('gives the login and the modification a time limit', async () => {
+      const fetchMock = tilopay(() => json(APPROVED))
+
+      await captureTilopayPayment('MO-0004AB', 10000)
+
+      const signals = fetchMock.mock.calls.map((call) => (call as unknown as [string, RequestInit])[1].signal)
+      expect(signals).toHaveLength(2)
+      for (const signal of signals) expect(signal).toBeInstanceOf(AbortSignal)
+    })
+
+    it('reads a modification that ran out of time as sent and unanswered', async () => {
+      tilopay(() => { throw new DOMException('The operation was aborted due to timeout', 'TimeoutError') })
+
+      const result = await captureTilopayPayment('MO-0004AB', 10000)
+
+      expect(result).toMatchObject({ ok: false, unanswered: 'no_answer' })
+      expect((result.raw as { error: string }).error).toMatch(/timeout/)
+    })
+
+    // The time limit also covers reading the answer. A "200" whose body never
+    // arrives says nothing about what Tilopay did, so it is not read as done.
+    it('reads an answer that was cut off before its body arrived as sent and unanswered', async () => {
+      tilopay(() => new Response(
+        new ReadableStream({
+          start(controller) {
+            controller.error(new DOMException('The operation was aborted due to timeout', 'TimeoutError'))
+          },
+        }),
+        { status: 200 }
+      ))
+
+      const result = await captureTilopayPayment('MO-0004AB', 10000)
+
+      expect(result).toMatchObject({ ok: false, unanswered: 'no_answer' })
+      expect(logged.error).toHaveBeenCalledTimes(1)
+    })
+  })
+})
+
+describe('createTilopayPayment', () => {
+  afterEach(() => vi.unstubAllGlobals())
+
+  it('gives the login and the payment request a time limit', async () => {
+    const fetchMock = vi.fn(async (url: string) =>
+      new Response(
+        JSON.stringify(url.endsWith('/login') ? { access_token: 'tok-123' } : { url: 'https://tilopay.example/pay/abc' }),
+        { status: 200, headers: { 'Content-Type': 'application/json' } }
+      )
+    )
+    vi.stubGlobal('fetch', fetchMock)
+
+    const url = await createTilopayPayment({
+      orderNumber: 'MO-0004AB', amountCents: 10000, redirectUrl: 'https://mimosa.example/api/checkout/callback',
+      buyerName: 'Ana Pérez', buyerEmail: 'ana@example.com',
+    })
+
+    expect(url).toBe('https://tilopay.example/pay/abc')
+    const signals = fetchMock.mock.calls.map((call) => (call as unknown as [string, RequestInit])[1].signal)
+    expect(signals).toHaveLength(2)
+    for (const signal of signals) expect(signal).toBeInstanceOf(AbortSignal)
   })
 })
