@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto'
 import { NextRequest, NextResponse } from 'next/server'
 import { createClient as createServiceClient } from '@supabase/supabase-js'
 import { sendOtpCode } from '@/lib/booking/wati'
@@ -96,11 +97,11 @@ export async function POST(request: NextRequest) {
     const otpCode = newPhoneCode()
     const expiresAt = new Date(Date.now() + 10 * 60 * 1000).toISOString()
 
-    // Store the OTP code
-    const { error: insertError } = await serviceClient
+    // Store the OTP code. The token only has to be different for every row.
+    const { data: stored, error: insertError } = await serviceClient
       .from('phone_verifications')
       .insert({
-        token: `otp_${normalizedPhone}_${Date.now()}`,
+        token: `otp_${randomUUID()}`,
         phone: normalizedPhone,
         client_id: String(clientId),
         client_name: clientName,
@@ -108,12 +109,37 @@ export async function POST(request: NextRequest) {
         expires_at: expiresAt,
         used: false,
       })
+      .select('id')
+      .single<{ id: string }>()
 
-    if (insertError) {
+    if (insertError || !stored) {
       console.error('Failed to store OTP:', insertError)
       return NextResponse.json(
         { error: 'Error al generar código' },
         { status: 500 }
+      )
+    }
+
+    // Counted again now that the code is stored: requests made at the same
+    // moment all read "under the limit" above, before any of them had stored
+    // its code. Whoever is over the limit now takes its own code back and
+    // sends nothing.
+    const { count: storedThisHour, error: recountError } = await serviceClient
+      .from('phone_verifications')
+      .select('id', { count: 'exact', head: true })
+      .eq('phone', normalizedPhone)
+      .gt('created_at', oneHourAgo)
+
+    if (recountError || (storedThisHour ?? 0) > MAX_CODES_PER_HOUR) {
+      await serviceClient.from('phone_verifications').update({ used: true }).eq('id', stored.id)
+      if (recountError) {
+        console.error('Failed to count recent OTP codes:', recountError)
+        return NextResponse.json({ error: 'Error al generar código' }, { status: 500 })
+      }
+      console.warn('OTP hourly limit reached for a phone')
+      return NextResponse.json(
+        { error: 'Demasiados códigos solicitados. Intenta de nuevo en una hora o escríbenos por WhatsApp.' },
+        { status: 429 }
       )
     }
 

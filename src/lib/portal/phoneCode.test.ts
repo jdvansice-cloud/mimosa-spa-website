@@ -75,6 +75,31 @@ describe('checkPhoneCode', () => {
     expect(await checkPhoneCode(db(), PHONE, '482913')).toEqual({ ok: false, reason: 'none' })
   })
 
+  // Codes asked for at the same moment can all be live. Without this, each
+  // one in turn gave five more tries.
+  it('kills every live code of the phone at the fifth wrong try, not only the newest', async () => {
+    const older = sent('111111', { created_at: new Date(NOW.getTime() - 120_000).toISOString() })
+    const newest = sent('222222')
+
+    for (const guess of ['000001', '000002', '000003', '000004']) {
+      expect(await checkPhoneCode(db(), PHONE, guess)).toEqual({ ok: false, reason: 'wrong' })
+    }
+    expect(await checkPhoneCode(db(), PHONE, '000005')).toEqual({ ok: false, reason: 'locked' })
+
+    expect(newest.used).toBe(true)
+    expect(older.used).toBe(true)
+    expect(await checkPhoneCode(db(), PHONE, '111111')).toEqual({ ok: false, reason: 'none' })
+  })
+
+  it("leaves another phone's codes alone when it kills a phone's", async () => {
+    const other = sent('333333', { phone: '50762223333' })
+    sent('222222', { attempts: 5 })
+
+    await checkPhoneCode(db(), PHONE, '000000')
+
+    expect(other.used).toBe(false)
+  })
+
   it('refuses a code that already has five tries on it', async () => {
     const row = sent('482913', { attempts: 5 })
 

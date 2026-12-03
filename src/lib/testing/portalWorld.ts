@@ -130,7 +130,9 @@ const database = () =>
   fakeSupabase(world.tables, {
     readFails: (table) => table === 'profiles' && world.profilesUnreadable,
     // What the real table fills in (migrations 20260129, 20260401 and 20261203).
-    defaults: { phone_verifications: () => ({ used: false, attempts: 0, created_at: new Date().toISOString() }) },
+    defaults: {
+      phone_verifications: () => ({ id: crypto.randomUUID(), used: false, attempts: 0, created_at: new Date().toISOString() }),
+    },
   })
 
 /** `@/lib/supabase/server`: the client that reads the session from the request's cookies. */

@@ -94,6 +94,32 @@ describe('POST /api/portal/auth/send-otp', () => {
     expect(world.whatsapp).toHaveLength(6)
   })
 
+  // The count is read before the code is stored, so requests made at the same
+  // moment all read "none so far".
+  it('sends no more than five codes when many are asked for at the same moment', async () => {
+    vi.spyOn(console, 'warn').mockImplementation(() => {})
+
+    const answers = await Promise.all(Array.from({ length: 8 }, () => ask()))
+
+    expect(world.whatsapp.length).toBeLessThanOrEqual(5)
+    expect(stored().filter((row) => row.used === false).length).toBeLessThanOrEqual(5)
+    expect(answers.filter((res) => res.status === 200)).toHaveLength(world.whatsapp.length)
+
+    vi.setSystemTime(NOW.getTime() + 2 * MINUTE)
+    expect((await ask()).status).toBe(429)
+  })
+
+  // The table wants every token to be different; two codes stored in the
+  // same millisecond used to get the same one, and the second failed after
+  // it had already cancelled the first.
+  it('gives two codes stored in the same millisecond different tokens', async () => {
+    await Promise.all([ask(), ask()])
+
+    const tokens = stored().map((row) => row.token)
+    expect(tokens).toHaveLength(2)
+    expect(new Set(tokens).size).toBe(2)
+  })
+
   // One phone, however the page writes it: the code is kept, counted and sent
   // under the number WhatsApp delivers to.
   it("takes eight digits and the same number with Panama's code for one phone", async () => {

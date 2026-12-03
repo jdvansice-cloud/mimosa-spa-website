@@ -1,7 +1,7 @@
 import { randomInt, timingSafeEqual } from 'node:crypto'
 import type { SupabaseClient } from '@supabase/supabase-js'
 
-/** Wrong tries a code survives: the fifth one kills it, and a new code has to be asked for. */
+/** Wrong tries a code survives: the fifth one kills it and every other live code of the phone, and a new code has to be asked for. */
 const MAX_TRIES = 5
 
 export type PhoneCodeCheck =
@@ -40,8 +40,11 @@ function sameCode(sent: string, typed: string): boolean {
 export async function checkPhoneCode(db: SupabaseClient, phone: string, code: string): Promise<PhoneCodeCheck> {
   const now = new Date().toISOString()
   const codes = () => db.from('phone_verifications')
-  const kill = async (id: string) => {
-    const { error } = await codes().update({ used: true }).eq('id', id)
+  // Every live code of the phone, not only the one that was tried: codes asked
+  // for at the same moment can all be live, and each in turn would give five
+  // more tries.
+  const killAll = async () => {
+    const { error } = await codes().update({ used: true }).eq('phone', phone).eq('used', false)
     if (error) throw new Error(error.message)
   }
 
@@ -58,7 +61,7 @@ export async function checkPhoneCode(db: SupabaseClient, phone: string, code: st
   if (!live) return { ok: false, reason: 'none' }
 
   if (live.attempts >= MAX_TRIES) {
-    await kill(live.id)
+    await killAll()
     return { ok: false, reason: 'locked' }
   }
 
@@ -73,7 +76,7 @@ export async function checkPhoneCode(db: SupabaseClient, phone: string, code: st
 
   if (!sameCode(live.otp_code, code)) {
     if (live.attempts + 1 < MAX_TRIES) return { ok: false, reason: 'wrong' }
-    await kill(live.id)
+    await killAll()
     return { ok: false, reason: 'locked' }
   }
 
