@@ -31,6 +31,19 @@ describe('GET /api/portal/profile', () => {
     expect(world.mindbody).toEqual([])
   })
 
+  // The portal never asks for a password. A session opened with one comes
+  // from a password set at Supabase directly, and anyone can sign up there
+  // with another person's email before that person ever signs in.
+  it('answers 401 to a session that was opened with a password, even for the client it is linked to', async () => {
+    signIn({ linkedClientId: 501 })
+    world.sessionOpenedWith = [{ method: 'password', timestamp: 1764774000 }]
+
+    const res = await read('?clientId=501')
+
+    expect(res.status).toBe(401)
+    expect(world.mindbody).toEqual([])
+  })
+
   it("answers 403 to a signed-in client who asks for another client's profile, and asks Mindbody nothing", async () => {
     signIn({ linkedClientId: 501 })
 

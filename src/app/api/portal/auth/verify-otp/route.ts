@@ -1,11 +1,11 @@
 import { randomBytes } from 'node:crypto'
 import { NextRequest, NextResponse } from 'next/server'
 import type { SupabaseClient } from '@supabase/supabase-js'
-import { createClient as createServerSupabase } from '@/lib/supabase/server'
 import { phoneAccountAddress, proveClient, provedEmail, saveLink, serviceClient } from '@/lib/portal/clientLink'
 import { toClientId } from '@/lib/portal/ownClient'
 import { checkPhoneCode } from '@/lib/portal/phoneCode'
 import { whatsAppNumber } from '@/lib/portal/phones'
+import { portalUser } from '@/lib/portal/session'
 
 const answer = (status: number, error: string) => NextResponse.json({ error }, { status })
 
@@ -111,8 +111,7 @@ export async function POST(request: NextRequest) {
 
     let signedIn: { id: string; email?: string; email_confirmed_at?: string } | null = null
     if (body?.keepSession === true) {
-      const supabase = await createServerSupabase()
-      const { data: { user } } = await supabase.auth.getUser()
+      const user = await portalUser()
       if (!user) return answer(401, 'No autenticado')
       signedIn = user
     }

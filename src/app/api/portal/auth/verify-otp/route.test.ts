@@ -399,6 +399,18 @@ describe('POST /api/portal/auth/verify-otp: keeping the session', () => {
     expect(world.mindbody).toEqual([])
   })
 
+  it('answers 401 to a session opened with a password, without spending the code', async () => {
+    signInAs(account('ana@example.com'))
+    world.sessionOpenedWith = [{ method: 'password', timestamp: 1764774000 }]
+    const code = codeSentTo(ANA_PHONE)
+
+    const res = await verify({ phone: ANA_PHONE, otp_code: CODE, clientId: 501, keepSession: true })
+
+    expect(res.status).toBe(401)
+    expect(code).toMatchObject({ used: false, attempts: 0 })
+    expect(world.mindbody).toEqual([])
+  })
+
   it("links the signed-in account when the phone is the client's, and hands out no new session", async () => {
     const claimant = account('ana.nueva@example.com')
     signInAs(claimant)

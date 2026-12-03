@@ -1,9 +1,9 @@
 import { NextResponse } from 'next/server'
 import { createClient as createServiceClient, type SupabaseClient } from '@supabase/supabase-js'
 import { getClientWithCustomFields } from '@/lib/booking/mindbody'
-import { createClient as createServerSupabase } from '@/lib/supabase/server'
 import { toClientId } from './ownClient'
 import { samePhone } from './phones'
+import { portalUser } from './session'
 
 // Which Mindbody client a portal account may be linked to.
 //
@@ -139,8 +139,7 @@ export async function saveLink(
  * not read.
  */
 export async function linkSignedInUser(request: Request): Promise<NextResponse> {
-  const supabase = await createServerSupabase()
-  const { data: { user } } = await supabase.auth.getUser()
+  const user = await portalUser()
   if (!user) return NextResponse.json({ error: 'No autenticado' }, { status: 401 })
 
   const body: unknown = await request.json().catch(() => null)

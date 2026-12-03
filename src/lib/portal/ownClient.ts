@@ -1,6 +1,6 @@
 import { NextResponse } from 'next/server'
 import { createClient as createServiceClient } from '@supabase/supabase-js'
-import { createClient as createServerSupabase } from '@/lib/supabase/server'
+import { portalUser } from './session'
 
 export type OwnClientAccess =
   | { ok: true; userId: string; clientId: number }
@@ -41,7 +41,8 @@ async function linkedClientId(userId: string): Promise<number | null> {
 
 /**
  * The one check for every portal route that reads or changes a Mindbody
- * client: the caller must be signed in (401 otherwise) and `requestedClientId`
+ * client: the caller must be signed in (401 otherwise; a session opened with
+ * a password does not count, see session.ts) and `requestedClientId`
  * must be the client they are linked to (403 otherwise; 500 when the link
  * cannot be read). Nothing is asked of Mindbody, whose calls are metered,
  * until this says `ok`.
@@ -55,8 +56,7 @@ export async function authorizeOwnClient(requestedClientId: unknown): Promise<Ow
     response: NextResponse.json({ error }, { status }),
   })
 
-  const supabase = await createServerSupabase()
-  const { data: { user } } = await supabase.auth.getUser()
+  const user = await portalUser()
   if (!user) return deny(401, 'No autorizado')
 
   if (requestedClientId === null || requestedClientId === undefined || requestedClientId === '') {

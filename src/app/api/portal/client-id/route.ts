@@ -1,5 +1,5 @@
 import { NextResponse } from 'next/server'
-import { createClient } from '@/lib/supabase/server'
+import { portalUser } from '@/lib/portal/session'
 import { createClient as createServiceClient } from '@supabase/supabase-js'
 
 // Service role client bypasses RLS for profile operations
@@ -16,12 +16,10 @@ function getServiceClient() {
  */
 export async function GET() {
   try {
-    const supabase = await createClient()
+    // The signed-in user (a session opened with a password does not count)
+    const user = await portalUser()
 
-    // Get the authenticated user
-    const { data: { user }, error: authError } = await supabase.auth.getUser()
-
-    if (authError || !user) {
+    if (!user) {
       return NextResponse.json(
         { error: 'No autenticado' },
         { status: 401 }

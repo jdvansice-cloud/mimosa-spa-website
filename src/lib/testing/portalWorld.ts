@@ -40,6 +40,11 @@ const ANA: WorldClient = { FirstName: 'Ana', LastName: 'Pérez', Email: 'ana@exa
 export const world = {
   /** Who the session cookie belongs to; null when nobody is signed in. */
   user: null as PortalUser | null,
+  /**
+   * What the session's token says about how it was opened (its `amr` claim):
+   * by a code unless a test says otherwise. null: the token does not say.
+   */
+  sessionOpenedWith: [{ method: 'otp', timestamp: 1764774000 }] as unknown[] | null,
   /** Every Supabase account there is. The session's user is one of them. */
   accounts: [] as PortalUser[],
   /** The password an account answers to, by account id. Supabase never shows it; none for most accounts. */
@@ -68,6 +73,7 @@ export const world = {
 /** Call in beforeEach: nobody signed in, no accounts, no linked clients, no calls made. */
 export function resetWorld() {
   world.user = null
+  world.sessionOpenedWith = [{ method: 'otp', timestamp: 1764774000 }]
   world.accounts = []
   world.passwords = {}
   world.accountUpdateError = null
@@ -143,6 +149,14 @@ export const supabaseServerModule = {
         world.user
           ? { data: { user: world.user }, error: null }
           : { data: { user: null }, error: { message: 'Auth session missing!' } },
+      // The session as the cookies hold it. Its token is three parts; the
+      // middle one is the claims, which is all that is read from it.
+      getSession: async () => {
+        if (!world.user) return { data: { session: null }, error: null }
+        const claims = { sub: world.user.id, ...(world.sessionOpenedWith ? { amr: world.sessionOpenedWith } : {}) }
+        const token = `header.${Buffer.from(JSON.stringify(claims)).toString('base64url')}.signature`
+        return { data: { session: { access_token: token } }, error: null }
+      },
       exchangeCodeForSession: async (code: string) => {
         const user = world.signInCodes[code]
         if (!user) return { data: { user: null, session: null }, error: { message: 'invalid flow state' } }

@@ -216,6 +216,39 @@ describe('POST /api/portal/auth/link-account', () => {
     expect(profileOf(owner)).toMatchObject({ mindbody_client_id: 504, role: 'admin' })
   })
 
+  // A confirmed email proves the mailbox only to a session that was opened
+  // by a code sent to it. Anyone can sign up at Supabase with another
+  // person's email and a password of their own; that person's first sign-in
+  // by code confirms the account, and the password then opens it.
+  it.each([
+    ['a password', [{ method: 'password', timestamp: 1764774000 }]],
+    ['a password, then something else', [{ method: 'password', timestamp: 1 }, { method: 'totp', timestamp: 2 }]],
+    ['a password, in the short way of writing it', ['pwd']],
+  ])('refuses a session opened with %s, and asks Mindbody nothing', async (_how, opened) => {
+    const ana = account('ana@example.com')
+    signInAs(ana)
+    world.sessionOpenedWith = opened
+
+    const res = await link({ clientId: 501 })
+
+    expect(res.status).toBe(401)
+    expect(profileOf(ana)).toMatchObject({ mindbody_client_id: null })
+    expect(links()).toEqual([])
+    expect(world.mindbody).toEqual([])
+  })
+
+  it.each([
+    ['a code', [{ method: 'otp', timestamp: 1 }]],
+    ['a link in an email', [{ method: 'magiclink', timestamp: 1 }]],
+    // Nobody is locked out because a token is written another way.
+    ['nothing its token tells', null],
+  ])('links a session opened with %s', async (_how, opened) => {
+    signInAs(account('ana@example.com'))
+    world.sessionOpenedWith = opened
+
+    expect((await link({ clientId: 501 })).status).toBe(200)
+  })
+
   it('answers 502 and links nothing when Mindbody does not answer', async () => {
     vi.spyOn(console, 'error').mockImplementation(() => {})
     world.mindbodyDown = true
