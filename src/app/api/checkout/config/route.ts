@@ -1,5 +1,6 @@
 import { NextResponse } from 'next/server'
 import { ordersAdminClient } from '@/lib/orders/pipeline'
+import { asDiscountPercent } from '@/lib/orders/onlineDiscount'
 
 export const dynamic = 'force-dynamic'
 
@@ -24,6 +25,7 @@ export async function GET() {
     peakDays: settings?.peak_days ?? [5, 6, 0],
     peakProgramIds: settings?.peak_program_ids ?? [],
     onlineDiscountActive: !!site?.online_discount_active,
-    onlineDiscountPercent: Number(site?.online_discount_percent) || 0,
+    // The same reading POST /api/checkout charges with, so what is shown is what is taken off.
+    onlineDiscountPercent: asDiscountPercent(site?.online_discount_percent) ?? 0,
   })
 }

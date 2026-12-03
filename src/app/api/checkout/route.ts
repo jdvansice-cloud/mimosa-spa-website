@@ -5,6 +5,7 @@ import { getGiftCardBalance, getPricingOptionForSessionType } from '@/lib/bookin
 import { SITE_URL } from '@/lib/nav'
 import { ordersAdminClient, runPaidOrderPipeline } from '@/lib/orders/pipeline'
 import { computeOrderTotals } from '@/lib/orders/totals'
+import { asDiscountPercent } from '@/lib/orders/onlineDiscount'
 import { validatePromoCode } from '@/lib/orders/promo'
 import type { OrderItemInput } from '@/lib/orders/types'
 import { signOrderNumber } from '@/lib/giftshop/sign'
@@ -229,7 +230,8 @@ export async function POST(request: NextRequest) {
   } else if (hasServices) {
     const { data: site } = await supabase
       .from('site_settings').select('online_discount_active, online_discount_percent').limit(1).maybeSingle()
-    const pct = site?.online_discount_active ? Number(site.online_discount_percent) || 0 : 0
+    // Only a percent from 0 to 100 is a discount: anything else stored there takes nothing off.
+    const pct = site?.online_discount_active ? (asDiscountPercent(site.online_discount_percent) ?? 0) : 0
     if (pct > 0) {
       discountByLine = items.map(it =>
         it.itemType === 'service' ? Math.round((it.unitPriceCents * it.quantity * pct) / 100) : 0
