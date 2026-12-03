@@ -145,13 +145,35 @@ export function fakeSupabase(tables: FakeTables, options: FakeOptions = {}): Sup
         })
         return q
       },
+      // A row that matches an existing one on every `onConflict` column (the id
+      // when none is named) is changed in place; any other is stored as new.
+      upsert: (rows: FakeRow | FakeRow[], opts?: { onConflict?: string }) => {
+        const stored = (tables[table] ??= [])
+        const keys = (opts?.onConflict ?? 'id').split(',').map((k) => k.trim())
+        inserted = (Array.isArray(rows) ? rows : [rows]).map((r) => {
+          const existing = stored.find((s) => keys.every((k) => s[k] === r[k]))
+          if (existing) return Object.assign(existing, r)
+          const filled = options.defaults?.[table] ?? {}
+          const row = { id: `${table}-${stored.length + 1}`, ...(typeof filled === 'function' ? filled() : filled), ...r }
+          stored.push(row)
+          return row
+        })
+        return q
+      },
       update: (p: FakeRow) => {
         patch = p
         return q
       },
       eq: (col: string, v: unknown) => where(col, (x) => x === v),
       is: (col: string, v: unknown) => (filters.push((r) => (r[col] ?? null) === v), q),
+      // Only `.not(col, 'is', null)`: anything else throws, so it cannot pass for a filter that matches everything.
+      not: (col: string, operator: string, v: unknown) => {
+        if (operator !== 'is' || v !== null) throw new Error(`fakeSupabase: cannot read .not(${col}, ${operator}, ${String(v)})`)
+        filters.push((r) => (r[col] ?? null) !== null)
+        return q
+      },
       lt: (col: string, v: unknown) => (filters.push((r) => r[col] != null && String(r[col]) < String(v)), q),
+      gt: (col: string, v: unknown) => (filters.push((r) => r[col] != null && String(r[col]) > String(v)), q),
       gte: (col: string, v: unknown) => (filters.push((r) => r[col] != null && String(r[col]) >= String(v)), q),
       lte: (col: string, v: unknown) => (filters.push((r) => r[col] != null && atMost(r[col], v)), q),
       like: (col: string, pattern: string) => where(col, (x) => typeof x === 'string' && likePattern(pattern).test(x)),

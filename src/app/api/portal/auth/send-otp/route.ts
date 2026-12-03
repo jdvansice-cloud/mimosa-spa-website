@@ -1,16 +1,16 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { createClient as createServiceClient } from '@supabase/supabase-js'
 import { sendOtpCode } from '@/lib/booking/wati'
+import { newPhoneCode } from '@/lib/portal/phoneCode'
+
+/** Codes one phone can be sent in an hour. Each code gets five tries (lib/portal/phoneCode.ts). */
+const MAX_CODES_PER_HOUR = 5
 
 function getServiceClient() {
   return createServiceClient(
     process.env.NEXT_PUBLIC_SUPABASE_URL!,
     process.env.SUPABASE_SERVICE_ROLE_KEY!
   )
-}
-
-function generateOtpCode(): string {
-  return Math.floor(100000 + Math.random() * 900000).toString()
 }
 
 /**
@@ -62,6 +62,27 @@ export async function POST(request: NextRequest) {
       )
     }
 
+    // No more than a handful of codes an hour: without this, the five tries a
+    // code gets could be had again and again by asking for a new one.
+    const oneHourAgo = new Date(Date.now() - 60 * 60 * 1000).toISOString()
+    const { count: sentThisHour, error: countError } = await serviceClient
+      .from('phone_verifications')
+      .select('id', { count: 'exact', head: true })
+      .eq('phone', normalizedPhone)
+      .gt('created_at', oneHourAgo)
+
+    if (countError) {
+      console.error('Failed to count recent OTP codes:', countError)
+      return NextResponse.json({ error: 'Error al generar código' }, { status: 500 })
+    }
+    if ((sentThisHour ?? 0) >= MAX_CODES_PER_HOUR) {
+      console.warn('OTP hourly limit reached for a phone')
+      return NextResponse.json(
+        { error: 'Demasiados códigos solicitados. Intenta de nuevo en una hora o escríbenos por WhatsApp.' },
+        { status: 429 }
+      )
+    }
+
     // Invalidate any existing unused codes for this phone
     await serviceClient
       .from('phone_verifications')
@@ -69,7 +90,7 @@ export async function POST(request: NextRequest) {
       .eq('phone', normalizedPhone)
       .eq('used', false)
 
-    const otpCode = generateOtpCode()
+    const otpCode = newPhoneCode()
     const expiresAt = new Date(Date.now() + 10 * 60 * 1000).toISOString()
 
     // Store the OTP code

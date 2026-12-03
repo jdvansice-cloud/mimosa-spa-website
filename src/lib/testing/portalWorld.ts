@@ -6,6 +6,7 @@
 //   vi.mock('@/lib/supabase/server', async () => (await import('@/lib/testing/portalWorld')).supabaseServerModule)
 //   vi.mock('@supabase/supabase-js', async () => (await import('@/lib/testing/portalWorld')).supabaseModule)
 //   vi.mock('@/lib/booking/mindbody', async () => (await import('@/lib/testing/portalWorld')).mindbodyModule)
+//   vi.mock('@/lib/booking/wati', async () => (await import('@/lib/testing/portalWorld')).watiModule)
 
 import { fakeSupabase, type FakeTables } from './fakeSupabase'
 
@@ -23,6 +24,10 @@ export const world = {
   profilesUnreadable: false,
   /** Every request that reached Mindbody, in order. Each one is metered. */
   mindbody: [] as string[],
+  /** Every code WhatsApp delivered, in order. Each message is paid for. */
+  whatsapp: [] as Array<{ phone: string; code: string }>,
+  /** What WATI answers instead of delivering; null when it delivers. */
+  whatsappError: null as string | null,
 }
 
 /** Call in beforeEach: nobody signed in, no linked clients, no Mindbody calls. */
@@ -31,6 +36,8 @@ export function resetWorld() {
   world.tables = { profiles: [] }
   world.profilesUnreadable = false
   world.mindbody = []
+  world.whatsapp = []
+  world.whatsappError = null
 }
 
 /**
@@ -49,7 +56,12 @@ export function signIn(link: { linkedClientId?: number | null; metadataClientId?
   }
 }
 
-const database = () => fakeSupabase(world.tables, { readFails: () => world.profilesUnreadable })
+const database = () =>
+  fakeSupabase(world.tables, {
+    readFails: (table) => table === 'profiles' && world.profilesUnreadable,
+    // What the real table fills in (migrations 20260129, 20260401 and 20261203).
+    defaults: { phone_verifications: () => ({ used: false, attempts: 0, created_at: new Date().toISOString() }) },
+  })
 
 /** `@/lib/supabase/server`: the client that reads the session from the request's cookies. */
 export const supabaseServerModule = {
@@ -102,4 +114,13 @@ export const mindbodyModule = {
   getClientVisits: history('visits'),
   getClientPurchases: history('purchases'),
   getClientSchedule: history('upcoming'),
+}
+
+/** `@/lib/booking/wati`: the WhatsApp sender. */
+export const watiModule = {
+  sendOtpCode: async (phone: string, code: string) => {
+    if (world.whatsappError) return { result: false, error: world.whatsappError }
+    world.whatsapp.push({ phone, code })
+    return { result: true }
+  },
 }
