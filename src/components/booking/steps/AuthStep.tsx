@@ -540,7 +540,10 @@ function AuthStepContent() {
               <span className="font-semibold text-dark">{channelLabel}</span>
             </p>
 
-            <OtpInput onComplete={handleVerifyOtp} disabled={isVerifying} error={!!error} />
+            {/* Keyed by channel: the second step of the claim starts with empty
+                boxes. Left filled with the email code, the first digit typed
+                there sent a wrong WhatsApp code, and a code gets five tries. */}
+            <OtpInput key={otpChannel} onComplete={handleVerifyOtp} disabled={isVerifying} error={!!error} />
 
             {isVerifying && (
               <div className="mt-4 flex items-center justify-center gap-2 text-warm-gray">
