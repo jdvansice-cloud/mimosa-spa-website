@@ -19,7 +19,7 @@ const request = (body: unknown) =>
 const link = (body: unknown) => POST(request(body))
 
 const links = () => world.tables.linked_accounts ?? []
-const REFUSED = { error: 'No pudimos confirmar que esta cuenta te pertenece. Escríbenos por WhatsApp y te ayudamos.' }
+const REFUSED = { error: 'No pudimos confirmar que esta cuenta te pertenece. Prueba con el otro método de verificación o escríbenos por WhatsApp.' }
 
 beforeEach(() => {
   resetWorld()

@@ -1,167 +1,117 @@
 import { NextRequest, NextResponse } from 'next/server'
-import { createClient as createServiceClient } from '@supabase/supabase-js'
+import type { SupabaseClient } from '@supabase/supabase-js'
+import { createClient as createServerSupabase } from '@/lib/supabase/server'
+import { proveClient, provedEmail, saveLink, serviceClient } from '@/lib/portal/clientLink'
+import { toClientId } from '@/lib/portal/ownClient'
+import { checkPhoneCode } from '@/lib/portal/phoneCode'
 
-function getServiceClient() {
-  return createServiceClient(
-    process.env.NEXT_PUBLIC_SUPABASE_URL!,
-    process.env.SUPABASE_SERVICE_ROLE_KEY!
-  )
+const answer = (status: number, error: string) => NextResponse.json({ error }, { status })
+
+/**
+ * Finds or makes the Supabase account with this address and makes a one-time
+ * token the browser turns into its session. The account is found through the
+ * auth server itself, never through a `profiles` row, which its owner can edit.
+ * An account whose role is above `user` is never opened this way.
+ */
+async function openAccount(
+  db: SupabaseClient,
+  address: string
+): Promise<{ ok: true; user: { id: string; email?: string }; tokenHash: string } | { ok: false; response: NextResponse }> {
+  const { error: createError } = await db.auth.admin.createUser({ email: address, email_confirm: true })
+  if (createError && createError.code !== 'email_exists') {
+    console.error('Verify OTP: could not create the account:', createError.message)
+    return { ok: false, response: answer(500, 'Error al crear cuenta') }
+  }
+
+  const { data: link, error: linkError } = await db.auth.admin.generateLink({ type: 'magiclink', email: address })
+  if (linkError || !link?.user || !link.properties?.hashed_token) {
+    console.error('Verify OTP: could not make the session token:', linkError?.message)
+    return { ok: false, response: answer(500, 'Error al crear sesión') }
+  }
+
+  const { data: profile, error: roleError } = await db
+    .from('profiles')
+    .select('role')
+    .eq('id', link.user.id)
+    .maybeSingle<{ role: string | null }>()
+  if (roleError) {
+    console.error('Verify OTP: could not read the account role:', roleError.message)
+    return { ok: false, response: answer(500, 'Error al acceder a la cuenta') }
+  }
+  if (profile?.role && profile.role !== 'user') {
+    console.warn('Verify OTP: refused to open an account whose role is not user')
+    return { ok: false, response: answer(403, 'Esta cuenta no puede iniciar sesión con un código de WhatsApp.') }
+  }
+
+  return { ok: true, user: link.user, tokenHash: link.properties.hashed_token }
 }
 
 /**
  * POST /api/portal/auth/verify-otp
- * Verifies a WhatsApp OTP code and creates/updates a Supabase session.
+ * Takes the code WhatsApp delivered to `phone` and, once it is right, links
+ * the client the caller names if that phone is on the client's record in
+ * Mindbody (lib/portal/clientLink.ts). A code gets five tries
+ * (lib/portal/phoneCode.ts).
  *
- * Handles three cases:
- * - New user (not in Supabase): creates account + profile + linked_account
- * - Existing user (already in Supabase): updates profile + linked_account, no re-creation
- * - Mindbody-only user: same as new user
- *
- * Body: { phone, otp_code, email?, clientId, clientName }
- * Returns: { success: true, token_hash, session_email }
+ * Body: { phone, otp_code, clientId, keepSession? }
+ * - Without `keepSession`: signs the caller in.
+ *   Returns { success, token_hash, session_email, clientId, clientName }.
+ * - With `keepSession: true` (the second step of claiming a client with a new
+ *   email and phone): the caller is already signed in and stays so; their
+ *   account is linked when the phone, or the email they signed in with, is on
+ *   the record. Returns { success, linked: true, clientId, clientName }.
  */
 export async function POST(request: NextRequest) {
   try {
-    const body = await request.json()
-    const { phone, otp_code, email, clientId, clientName } = body
+    const body = (await request.json().catch(() => null)) as Record<string, unknown> | null
+    const phone = typeof body?.phone === 'string' || typeof body?.phone === 'number' ? String(body.phone).replace(/\D/g, '') : ''
+    const code = typeof body?.otp_code === 'string' ? body.otp_code : ''
+    const clientId = toClientId(body?.clientId)
 
-    if (!phone || !otp_code || !clientId || !clientName) {
-      return NextResponse.json({ error: 'Parámetros incompletos' }, { status: 400 })
+    if (phone.length < 8 || !clientId) return answer(400, 'Parámetros incompletos')
+    if (!/^\d{6}$/.test(code)) return answer(400, 'Código inválido. Debe tener 6 dígitos.')
+
+    let signedIn: { id: string; email?: string; email_confirmed_at?: string } | null = null
+    if (body?.keepSession === true) {
+      const supabase = await createServerSupabase()
+      const { data: { user } } = await supabase.auth.getUser()
+      if (!user) return answer(401, 'No autenticado')
+      signedIn = user
     }
 
-    const normalizedPhone = String(phone).replace(/\D/g, '')
+    const db = serviceClient()
 
-    if (otp_code.length !== 6 || !/^\d{6}$/.test(otp_code)) {
-      return NextResponse.json(
-        { error: 'Código inválido. Debe tener 6 dígitos.' },
-        { status: 400 }
-      )
+    const checked = await checkPhoneCode(db, phone, code)
+    if (!checked.ok) {
+      if (checked.reason === 'locked') return answer(429, 'Demasiados intentos. Solicita un código nuevo.')
+      if (checked.reason === 'busy') return answer(429, 'Estamos verificando tu código. Intenta de nuevo.')
+      return answer(401, 'Código incorrecto o expirado')
     }
 
-    const serviceClient = getServiceClient()
+    // The one Mindbody read, and only for a caller who holds the phone.
+    const proof = await proveClient(clientId, { phone, email: signedIn ? provedEmail(signedIn) : null })
+    if (!proof.ok) return proof.response
+    const client = { clientId: proof.clientId, clientName: proof.clientName }
 
-    // Verify OTP
-    const { data: record, error: lookupError } = await serviceClient
-      .from('phone_verifications')
-      .select('id, expires_at, used, otp_code')
-      .eq('phone', normalizedPhone)
-      .eq('otp_code', otp_code)
-      .eq('used', false)
-      .gt('expires_at', new Date().toISOString())
-      .order('created_at', { ascending: false })
-      .limit(1)
-      .single()
-
-    if (lookupError || !record) {
-      return NextResponse.json({ error: 'Código incorrecto o expirado' }, { status: 401 })
+    if (signedIn) {
+      await saveLink(db, signedIn, client, { type: 'phone', value: phone })
+      return NextResponse.json({ success: true, linked: true, ...client })
     }
 
-    // Mark OTP as used
-    await serviceClient
-      .from('phone_verifications')
-      .update({ used: true, verified_at: new Date().toISOString() })
-      .eq('id', record.id)
+    // TODO(owner's decision, asked 2026-12-03): which account a WhatsApp code
+    // signs in. Until then it is still the email the request names, which is
+    // the open half of the takeover (see the two `it.todo` in route.test.ts).
+    const requestEmail = typeof body?.email === 'string' ? body.email.toLowerCase().trim() : ''
+    const address = requestEmail || `phone.${phone}@auth.mimosaspa.app`
 
-    const mbClientId = Number(clientId)
-    const clientNameStr = String(clientName)
-    const sessionEmail = email
-      ? String(email).toLowerCase().trim()
-      : `phone.${normalizedPhone}@auth.mimosaspa.app`
+    const account = await openAccount(db, address)
+    if (!account.ok) return account.response
 
-    // --- Find or create Supabase user ---
-    // 1. Check profiles table first (fast lookup by email)
-    const { data: existingProfile } = await serviceClient
-      .from('profiles')
-      .select('id')
-      .eq('email', sessionEmail)
-      .maybeSingle()
+    await saveLink(db, { id: account.user.id, email: address }, client, { type: 'phone', value: phone })
 
-    let userId: string
-
-    if (existingProfile?.id) {
-      // Existing user — just use their ID
-      userId = existingProfile.id
-    } else {
-      // Create new Supabase user
-      const { data: newUser, error: createError } = await serviceClient.auth.admin.createUser({
-        email: sessionEmail,
-        email_confirm: true,
-        user_metadata: { mindbody_client_id: mbClientId },
-      })
-
-      if (createError) {
-        if (createError.code === 'email_exists') {
-          // Auth user exists but no profile yet — find via listUsers
-          const { data: usersPage } = await serviceClient.auth.admin.listUsers({ perPage: 1000 })
-          const found = usersPage?.users?.find(
-            u => u.email?.toLowerCase() === sessionEmail.toLowerCase()
-          )
-          if (!found) {
-            console.error('Could not locate existing auth user:', sessionEmail)
-            return NextResponse.json({ error: 'Error al acceder a la cuenta' }, { status: 500 })
-          }
-          userId = found.id
-        } else {
-          console.error('Failed to create Supabase user:', createError)
-          return NextResponse.json({ error: 'Error al crear cuenta' }, { status: 500 })
-        }
-      } else if (!newUser?.user) {
-        return NextResponse.json({ error: 'Error al crear cuenta' }, { status: 500 })
-      } else {
-        userId = newUser.user.id
-      }
-    }
-
-    // --- Update auth user metadata (display name + mindbody ID) ---
-    await serviceClient.auth.admin.updateUserById(userId, {
-      user_metadata: {
-        full_name: clientNameStr,
-        mindbody_client_id: mbClientId,
-      },
-    })
-
-    // --- Update profile (upsert handles both new and existing) ---
-    await serviceClient
-      .from('profiles')
-      .upsert({
-        id: userId,
-        email: sessionEmail,
-        mindbody_client_id: mbClientId,
-        full_name: clientNameStr,
-        updated_at: new Date().toISOString(),
-      }, { onConflict: 'id' })
-
-    // --- Update linked_accounts (upsert refreshes verified_at on re-login) ---
-    // credential_type 'phone' indicates WhatsApp as preferred channel
-    await serviceClient
-      .from('linked_accounts')
-      .upsert({
-        credential: normalizedPhone,
-        credential_type: 'phone',
-        mindbody_client_id: mbClientId,
-        client_name: clientNameStr,
-        verified_at: new Date().toISOString(),
-      }, { onConflict: 'credential,credential_type,mindbody_client_id' })
-
-    // --- Generate magic link token for client-side session ---
-    const { data: linkData, error: linkError } = await serviceClient.auth.admin.generateLink({
-      type: 'magiclink',
-      email: sessionEmail,
-    })
-
-    if (linkError || !linkData?.properties?.hashed_token) {
-      console.error('Failed to generate session link:', linkError)
-      return NextResponse.json({ error: 'Error al crear sesión' }, { status: 500 })
-    }
-
-    return NextResponse.json({
-      success: true,
-      token_hash: linkData.properties.hashed_token,
-      session_email: sessionEmail,
-    })
-
+    return NextResponse.json({ success: true, token_hash: account.tokenHash, session_email: address, ...client })
   } catch (error) {
-    console.error('Verify OTP error:', error)
-    return NextResponse.json({ error: 'Error interno al verificar código' }, { status: 500 })
+    console.error('Verify OTP error:', error instanceof Error ? error.message : error)
+    return answer(500, 'Error interno al verificar código')
   }
 }

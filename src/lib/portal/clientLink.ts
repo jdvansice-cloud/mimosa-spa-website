@@ -19,7 +19,7 @@ import { toClientId } from './ownClient'
 /** The domain of the made-up addresses that phone accounts carry (`phone.<digits>@…`). */
 const PHONE_ACCOUNT_DOMAIN = '@auth.mimosaspa.app'
 
-const NOT_THEIRS = 'No pudimos confirmar que esta cuenta te pertenece. Escríbenos por WhatsApp y te ayudamos.'
+const NOT_THEIRS = 'No pudimos confirmar que esta cuenta te pertenece. Prueba con el otro método de verificación o escríbenos por WhatsApp.'
 
 export function serviceClient(): SupabaseClient {
   return createServiceClient(process.env.NEXT_PUBLIC_SUPABASE_URL!, process.env.SUPABASE_SERVICE_ROLE_KEY!)
