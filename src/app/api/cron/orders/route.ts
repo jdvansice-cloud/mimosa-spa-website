@@ -1,7 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { loadOrder, ordersAdminClient, runPaidOrderPipeline } from '@/lib/orders/pipeline'
 import { sendOrderReceipt } from '@/lib/orders/orderReceipt'
-import { parentOrderNumber } from '@/lib/orders/giftCardItems'
 import {
   RECOVERY_GRACE_MS,
   pendingOrderIds,
@@ -10,7 +9,7 @@ import {
   withPendingCardPayment,
 } from '@/lib/orders/paymentRecovery'
 import { recoveryServices } from '@/lib/orders/paymentRecoveryServices'
-import { QUIET_BEFORE_RESUME_MS, stuckOrders } from '@/lib/orders/stuckOrders'
+import { QUIET_BEFORE_RESUME_MS, purchasesOwedAReceipt, stuckOrders } from '@/lib/orders/stuckOrders'
 import { SITE_URL } from '@/lib/nav'
 
 export const maxDuration = 300
@@ -27,6 +26,8 @@ export const maxDuration = 300
  *    Tilopay whether it was paid after all (the buyer never came back, or the
  *    redirect was rejected). A paid gift-card order is finished here; any other
  *    approved payment is emailed to staff once. Asked one last time before expiry.
+ *  - gift cards of a bag purchase finished for 3 min with no receipt sent (the mail
+ *    service was down) → send the purchase receipt and the staff notice; tried for a day.
  *  - draft/totals_verified older than 24h → expired.
  *  - Surfaces alarm counts in the response for log-based alerting.
  */
@@ -79,18 +80,10 @@ export async function GET(request: NextRequest) {
   }
 
   // Purchase receipts that did not go out (mail API down at the time): the
-  // cards are issued, so retry for a day. The query errors harmlessly until
-  // migration 20261201 (receipt_sent_at) is applied.
-  const { data: unsent } = await supabase
-    .from('gc_orders')
-    .select('order_number')
-    .eq('status', 'fulfilled')
-    .is('receipt_sent_at', null)
-    .like('order_number', 'MO-%-G%')
-    .gte('created_at', dayAgo)
-    .limit(40)
-  const parents = [...new Set((unsent ?? []).map(r => parentOrderNumber(r.order_number as string)).filter((x): x is string => !!x))]
-  for (const number of parents) {
+  // cards are issued, so retry for a day. Only for cards that have been
+  // finished for three minutes: before that the purchase may still be in the
+  // hands of the run that sends the receipt itself.
+  for (const number of await purchasesOwedAReceipt(supabase, threeMinAgo, dayAgo)) {
     try {
       const { data: row } = await supabase.from('orders').select('id').eq('order_number', number).single()
       const paid = row ? await loadOrder(supabase, row.id) : null

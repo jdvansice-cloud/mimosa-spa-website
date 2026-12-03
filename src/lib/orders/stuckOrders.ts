@@ -2,6 +2,7 @@
 // so the selection can be tested without Mindbody, Tilopay or mail.
 
 import type { SupabaseClient } from '@supabase/supabase-js'
+import { parentOrderNumber } from './giftCardItems'
 
 export interface StuckOrder {
   id: string
@@ -14,7 +15,8 @@ export interface StuckOrder {
  * How long nothing must have touched a paid, unfinished order before the cron
  * runs it again. Whatever may still be working on the order has to be over by
  * then: the checkout callback finishes an order after its response, and its
- * time limit is kept under this (api/checkout/callback/route.ts).
+ * time limit is kept under this (api/checkout/callback/route.ts). The cron's
+ * receipt retry waits as long after a card is finished, for the same reason.
  */
 export const QUIET_BEFORE_RESUME_MS = 3 * 60 * 1000
 
@@ -65,4 +67,36 @@ export async function stuckOrders(
   // Never silent: a filter PostgREST rejects would otherwise look like "nothing is stuck".
   if (error) console.error('ALARM: the stuck-orders query failed, no order was resumed:', error.message)
   return (data ?? []) as StuckOrder[]
+}
+
+/**
+ * Bag purchases whose receipt did not go out (the mail service was down at the
+ * time), by order number: a card of theirs was finished before `quietSince`
+ * and carries no receipt stamp. The cron sends the receipt for each, for
+ * purchases made since `since`.
+ *
+ * A card finished later than that may belong to a purchase that is still being
+ * issued: the run issuing the cards sends the receipt itself when the last one
+ * is done, and a second sender beside it is how a buyer gets two. Seen
+ * 2026-12-03 (MO-000401, three cards): the cron ran four seconds after the
+ * payment and sent the receipt while the third card was being sold.
+ */
+export async function purchasesOwedAReceipt(
+  supabase: SupabaseClient,
+  quietSince: string,
+  since: string,
+  limit = 40
+): Promise<string[]> {
+  const { data, error } = await supabase
+    .from('gc_orders')
+    .select('order_number')
+    .eq('status', 'fulfilled')
+    .is('receipt_sent_at', null)
+    .like('order_number', 'MO-%-G%')
+    .lt('fulfilled_at', quietSince)
+    .gte('created_at', since)
+    .limit(limit)
+  if (error) console.error('cron orders: the unsent-receipts query failed, no receipt was retried:', error.message)
+  const numbers = (data ?? []).map((row) => parentOrderNumber(row.order_number as string))
+  return [...new Set(numbers.filter((number): number is string => !!number))]
 }

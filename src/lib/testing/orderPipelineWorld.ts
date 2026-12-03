@@ -77,10 +77,11 @@ const nextSerial = () => `MW-${String(++world.serials).padStart(6, '0')}`
 // What the real database does by itself, for the tables the card engine writes.
 const database: FakeOptions = {
   defaults: {
-    gc_orders: {
+    gc_orders: () => ({
       mindbody_status: 'pending', mindbody_attempts: 0, gift_card_id: null,
       email_sent_at: null, receipt_sent_at: null, whatsapp_sent_at: null,
-    },
+      created_at: new Date().toISOString(),
+    }),
   },
   rpc: { next_online_giftcard_serial: nextSerial, next_giftcard_serial: nextSerial },
   readFails: (table) => {
