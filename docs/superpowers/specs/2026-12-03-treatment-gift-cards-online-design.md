@@ -1,7 +1,7 @@
 # Treatment Gift Cards Online — Design
 
 - **Date:** 2026-12-03
-- **Status:** approved by the owner (2026-12-03), pending implementation plan
+- **Status:** approved by the owner (2026-12-03); plan: `docs/superpowers/plans/2026-12-03-treatment-gift-cards-online.md`
 - **Size:** project (full design)
 
 ## 1. Intent
