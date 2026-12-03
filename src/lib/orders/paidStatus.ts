@@ -101,13 +101,14 @@ export function holdNotReleased(o: AttentionOrder): boolean {
  * A capture that did not come back approved and is still open: Tilopay
  * refused it, or never answered. The card may have been charged all the same
  * (the answer was lost, or this was a second capture of a hold Tilopay had
- * already captured), and only the Tilopay portal can tell. Staff then either
- * try the capture again or confirm the charge is there (`charge_confirmed` in
- * api/admin/orders/[id]).
+ * already captured), and only the Tilopay portal can tell. Staff then try the
+ * capture again, confirm the charge is there (`charge_confirmed` in
+ * api/admin/orders/[id]), or give the order up (`close_uncharged`).
  *
  * Narrow on purpose: confirming a charge completes the order with no further
- * check. Never for an order that already says it was charged (running it again
- * finishes it), nor for one whose hold was released or refunded.
+ * check, and closing it marks the money gone for good. Never for an order that
+ * already says it was charged (running it again finishes it), nor for one
+ * whose hold was released or refunded.
  */
 export function captureUnconfirmed(o: AttentionOrder & { captured_at?: string | null }): boolean {
   if (o.failure_code !== 'capture_failed' || o.captured_at) return false

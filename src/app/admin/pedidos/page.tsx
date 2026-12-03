@@ -95,12 +95,19 @@ export default function AdminPedidosPage() {
   const [loading, setLoading] = useState(true)
   const [busyId, setBusyId] = useState<string | null>(null)
   const [error, setError] = useState<string | null>(null)
+  // What an action answered when it was not done. Shown above the list, which
+  // stays on screen: the answer often says which button to use next.
+  const [actionError, setActionError] = useState<string | null>(null)
+  // The order whose hold Tilopay just refused to release. Only then is closing
+  // it on the word of staff offered ("Cerrar de todos modos").
+  const [releaseRefused, setReleaseRefused] = useState<string | null>(null)
   const [onlyAttention, setOnlyAttention] = useState(false)
   const [expanded, setExpanded] = useState<string | null>(null)
 
   const load = useCallback(async () => {
     setLoading(true)
     setError(null)
+    setActionError(null)
     try {
       const res = await fetch(`/api/admin/orders${onlyAttention ? '?attention=1' : ''}`)
       const json = await res.json()
@@ -124,10 +131,23 @@ export default function AdminPedidosPage() {
         '¿Confirmas que en el portal de Tilopay este pedido aparece como cobrado (capturado)?\n\n' +
         'Si solo aparece autorizado, cancela y usa "Reintentar".\n\n' +
         'El pedido se completará sin volver a cobrar.',
+      close_uncharged:
+        '¿Cerrar este pedido sin cobrarlo?\n\n' +
+        'Antes revisa en Tilopay que NO aparezca cobrado. Si aparece cobrado, cancela y usa "Ya está cobrado".\n\n' +
+        'Se liberará la retención en la tarjeta y el pedido quedará cancelado. La cita en Mindbody no se cancela sola.',
+      no_charge_confirmed:
+        '¿Confirmas que en el portal de Tilopay este pedido NO aparece cobrado ni retenido?\n\n' +
+        'Si aparece cobrado, cancela y usa "Ya está cobrado".\n\n' +
+        'El pedido quedará cancelado sin cobro.',
+    }
+    const doneMsg: Record<string, string> = {
+      refund: 'Reembolso hecho.',
+      close_uncharged: 'Pedido cerrado sin cobro.',
+      no_charge_confirmed: 'Pedido cerrado sin cobro.',
     }
     if (confirmMsg[action] && !confirm(confirmMsg[action])) return
     setBusyId(id)
-    setError(null)
+    setActionError(null)
     try {
       const res = await fetch(`/api/admin/orders/${id}`, {
         method: 'POST',
@@ -139,11 +159,14 @@ export default function AdminPedidosPage() {
       // the automatic run, got to it first). Show it as it is now, with the
       // reason the action was refused.
       if (res.status === 409) await load()
+      if (json.needsConfirmation) setReleaseRefused(id)
       if (!res.ok) throw new Error(json.error || 'Error')
-      if (json.manualSteps) alert(`Reembolso hecho.\n\nPasos manuales:\n• ${json.manualSteps.join('\n• ')}`)
+      if (json.manualSteps?.length) {
+        alert(`${doneMsg[action] ?? 'Hecho.'}\n\nPasos manuales:\n• ${json.manualSteps.join('\n• ')}`)
+      }
       await load()
     } catch (e) {
-      setError(e instanceof Error ? e.message : 'Error')
+      setActionError(e instanceof Error ? e.message : 'Error')
     } finally {
       setBusyId(null)
     }
@@ -245,6 +268,22 @@ export default function AdminPedidosPage() {
         <button onClick={() => act(o.id, 'charge_confirmed')} disabled={busyId === o.id}
           className="min-h-[44px] rounded-lg border border-beige-400 px-3 text-xs disabled:opacity-50">
           Ya está cobrado
+        </button>
+      )}
+      {/* The capture cannot go through any more (the hold lapsed, the card was
+          closed) and the charge is not in Tilopay: give the order up. Tilopay
+          is asked to release the hold; only after it refuses is closing the
+          order on the word of staff offered. */}
+      {captureUnconfirmed(o) && (
+        <button onClick={() => act(o.id, 'close_uncharged')} disabled={busyId === o.id}
+          className="min-h-[44px] rounded-lg border border-beige-400 px-3 text-xs text-red-600 disabled:opacity-50">
+          Cerrar sin cobrar
+        </button>
+      )}
+      {captureUnconfirmed(o) && releaseRefused === o.id && (
+        <button onClick={() => act(o.id, 'no_charge_confirmed')} disabled={busyId === o.id}
+          className="min-h-[44px] rounded-lg border border-beige-400 px-3 text-xs text-red-600 disabled:opacity-50">
+          Cerrar de todos modos
         </button>
       )}
       {posRefundPending(o) && (
@@ -399,6 +438,11 @@ export default function AdminPedidosPage() {
           <div className="flex items-center gap-2 rounded-lg bg-amber-50 px-4 py-3 text-sm text-amber-800">
             <AlertTriangle className="h-4 w-4 shrink-0" />
             {attentionCount} pedido(s) necesitan atención (proceso incompleto, reembolso por registrar o retención sin liberar).
+          </div>
+        )}
+        {actionError && (
+          <div className="rounded-lg border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-700" role="alert">
+            {actionError}
           </div>
         )}
         <AdminTable

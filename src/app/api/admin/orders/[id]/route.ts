@@ -48,6 +48,11 @@ function notDone(res: TilopayModificationResult, rejected: string) {
  *  charge_confirmed staff confirming the charge is in Tilopay after a capture
  *                   that did not come back approved, when `capture` only gets
  *                   refused again; then the pipeline
+ *  close_uncharged  give up an order whose capture failed for good: release
+ *                   the hold and cancel the order. The Mindbody appointment is
+ *                   not touched; the answer tells staff it is still booked
+ *  no_charge_confirmed  the same, on the word of staff that Tilopay shows
+ *                   neither a charge nor a hold, when Tilopay refused the release
  */
 export async function POST(
   request: NextRequest,
@@ -228,6 +233,65 @@ export async function POST(
       .eq('id', id)
     const outcome = await runPaidOrderPipeline(id, SITE_URL || request.nextUrl.origin)
     return NextResponse.json({ ok: outcome.ok, outcome })
+  }
+
+  if (action === 'close_uncharged' || action === 'no_charge_confirmed') {
+    // A capture that failed for good (the hold lapsed, the card was closed):
+    // `capture` only gets refused again and the charge is not in Tilopay, so
+    // staff give the order up. Tilopay is asked to release the hold either
+    // way. `close_uncharged` closes the order only when Tilopay releases it;
+    // `no_charge_confirmed` is staff saying, after that was refused, that the
+    // Tilopay portal shows neither a charge nor a hold. Refused for any other
+    // order: `voided` tells the pipeline the money is gone, and on a live
+    // authorization that would strand a paid order.
+    if (!tp || !captureUnconfirmed(current)) {
+      return NextResponse.json({ error: 'Este pedido no tiene un cobro fallido que cerrar.' }, { status: 409 })
+    }
+    const res = await voidTilopayPayment(loaded.order.order_number, tp.amount_cents)
+    // No answer says nothing about the hold: nobody's word closes the order yet.
+    if (!res.ok && res.unanswered) return notDone(res, 'Tilopay rechazó la anulación')
+    const released = res.ok
+    if (!released && action !== 'no_charge_confirmed') {
+      return NextResponse.json(
+        {
+          error:
+            'Tilopay no liberó la retención: puede que ya haya vencido, o que el pedido sí esté cobrado. ' +
+            'Revisa la transacción en Tilopay. Si aparece cobrada, usa "Ya está cobrado". ' +
+            'Si ya no aparece cobrada ni retenida, usa "Cerrar de todos modos".',
+          needsConfirmation: true,
+          raw: res.raw,
+        },
+        { status: 502 }
+      )
+    }
+    const who = ctx.email ?? 'admin'
+    await supabase.from('order_payments').update({ status: 'voided', updated_at: now }).eq('id', tp.id)
+    await supabase.from('orders')
+      .update({
+        // `capture_failed` stays on the order: it says why it went no further.
+        status: 'cancelled',
+        cancelled_at: now,
+        notes: [
+          loaded.order.notes,
+          released
+            ? `Cerrado sin cobro por ${who}`
+            : `Cerrado sin cobro por ${who} (Tilopay no liberó la retención; confirmó que allí no hay cobro ni retención)`,
+        ].filter(Boolean).join(' | '),
+        updated_at: now,
+      })
+      .eq('id', id)
+    return NextResponse.json({
+      ok: true,
+      released,
+      // The appointment is left alone on purpose: the customer was told it is
+      // confirmed, and whether to cancel it or charge at the desk is for staff.
+      manualSteps: loaded.order.booked_at
+        ? [
+            'La cita sigue reservada en Mindbody con la nota "Pagado en línea", y al cliente no se le cobró. ' +
+            'Avísale, y cancela la cita en Mindbody o corrige la nota y cóbrale en el spa.',
+          ]
+        : [],
+    })
   }
 
   return NextResponse.json({ error: 'Acción no válida' }, { status: 400 })

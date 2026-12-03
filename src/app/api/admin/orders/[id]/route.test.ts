@@ -493,3 +493,168 @@ describe('POST /api/admin/orders/[id]: capture, void and refund look at the orde
     })
   })
 })
+
+// A capture that failed for good: the hold lapsed, or the card was closed.
+// "Reintentar" only gets refused again and the charge is not in Tilopay, so
+// staff give the order up. Tilopay is always asked to release the hold first;
+// only when it says no can staff close the order on their own word.
+describe('POST /api/admin/orders/[id]: closing an order whose capture failed, without charging it', () => {
+  const BOOKED = '2026-12-02T20:31:00.000Z'
+  const seedCaptureFailed = (cardStatus = 'failed', orderState = {}) =>
+    seedServiceOrder(
+      { status: 'booked', booked_at: BOOKED, failure_code: 'capture_failed', notes: 'Pedido web', ...orderState },
+      { status: cardStatus, tilopay_tpt: '6590905' }
+    )
+
+  describe('close_uncharged', () => {
+    it('releases the hold at Tilopay, cancels the order and records who closed it', async () => {
+      seedCaptureFailed()
+
+      const res = await act('close_uncharged')
+
+      expect(res.status).toBe(200)
+      expect(world.calls).toEqual(['tilopay:void'])
+      expect(card().status).toBe('voided')
+      expect(order()).toMatchObject({
+        status: 'cancelled', captured_at: null, mindbody_sale_id: null,
+        // Why the order went no further stays on it.
+        failure_code: 'capture_failed',
+        notes: 'Pedido web | Cerrado sin cobro por recepcion@example.com',
+      })
+      expect(order().cancelled_at).toBeTruthy()
+    })
+
+    it('tells staff the appointment is still booked in Mindbody, which it does not touch', async () => {
+      seedCaptureFailed()
+
+      const json = await (await act('close_uncharged')).json()
+
+      expect(json.manualSteps).toHaveLength(1)
+      expect(json.manualSteps[0]).toMatch(/cita sigue reservada en Mindbody/)
+      expect(json.manualSteps[0]).toMatch(/Pagado en línea/)
+    })
+
+    it('has no appointment to mention for an order that was never booked', async () => {
+      seedCaptureFailed('failed', { status: 'authorized', booked_at: null })
+
+      const json = await (await act('close_uncharged')).json()
+
+      expect(json.manualSteps).toEqual([])
+      expect(order().status).toBe('cancelled')
+    })
+
+    it('works the same when the capture got no answer and the card row was left as it was', async () => {
+      seedCaptureFailed('authorized')
+
+      const res = await act('close_uncharged')
+
+      expect(res.status).toBe(200)
+      expect(card().status).toBe('voided')
+      expect(order().status).toBe('cancelled')
+    })
+
+    it('changes nothing when Tilopay refuses the release, and says how to go on', async () => {
+      seedCaptureFailed()
+      world.tilopayRefuses = true
+
+      const res = await act('close_uncharged')
+      const json = await res.json()
+
+      expect(res.status).toBe(502)
+      expect(json.needsConfirmation).toBe(true)
+      expect(json.error).toMatch(/Tilopay no liberó la retención/)
+      expect(json.error).toMatch(/Ya está cobrado/)
+      expect(card().status).toBe('failed')
+      expect(order()).toMatchObject({ status: 'booked', failure_code: 'capture_failed', notes: 'Pedido web' })
+    })
+  })
+
+  describe('no_charge_confirmed', () => {
+    it('closes the order on the word of staff when Tilopay refuses the release, and records that', async () => {
+      seedCaptureFailed()
+      world.tilopayRefuses = true
+
+      const res = await act('no_charge_confirmed')
+
+      expect(res.status).toBe(200)
+      // Asked first all the same: nobody's word is taken while Tilopay can still release it.
+      expect(world.calls).toEqual(['tilopay:void'])
+      expect(card().status).toBe('voided')
+      expect(order()).toMatchObject({ status: 'cancelled', failure_code: 'capture_failed', captured_at: null })
+      expect(order().notes).toBe(
+        'Pedido web | Cerrado sin cobro por recepcion@example.com ' +
+        '(Tilopay no liberó la retención; confirmó que allí no hay cobro ni retención)'
+      )
+    })
+
+    it('releases a hold that was still on the card after all', async () => {
+      seedCaptureFailed()
+
+      const res = await act('no_charge_confirmed')
+
+      expect(res.status).toBe(200)
+      expect(world.calls).toEqual(['tilopay:void'])
+      expect(card().status).toBe('voided')
+      expect(order().notes).toBe('Pedido web | Cerrado sin cobro por recepcion@example.com')
+    })
+  })
+
+  // No answer says nothing about the hold, so nobody's word closes the order yet.
+  describe.each(['close_uncharged', 'no_charge_confirmed'])('%s', (action) => {
+    it.each([
+      ['Tilopay could not be reached', 'not_sent' as const, /No se pudo conectar con Tilopay/],
+      ['Tilopay did not answer', 'no_answer' as const, /Tilopay no respondió/],
+    ])('changes nothing when %s', async (_what, unanswered, message) => {
+      seedCaptureFailed()
+      world.tilopayUnanswered = unanswered
+
+      const res = await act(action)
+      const json = await res.json()
+
+      expect(res.status).toBe(502)
+      expect(json.error).toMatch(message)
+      expect(json.needsConfirmation).toBeUndefined()
+      expect(card().status).toBe('failed')
+      expect(order()).toMatchObject({ status: 'booked', failure_code: 'capture_failed', notes: 'Pedido web' })
+    })
+
+    // Closing marks the money gone for good, so it is only ever accepted for a
+    // capture that failed and is still open.
+    it.each([
+      ['a booked order with no failed capture', { status: 'booked', booked_at: BOOKED }, 'authorized'],
+      ['an order waiting for its booking', { status: 'authorized' }, 'authorized'],
+      [
+        'an order that says it was charged',
+        { status: 'captured', booked_at: BOOKED, captured_at: '2026-12-02T20:31:05.000Z', failure_code: 'capture_failed' },
+        'failed',
+      ],
+      ['a declined card', { status: 'totals_verified', failure_code: 'auth_declined' }, 'failed'],
+      ['a lost slot whose hold was not released', { status: 'cancelled', failure_code: 'slot_lost_voided' }, 'failed'],
+      ['a failed capture whose hold was released since', { status: 'booked', failure_code: 'capture_failed' }, 'voided'],
+    ])('refuses %s and asks nothing of Tilopay', async (_what, orderState, cardStatus) => {
+      seedServiceOrder(orderState, { status: cardStatus, tilopay_tpt: '6590905' })
+
+      const res = await act(action)
+
+      expect(res.status).toBe(409)
+      expect((await res.json()).error).toMatch(/no tiene un cobro fallido que cerrar/)
+      expect(world.calls).toEqual([])
+      expect(card().status).toBe(cardStatus)
+      expect(order().status).toBe(orderState.status)
+    })
+  })
+
+  it('leaves nothing to charge afterwards: "Reintentar" is refused and Tilopay is not asked again', async () => {
+    seedCaptureFailed()
+    await act('close_uncharged')
+    world.calls = []
+
+    const again = await act('capture')
+    const rerun = await act('retry')
+
+    expect(again.status).toBe(409)
+    expect(rerun.status).toBe(409)
+    expect(world.calls).toEqual([])
+    expect(order()).toMatchObject({ status: 'cancelled', captured_at: null, mindbody_sale_id: null })
+  })
+})
