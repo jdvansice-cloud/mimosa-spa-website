@@ -23,14 +23,11 @@
 --                                          where email = ..." go by
 --
 -- Why nothing is left open: the app never writes profiles with the user's
--- session. Every write uses the service role (verify-otp, save-profile,
--- link-account, whatsapp/verify, the [locale] magic-link callback), and the
--- service role is not touched here. The one exception is the old callback
--- without a locale, src/app/portal/auth/callback/route.ts, which sets
--- mindbody_client_id from the ?clientId= in its URL: that is the hole itself,
--- it will now be refused (the route logs it and carries on), and the locale
--- routing in src/proxy.ts answers /portal/auth/callback with a redirect to
--- /es/portal/auth/callback before that route can run.
+-- session. Its two writes use the service role, which is not touched here:
+-- saveLink() in src/lib/portal/clientLink.ts (behind link-account,
+-- save-profile and verify-otp) and whatsapp/verify. (The old callback without
+-- a locale used to set mindbody_client_id with the user's session; since
+-- 3184f8892 the callbacks link nothing.)
 --
 -- What this does:
 --   1. turns row level security on (already on unless the live table drifted,
