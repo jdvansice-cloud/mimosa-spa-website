@@ -176,7 +176,10 @@ COMMIT;
 -- IF A LATER FEATURE NEEDS AN ADMIN TO SAVE site_settings WITH THEIR OWN
 -- SESSION (today none does), give the privilege back to signed-in users and
 -- let only an admin through. It rests on profiles.role, so only after
--- 20261203_profiles_no_self_update.sql has run:
+-- 20261203_profiles_no_self_update.sql has run. And only once no other policy
+-- on the table says USING (true) for writes: the live table had one, "Enable
+-- all for service role", which 20261203_site_settings_open_policy_dropped.sql
+-- drops. With it in place, the GRANT below lets every customer write.
 --      GRANT UPDATE ON public.site_settings TO authenticated;
 --      DROP POLICY IF EXISTS "Admins can manage site settings" ON public.site_settings;
 --      CREATE POLICY "Admins can update site settings" ON public.site_settings
