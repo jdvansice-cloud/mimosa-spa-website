@@ -69,8 +69,8 @@ const atMost = (a: unknown, b: unknown): boolean =>
   typeof a === 'number' && typeof b === 'number' ? a <= b : String(a) <= String(b)
 
 export interface FakeOptions {
-  /** What the real table fills in when an insert leaves a column out, per table. */
-  defaults?: Record<string, FakeRow>
+  /** What the real table fills in when an insert leaves a column out, per table (a function is asked at each insert). */
+  defaults?: Record<string, FakeRow | (() => FakeRow)>
   /** Database functions, by name: what `.rpc(name, args)` answers. */
   rpc?: Record<string, (args: unknown) => unknown>
   /** Asked before every read: true makes that read answer with an error and no rows. */
@@ -138,7 +138,8 @@ export function fakeSupabase(tables: FakeTables, options: FakeOptions = {}): Sup
       insert: (rows: FakeRow | FakeRow[]) => {
         const stored = (tables[table] ??= [])
         inserted = (Array.isArray(rows) ? rows : [rows]).map((r) => {
-          const row = { id: `${table}-${stored.length + 1}`, ...(options.defaults?.[table] ?? {}), ...r }
+          const filled = options.defaults?.[table] ?? {}
+          const row = { id: `${table}-${stored.length + 1}`, ...(typeof filled === 'function' ? filled() : filled), ...r }
           stored.push(row)
           return row
         })

@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest'
-import { stuckOrders } from './stuckOrders'
+import { purchasesOwedAReceipt, stuckOrders } from './stuckOrders'
 import { fakeSupabase, type FakeRow } from '@/lib/testing/fakeSupabase'
 
 // Nothing has touched these orders for ten minutes; the cron asks for the ones
@@ -79,5 +79,44 @@ describe('stuckOrders: the paid orders the cron runs again', () => {
     const found = await stuckOrders(fakeSupabase({ orders }), QUIET_SINCE)
     expect(found.map((o) => o.id)).toEqual(['older', 'newer'])
     expect(found[0]).toMatchObject({ status: 'booked', failure_code: 'capture_failed', posting_attempts: 0 })
+  })
+})
+
+// The cron also sends the receipt of a purchase when it did not go out (the
+// mail service was down). It is 20:45: the cron asks for cards finished before
+// 20:42, of purchases made since the day before.
+const A_DAY_BEFORE = '2026-12-01T20:45:00.000Z'
+const card = (over: FakeRow): FakeRow => ({
+  id: `c${++n}`, order_number: 'MO-0004AB-G1', status: 'fulfilled', receipt_sent_at: null,
+  created_at: TEN_MINUTES_AGO, fulfilled_at: TEN_MINUTES_AGO, ...over,
+})
+const owed = (...gc_orders: FakeRow[]) =>
+  purchasesOwedAReceipt(fakeSupabase({ gc_orders }), QUIET_SINCE, A_DAY_BEFORE)
+
+describe('purchasesOwedAReceipt: the purchases the cron sends the receipt of', () => {
+  it('lists a purchase whose cards were finished ten minutes ago and whose receipt never went out, once', async () => {
+    expect(await owed(card({ order_number: 'MO-0004AB-G1' }), card({ order_number: 'MO-0004AB-G2' }))).toEqual(['MO-0004AB'])
+  })
+
+  // Seen 2026-12-03 (MO-000401, three cards): the cron sent the receipt while
+  // the third card was being sold. The run issuing the cards sends the receipt
+  // itself once the last one is done; two senders are how a buyer gets two.
+  it('leaves alone a purchase whose first card was finished seconds ago: the others are still being issued', async () => {
+    expect(await owed(
+      card({ order_number: 'MO-0004AB-G1', fulfilled_at: '2026-12-02T20:44:55.000Z' }),
+      card({ order_number: 'MO-0004AB-G2', status: 'paid', fulfilled_at: null, created_at: '2026-12-02T20:44:56.000Z' })
+    )).toEqual([])
+  })
+
+  it('leaves alone a purchase whose receipt went out', async () => {
+    expect(await owed(card({ receipt_sent_at: TEN_MINUTES_AGO }))).toEqual([])
+  })
+
+  it('leaves alone a card that was not bought in a bag purchase: its receipt is not this one', async () => {
+    expect(await owed(card({ order_number: 'GC-0004AB' }))).toEqual([])
+  })
+
+  it('leaves alone a purchase from before the day the cron looks back', async () => {
+    expect(await owed(card({ created_at: '2026-11-30T10:00:00.000Z', fulfilled_at: '2026-11-30T10:00:05.000Z' }))).toEqual([])
   })
 })
