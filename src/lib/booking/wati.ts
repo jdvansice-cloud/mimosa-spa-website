@@ -3,6 +3,8 @@
 // Server-side only - handles WhatsApp notifications
 // ===========================================
 
+import { whatsAppNumber } from '@/lib/portal/phones'
+
 // v1 API uses the full URL including account ID (e.g. https://live-mt-server.wati.io/1036696)
 const WATI_API_URL = process.env.WATI_API_URL || 'https://live-mt-server.wati.io'
 const WATI_ACCESS_TOKEN = process.env.WATI_ACCESS_TOKEN || process.env.WATI_API_KEY
@@ -42,15 +44,10 @@ interface ReminderData {
 // HELPER FUNCTIONS
 // ===========================================
 
+// One way of writing a number, shared with the portal's sign-in code check
+// (lib/portal/phones.ts): digits, with Panama's code in front of eight digits.
 function formatPhoneForWati(phone: string): string {
-  let cleaned = phone.replace(/\D/g, '')
-
-  // Add Panama country code if missing
-  if (!cleaned.startsWith('507') && cleaned.length === 8) {
-    cleaned = '507' + cleaned
-  }
-
-  return cleaned
+  return whatsAppNumber(phone)
 }
 
 // ===========================================

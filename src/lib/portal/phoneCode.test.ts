@@ -89,7 +89,7 @@ describe('checkPhoneCode', () => {
   })
 
   it("refuses another phone's code", async () => {
-    sent('482913', { phone: '50760000000' })
+    sent('482913', { phone: '50762223333' })
 
     expect(await checkPhoneCode(db(), PHONE, '482913')).toEqual({ ok: false, reason: 'none' })
   })

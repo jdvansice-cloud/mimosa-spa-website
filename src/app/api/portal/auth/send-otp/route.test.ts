@@ -94,13 +94,26 @@ describe('POST /api/portal/auth/send-otp', () => {
     expect(world.whatsapp).toHaveLength(6)
   })
 
+  // One phone, however the page writes it: the code is kept, counted and sent
+  // under the number WhatsApp delivers to.
+  it("takes eight digits and the same number with Panama's code for one phone", async () => {
+    const res = await ask({ phone: '6612-4546', clientId: 501, clientName: 'Ana Pérez' })
+
+    expect(res.status).toBe(200)
+    expect(world.whatsapp).toEqual([{ phone: PHONE, code: expect.any(String) }])
+    expect(stored()).toEqual([expect.objectContaining({ phone: PHONE })])
+
+    vi.setSystemTime(NOW.getTime() + 30_000)
+    expect((await ask({ phone: PHONE, clientId: 501, clientName: 'Ana Pérez' })).status).toBe(429)
+  })
+
   it('counts the codes of each phone on their own', async () => {
     for (let n = 0; n < 5; n++) {
       vi.setSystemTime(NOW.getTime() + n * 2 * MINUTE)
       await ask()
     }
 
-    const other = await ask({ phone: '50760000000', clientId: 502, clientName: 'Luis Mora' })
+    const other = await ask({ phone: '50762223333', clientId: 502, clientName: 'Luis Mora' })
 
     expect(other.status).toBe(200)
   })

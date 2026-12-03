@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from 'next/server'
 import { createClient as createServiceClient } from '@supabase/supabase-js'
 import { sendOtpCode } from '@/lib/booking/wati'
 import { newPhoneCode } from '@/lib/portal/phoneCode'
+import { whatsAppNumber } from '@/lib/portal/phones'
 
 /** Codes one phone can be sent in an hour. Each code gets five tries (lib/portal/phoneCode.ts). */
 const MAX_CODES_PER_HOUR = 5
@@ -33,7 +34,9 @@ export async function POST(request: NextRequest) {
       )
     }
 
-    const normalizedPhone = String(phone).replace(/\D/g, '')
+    // The number the code is delivered to, written one way: it is what the
+    // code is kept under, counted by and compared with.
+    const normalizedPhone = whatsAppNumber(phone)
     if (normalizedPhone.length < 8) {
       return NextResponse.json(
         { error: 'Número de teléfono inválido' },

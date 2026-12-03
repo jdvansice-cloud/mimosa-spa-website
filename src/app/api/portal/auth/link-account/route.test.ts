@@ -26,7 +26,7 @@ beforeEach(() => {
   vi.useFakeTimers()
   vi.setSystemTime(new Date('2026-12-03T15:00:00.000Z'))
   // Client 501 is Ana (ana@example.com, 50766124546). Client 502 is Mallory.
-  world.clients['502'] = { FirstName: 'Mallory', LastName: 'Ruiz', Email: 'mallory@example.com', MobilePhone: '50760000000' }
+  world.clients['502'] = { FirstName: 'Mallory', LastName: 'Ruiz', Email: 'mallory@example.com', MobilePhone: '50762223333' }
 })
 afterEach(() => {
   vi.useRealTimers()

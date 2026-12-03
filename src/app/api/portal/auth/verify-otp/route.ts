@@ -5,6 +5,7 @@ import { createClient as createServerSupabase } from '@/lib/supabase/server'
 import { phoneAccountAddress, proveClient, provedEmail, saveLink, serviceClient } from '@/lib/portal/clientLink'
 import { toClientId } from '@/lib/portal/ownClient'
 import { checkPhoneCode } from '@/lib/portal/phoneCode'
+import { whatsAppNumber } from '@/lib/portal/phones'
 
 const answer = (status: number, error: string) => NextResponse.json({ error }, { status })
 
@@ -100,7 +101,8 @@ async function openPhoneAccount(db: SupabaseClient, address: string): Promise<Op
 export async function POST(request: NextRequest) {
   try {
     const body = (await request.json().catch(() => null)) as Record<string, unknown> | null
-    const phone = typeof body?.phone === 'string' || typeof body?.phone === 'number' ? String(body.phone).replace(/\D/g, '') : ''
+    // Written as send-otp wrote it: the number the code was delivered to.
+    const phone = whatsAppNumber(body?.phone)
     const code = typeof body?.otp_code === 'string' ? body.otp_code : ''
     const clientId = toClientId(body?.clientId)
 

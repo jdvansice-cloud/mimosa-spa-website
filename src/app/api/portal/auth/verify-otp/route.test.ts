@@ -17,12 +17,12 @@ const REFUSED = { error: 'No pudimos confirmar que esta cuenta te pertenece. Pru
 // Client 501 is Ana (ana@example.com, 50766124546), from the stand-in.
 const ANA_PHONE = '50766124546'
 // Mallory holds her own phone and her own client, 502.
-const MALLORY_PHONE = '50760000000'
+const MALLORY_PHONE = '50762223333'
 // Rosa has no email in Mindbody: client 505.
 const ROSA_PHONE = '50761112222'
 const ROSA_ACCOUNT = 'phone.50761112222@auth.mimosaspa.app'
 const ANA_ACCOUNT = 'phone.50766124546@auth.mimosaspa.app'
-const MALLORY_ACCOUNT = 'phone.50760000000@auth.mimosaspa.app'
+const MALLORY_ACCOUNT = 'phone.50762223333@auth.mimosaspa.app'
 
 const verify = (body: unknown) =>
   POST(
@@ -218,6 +218,33 @@ describe('POST /api/portal/auth/verify-otp: whose client', () => {
     expect(res.status).toBe(200)
     expect(profileOf(accountOf(ROSA_ACCOUNT)!)).toMatchObject({ mindbody_client_id: 506, full_name: 'Lía Díaz' })
   })
+
+  // The code is kept under the number it was delivered to, with the country
+  // code; a page that sends the eight digits alone means the same phone.
+  it("takes a phone written without Panama's code for the same phone", async () => {
+    codeSentTo(ROSA_PHONE)
+
+    const res = await verify({ phone: '6111-2222', otp_code: CODE, clientId: 505 })
+
+    expect(res.status).toBe(200)
+    expect(await res.json()).toMatchObject({ token_hash: `magic:${ROSA_ACCOUNT}`, session_email: ROSA_ACCOUNT })
+  })
+
+  // A number nobody has to hold: Ana's, with a digit in front. It got its own
+  // codes and its own tries, and used to pass for the phone on her record.
+  it.each(['950766124546', '150766124546', '50750766124546'])(
+    "refuses the right code of %s, a number that only ends like the client's phone",
+    async (almost) => {
+      codeSentTo(almost)
+
+      const res = await verify({ phone: almost, otp_code: CODE, clientId: 501 })
+
+      expect(res.status).toBe(403)
+      expect(await res.json()).toEqual(REFUSED)
+      expect(world.accounts).toEqual([])
+      expect(links()).toEqual([])
+    }
+  )
 
   it('asks Mindbody once for a sign-in', async () => {
     codeSentTo(ROSA_PHONE)

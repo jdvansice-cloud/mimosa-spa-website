@@ -9,6 +9,8 @@
 //   vi.mock('@/lib/booking/mindbody', async () => (await import('@/lib/testing/portalWorld')).mindbodyModule)
 //   vi.mock('@/lib/booking/wati', async () => (await import('@/lib/testing/portalWorld')).watiModule)
 
+import { vi } from 'vitest'
+import { whatsAppNumber } from '@/lib/portal/phones'
 import { fakeSupabase, type FakeTables } from './fakeSupabase'
 
 /** A Supabase account, as the auth server answers with it. */
@@ -253,9 +255,13 @@ export const mindbodyModule = {
 
 /** `@/lib/booking/wati`: the WhatsApp sender. */
 export const watiModule = {
+  // As the real sender: it refuses the numbers the front desk types for "no
+  // phone", and delivers to the number written with its country code.
   sendOtpCode: async (phone: string, code: string) => {
     if (world.whatsappError) return { result: false, error: world.whatsappError }
-    world.whatsapp.push({ phone, code })
+    const real = await vi.importActual<typeof import('@/lib/booking/wati')>('@/lib/booking/wati')
+    if (real.isPlaceholderPhone(phone)) return { result: false, error: 'placeholder phone' }
+    world.whatsapp.push({ phone: whatsAppNumber(phone), code })
     return { result: true }
   },
 }

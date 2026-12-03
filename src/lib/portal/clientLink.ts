@@ -3,6 +3,7 @@ import { createClient as createServiceClient, type SupabaseClient } from '@supab
 import { getClientWithCustomFields } from '@/lib/booking/mindbody'
 import { createClient as createServerSupabase } from '@/lib/supabase/server'
 import { toClientId } from './ownClient'
+import { samePhone } from './phones'
 
 // Which Mindbody client a portal account may be linked to.
 //
@@ -32,23 +33,6 @@ const NOT_THEIRS = 'No pudimos confirmar que esta cuenta te pertenece. Prueba co
 
 export function serviceClient(): SupabaseClient {
   return createServiceClient(process.env.NEXT_PUBLIC_SUPABASE_URL!, process.env.SUPABASE_SERVICE_ROLE_KEY!)
-}
-
-/**
- * Whether two written phone numbers are the same phone: the same digits, or
- * one of them is the other with nothing but a country code (one to three
- * digits) in front. Mindbody often holds a number as the front desk typed it,
- * without the country code.
- *
- * Two full numbers that only end alike (the same local number in two
- * countries) are two phones. `phoneNumbersMatch` in lib/booking/constants.ts,
- * which compares the last eight digits, would take them for one.
- */
-export function samePhone(a: unknown, b: unknown): boolean {
-  const digits = (v: unknown) => (typeof v === 'string' ? v.replace(/\D/g, '') : '')
-  const [short, long] = [digits(a), digits(b)].sort((x, y) => x.length - y.length)
-  if (short.length < 7) return false
-  return long.endsWith(short) && long.length - short.length <= 3
 }
 
 const email = (v: unknown) => (typeof v === 'string' ? v.trim().toLowerCase() : '')
