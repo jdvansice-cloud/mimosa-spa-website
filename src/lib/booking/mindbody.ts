@@ -1892,15 +1892,7 @@ export async function getClientWithCustomFields(clientId: string) {
 
   const client = response.Clients?.[0] || null
 
-  if (client) {
-    console.log('getClientWithCustomFields - Found client:', {
-      Id: client.Id,
-      UniqueId: client.UniqueId,
-      FirstName: client.FirstName,
-      LastName: client.LastName,
-      Email: client.Email
-    })
-  } else {
+  if (!client) {
     console.warn('getClientWithCustomFields - No client found for ID:', clientId)
   }
 
