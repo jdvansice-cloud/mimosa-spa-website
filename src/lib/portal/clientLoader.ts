@@ -26,15 +26,15 @@ function toClientId(value: unknown): number | null {
 }
 
 /**
- * The id to load, in order: the one linked to the user in Supabase
- * (`/api/portal/client-id`, the authoritative source), the user metadata, the
- * stored one.
+ * The id to load: the one linked to the user in Supabase
+ * (`/api/portal/client-id`, the authoritative source).
  *
- * This is the order the profile route itself goes by (`authorizeOwnClient`):
- * it answers only for the linked client, or for the one in the user metadata
- * when none is linked, and refuses any other id with 403. That is why no id
- * is taken from the page URL: it could only repeat the linked id or be
- * refused.
+ * The profile route answers only for that client and refuses any other id
+ * with 403 (`authorizeOwnClient`). That is why no id is taken from the page
+ * URL: it could only repeat the linked id or be refused. The user metadata
+ * and the stored id are guesses for when the linked id could not be asked
+ * for; the one tied to the user goes first, since the stored one may be
+ * somebody else's. A wrong guess loads nothing.
  */
 async function findClientId(sources: PortalClientSources, fetchImpl: typeof fetch): Promise<number | null> {
   try {

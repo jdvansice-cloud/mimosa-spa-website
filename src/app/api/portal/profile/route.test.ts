@@ -79,11 +79,20 @@ describe('GET /api/portal/profile', () => {
     expect(world.mindbody).toEqual(['client 501'])
   })
 
-  it('accepts the client in the user metadata when profiles links none', async () => {
+  // A signed-in user can write their own metadata from the browser
+  // (`supabase.auth.updateUser`), so it never says whose client this is.
+  it('does not go by the user metadata, even when profiles links no client', async () => {
     signIn({ linkedClientId: null, metadataClientId: 501 })
 
-    expect((await read('?clientId=501')).status).toBe(200)
-    expect((await read('?clientId=502')).status).toBe(403)
+    expect((await read('?clientId=501')).status).toBe(403)
+    expect(world.mindbody).toEqual([])
+  })
+
+  it('does not go by the user metadata of a user with no profiles row', async () => {
+    signIn({ metadataClientId: 501 })
+
+    expect((await read('?clientId=501')).status).toBe(403)
+    expect(world.mindbody).toEqual([])
   })
 
   // An id is digits and nothing else: what JavaScript would also read as the
@@ -103,8 +112,6 @@ describe('GET /api/portal/profile', () => {
     expect(world.mindbody).toEqual([])
   })
 
-  // Not knowing the link is not the same as there being none: the user
-  // metadata, which stands in when no client is linked, does not stand in here.
   it('answers 500, and asks Mindbody nothing, when the link cannot be read', async () => {
     vi.spyOn(console, 'error').mockImplementation(() => {})
     signIn({ linkedClientId: 501, metadataClientId: 777 })
@@ -180,6 +187,13 @@ describe('PUT /api/portal/profile', () => {
     )
 
     expect(res.status).toBe(401)
+  })
+
+  it('does not go by the user metadata, even when profiles links no client', async () => {
+    signIn({ linkedClientId: null, metadataClientId: 501 })
+
+    expect((await update(changes)).status).toBe(403)
+    expect(world.mindbody).toEqual([])
   })
 
   it('answers 400 to a signed-in client who names no client', async () => {

@@ -1,6 +1,5 @@
 import { NextResponse } from 'next/server'
 import { createClient as createServiceClient } from '@supabase/supabase-js'
-import type { User } from '@supabase/supabase-js'
 import { createClient as createServerSupabase } from '@/lib/supabase/server'
 
 export type OwnClientAccess =
@@ -19,11 +18,13 @@ function toClientId(value: unknown): number | null {
 /**
  * The Mindbody client a signed-in user is linked to: the one in their
  * `profiles` row, read the way /api/portal/client-id reads it (that route is
- * where every page gets the id it then asks for). The user metadata counts
- * only when `profiles` links no client: it is written once, when the account
- * is created, and is not kept up to date for an account that already exists.
+ * where every page gets the id it then asks for).
+ *
+ * Never the `mindbody_client_id` in the user metadata: a signed-in user can
+ * write their own metadata from the browser (`supabase.auth.updateUser`), so
+ * it would let anyone with an account name any client as theirs.
  */
-async function linkedClientId(user: User): Promise<number | null> {
+async function linkedClientId(userId: string): Promise<number | null> {
   const serviceClient = createServiceClient(
     process.env.NEXT_PUBLIC_SUPABASE_URL!,
     process.env.SUPABASE_SERVICE_ROLE_KEY!
@@ -31,11 +32,11 @@ async function linkedClientId(user: User): Promise<number | null> {
   const { data: profile, error } = await serviceClient
     .from('profiles')
     .select('mindbody_client_id')
-    .eq('id', user.id)
+    .eq('id', userId)
     .maybeSingle<{ mindbody_client_id: number | null }>()
   if (error) throw new Error(error.message)
 
-  return toClientId(profile?.mindbody_client_id) ?? toClientId(user.user_metadata?.mindbody_client_id)
+  return toClientId(profile?.mindbody_client_id)
 }
 
 /**
@@ -67,10 +68,8 @@ export async function authorizeOwnClient(requestedClientId: unknown): Promise<Ow
 
   let own: number | null
   try {
-    own = await linkedClientId(user)
+    own = await linkedClientId(user.id)
   } catch (err) {
-    // Not knowing the link is not the same as there being none: no falling
-    // back to the user metadata, and no answer either way.
     console.error('Portal: could not read the linked client:', err)
     return deny(500, 'Error al obtener perfil')
   }

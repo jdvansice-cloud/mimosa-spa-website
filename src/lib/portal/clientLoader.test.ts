@@ -83,9 +83,9 @@ describe('portal client loader: which client id', () => {
     expect(stored).toEqual([{ client: clientOf(501), clientId: 501 }])
   })
 
-  // With no linked id the profile route goes by the user metadata. The stored
-  // id is whoever last used this browser, who may be somebody else.
-  it('falls back to the user metadata, ahead of the stored id, when no id is linked', async () => {
+  // Both are guesses, which the profile route refuses unless they are the
+  // linked id. The stored id is whoever last used this browser.
+  it('tries the user metadata, ahead of the stored id, when no linked id comes back', async () => {
     const { loader, stored } = setup({ linked: 'none' })
     await loader.load(sources({ storedClientId: 12, metadataClientId: 34 }))
     expect(stored.map(s => s.clientId)).toEqual([34])
