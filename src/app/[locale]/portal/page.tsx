@@ -20,8 +20,10 @@ import {
   ChevronRight
 } from 'lucide-react'
 import { usePortalStore, usePortalData } from '@/lib/portal/store'
+import { createPortalClientLoader } from '@/lib/portal/clientLoader'
 import { PANAMA_TIMEZONE } from '@/lib/booking/constants'
 import { getClient } from '@/lib/supabase/client'
+import type { User as AuthUser } from '@supabase/supabase-js'
 
 // Type for appointments
 interface Appointment {
@@ -206,9 +208,27 @@ function PortalContent() {
   } = usePortalStore()
   const { fetchAllData } = usePortalData()
 
-  // Initialize auth state and fetch client data
+  const urlClientId = searchParams.get('clientId')
+
+  // Remembers which user and URL client id it already loaded, so the profile
+  // (a metered Mindbody API call) is asked for once per page load, however
+  // often the effect below runs.
+  const [clientLoader] = useState(() => createPortalClientLoader({ onLoaded: setMindbodyClient }))
+
+  // Initialize auth state and load the client.
+  // Nothing this effect stores (the session, the client) may be one of its
+  // dependencies: with `client` listed here it ran again after every load,
+  // about 100 Mindbody calls a minute for each open tab.
   useEffect(() => {
     const supabase = getSupabase()
+
+    const loadClientOf = (user: AuthUser) =>
+      clientLoader.load({
+        userId: user.id,
+        urlClientId,
+        storedClientId: usePortalStore.getState().mindbodyClientId,
+        metadataClientId: user.user_metadata?.mindbody_client_id
+      })
 
     const initializeAuth = async () => {
       try {
@@ -224,51 +244,7 @@ function PortalContent() {
         // Set auth state
         setAuth(currentSession.user, currentSession)
 
-        // Check for clientId from URL (passed from magic link callback)
-        const urlClientId = searchParams.get('clientId')
-        let foundClientId: number | null = null
-
-        if (urlClientId) {
-          const clientIdNum = parseInt(urlClientId, 10)
-          if (!isNaN(clientIdNum)) {
-            foundClientId = clientIdNum
-          }
-        }
-
-        // If no URL clientId, try to get from Supabase profile (authoritative source)
-        if (!foundClientId) {
-          try {
-            const clientIdResponse = await fetch('/api/portal/client-id')
-            if (clientIdResponse.ok) {
-              const clientIdData = await clientIdResponse.json()
-              if (clientIdData.clientId) {
-                foundClientId = clientIdData.clientId
-                console.log('Got clientId from Supabase profile:', foundClientId)
-              }
-            }
-          } catch (err) {
-            console.error('Error fetching client ID from profile:', err)
-          }
-        }
-
-        // If still no clientId, try from local store
-        if (!foundClientId && mindbodyClientId) {
-          foundClientId = mindbodyClientId
-        }
-
-        // Last resort: check user metadata
-        if (!foundClientId && currentSession.user.user_metadata?.mindbody_client_id) {
-          foundClientId = currentSession.user.user_metadata.mindbody_client_id
-        }
-
-        // If we found a clientId, fetch the client details
-        if (foundClientId) {
-          const response = await fetch(`/api/portal/profile?clientId=${foundClientId}`)
-          if (response.ok) {
-            const data = await response.json()
-            setMindbodyClient(data.client, foundClientId)
-          }
-        }
+        await loadClientOf(currentSession.user)
 
       } catch (err) {
         console.error('Error initializing auth:', err)
@@ -281,12 +257,14 @@ function PortalContent() {
 
     // Listen for auth state changes
     const { data: { subscription } } = supabase.auth.onAuthStateChange(
-      async (event, currentSession) => {
+      (event, currentSession) => {
         if (event === 'SIGNED_OUT') {
           logout()
           router.push(`/${locale}/portal/login`)
         } else if (currentSession) {
           setAuth(currentSession.user, currentSession)
+          // Asks for nothing unless a different user signed in.
+          void loadClientOf(currentSession.user)
         }
       }
     )
@@ -294,7 +272,7 @@ function PortalContent() {
     return () => {
       subscription.unsubscribe()
     }
-  }, [router, searchParams, setAuth, setMindbodyClient, mindbodyClientId, client, logout, locale])
+  }, [router, urlClientId, clientLoader, setAuth, logout, locale])
 
   // Fetch data when client is available (only once)
   useEffect(() => {
