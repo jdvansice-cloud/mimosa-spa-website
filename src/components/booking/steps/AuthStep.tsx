@@ -361,9 +361,7 @@ function AuthStepContent() {
           body: JSON.stringify({
             phone: selectedClient.phone,
             otp_code: code,
-            email: selectedClient.email,
             clientId: selectedClient.clientId,
-            clientName: selectedClient.clientName,
             // Second step of the claim: stay signed in with the email; this
             // code only proves the phone.
             keepSession: dualStage === 'whatsapp',

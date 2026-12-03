@@ -1,49 +1,85 @@
+import { randomBytes } from 'node:crypto'
 import { NextRequest, NextResponse } from 'next/server'
 import type { SupabaseClient } from '@supabase/supabase-js'
 import { createClient as createServerSupabase } from '@/lib/supabase/server'
-import { proveClient, provedEmail, saveLink, serviceClient } from '@/lib/portal/clientLink'
+import { phoneAccountAddress, proveClient, provedEmail, saveLink, serviceClient } from '@/lib/portal/clientLink'
 import { toClientId } from '@/lib/portal/ownClient'
 import { checkPhoneCode } from '@/lib/portal/phoneCode'
 
 const answer = (status: number, error: string) => NextResponse.json({ error }, { status })
 
+/** Written by the server on a phone account once nobody but the server can open it (see `openPhoneAccount`). */
+const SECURED = 'phone_account_secured'
+
+type Opened =
+  | { ok: true; user: { id: string }; tokenHash: string }
+  | { ok: false; response: NextResponse }
+
 /**
- * Finds or makes the Supabase account with this address and makes a one-time
- * token the browser turns into its session. The account is found through the
- * auth server itself, never through a `profiles` row, which its owner can edit.
+ * Finds or makes the phone's own Supabase account and makes a one-time token
+ * the browser turns into its session. The account is found through the auth
+ * server itself, never through a `profiles` row.
+ *
+ * Anyone can sign up at Supabase with a phone's address and a password of
+ * their own before the phone's owner ever signs in; the owner's first sign-in
+ * would then confirm an account that answers to a stranger's password. So an
+ * account this route has not secured yet gets, once, a random password nobody
+ * keeps and is confirmed here, and only then is the token made (a new
+ * password may end the tokens made before it). Accounts made here are born
+ * secured: confirmed, with no password.
+ *
  * An account whose role is above `user` is never opened this way.
  */
-async function openAccount(
-  db: SupabaseClient,
-  address: string
-): Promise<{ ok: true; user: { id: string; email?: string }; tokenHash: string } | { ok: false; response: NextResponse }> {
-  const { error: createError } = await db.auth.admin.createUser({ email: address, email_confirm: true })
+async function openPhoneAccount(db: SupabaseClient, address: string): Promise<Opened> {
+  const fail = (what: string, detail: string | undefined, error: string): Opened => {
+    console.error(`Verify OTP: ${what}:`, detail)
+    return { ok: false, response: answer(500, error) }
+  }
+  const makeToken = () => db.auth.admin.generateLink({ type: 'magiclink', email: address })
+
+  const { error: createError } = await db.auth.admin.createUser({
+    email: address,
+    email_confirm: true,
+    app_metadata: { [SECURED]: true },
+  })
   if (createError && createError.code !== 'email_exists') {
-    console.error('Verify OTP: could not create the account:', createError.message)
-    return { ok: false, response: answer(500, 'Error al crear cuenta') }
+    return fail('could not create the account', createError.message, 'Error al crear cuenta')
   }
 
-  const { data: link, error: linkError } = await db.auth.admin.generateLink({ type: 'magiclink', email: address })
+  let { data: link, error: linkError } = await makeToken()
   if (linkError || !link?.user || !link.properties?.hashed_token) {
-    console.error('Verify OTP: could not make the session token:', linkError?.message)
-    return { ok: false, response: answer(500, 'Error al crear sesión') }
+    return fail('could not make the session token', linkError?.message, 'Error al crear sesión')
   }
+  const user = link.user
 
   const { data: profile, error: roleError } = await db
     .from('profiles')
     .select('role')
-    .eq('id', link.user.id)
+    .eq('id', user.id)
     .maybeSingle<{ role: string | null }>()
-  if (roleError) {
-    console.error('Verify OTP: could not read the account role:', roleError.message)
-    return { ok: false, response: answer(500, 'Error al acceder a la cuenta') }
-  }
+  if (roleError) return fail('could not read the account role', roleError.message, 'Error al acceder a la cuenta')
   if (profile?.role && profile.role !== 'user') {
     console.warn('Verify OTP: refused to open an account whose role is not user')
     return { ok: false, response: answer(403, 'Esta cuenta no puede iniciar sesión con un código de WhatsApp.') }
   }
 
-  return { ok: true, user: link.user, tokenHash: link.properties.hashed_token }
+  if (user.app_metadata?.[SECURED] !== true) {
+    const { error: secureError } = await db.auth.admin.updateUserById(user.id, {
+      // Random, kept by nobody. The ending makes it pass any character rule
+      // the project sets for passwords; it adds nothing to guess.
+      password: `${randomBytes(32).toString('base64url')}aA1!`,
+      email_confirm: true,
+      app_metadata: { [SECURED]: true },
+    })
+    if (secureError) return fail('could not secure the account', secureError.message, 'Error al acceder a la cuenta')
+
+    ;({ data: link, error: linkError } = await makeToken())
+    if (linkError || !link?.properties?.hashed_token) {
+      return fail('could not make the session token', linkError?.message, 'Error al crear sesión')
+    }
+  }
+
+  return { ok: true, user: { id: user.id }, tokenHash: link.properties.hashed_token }
 }
 
 /**
@@ -53,8 +89,8 @@ async function openAccount(
  * Mindbody (lib/portal/clientLink.ts). A code gets five tries
  * (lib/portal/phoneCode.ts).
  *
- * Body: { phone, otp_code, clientId, keepSession? }
- * - Without `keepSession`: signs the caller in.
+ * Body: { phone, otp_code, clientId, keepSession? }; nothing else in it is read.
+ * - Without `keepSession`: signs the caller in to the phone's own account.
  *   Returns { success, token_hash, session_email, clientId, clientName }.
  * - With `keepSession: true` (the second step of claiming a client with a new
  *   email and phone): the caller is already signed in and stays so; their
@@ -98,13 +134,13 @@ export async function POST(request: NextRequest) {
       return NextResponse.json({ success: true, linked: true, ...client })
     }
 
-    // TODO(owner's decision, asked 2026-12-03): which account a WhatsApp code
-    // signs in. Until then it is still the email the request names, which is
-    // the open half of the takeover (see the two `it.todo` in route.test.ts).
-    const requestEmail = typeof body?.email === 'string' ? body.email.toLowerCase().trim() : ''
-    const address = requestEmail || `phone.${phone}@auth.mimosaspa.app`
+    // The phone's own account, always (the owner's decision, 2026-12-03). The
+    // account of an email is opened only by a code Supabase sent to that
+    // email, so no email in a request, and none on the client's record, picks
+    // the account here.
+    const address = phoneAccountAddress(phone)
 
-    const account = await openAccount(db, address)
+    const account = await openPhoneAccount(db, address)
     if (!account.ok) return account.response
 
     await saveLink(db, { id: account.user.id, email: address }, client, { type: 'phone', value: phone })

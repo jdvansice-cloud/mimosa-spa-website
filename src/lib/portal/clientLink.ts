@@ -19,6 +19,15 @@ import { toClientId } from './ownClient'
 /** The domain of the made-up addresses that phone accounts carry (`phone.<digits>@…`). */
 const PHONE_ACCOUNT_DOMAIN = '@auth.mimosaspa.app'
 
+/**
+ * The address of a phone's own account: the one account a WhatsApp code sent
+ * to that phone signs in. It is no mailbox; Supabase only needs every account
+ * to have an address.
+ */
+export function phoneAccountAddress(phoneDigits: string): string {
+  return `phone.${phoneDigits}${PHONE_ACCOUNT_DOMAIN}`
+}
+
 const NOT_THEIRS = 'No pudimos confirmar que esta cuenta te pertenece. Prueba con el otro método de verificación o escríbenos por WhatsApp.'
 
 export function serviceClient(): SupabaseClient {

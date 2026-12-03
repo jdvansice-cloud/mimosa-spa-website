@@ -18,6 +18,8 @@ export interface PortalUser {
   /** Set once the address was proved to Supabase (a code or a link sent to it). */
   email_confirmed_at: string | null
   user_metadata: Record<string, unknown>
+  /** What only the server can write about an account (the service role). */
+  app_metadata?: Record<string, unknown>
 }
 
 /** A client as Mindbody has it. */
@@ -38,6 +40,12 @@ export const world = {
   user: null as PortalUser | null,
   /** Every Supabase account there is. The session's user is one of them. */
   accounts: [] as PortalUser[],
+  /** The password an account answers to, by account id. Supabase never shows it; none for most accounts. */
+  passwords: {} as Record<string, string>,
+  /** What the auth server answers instead of changing an account; null when it changes it. */
+  accountUpdateError: null as string | null,
+  /** The one-time sign-in tokens the browser can still turn into a session. */
+  liveTokens: [] as string[],
   tables: { profiles: [] } as FakeTables,
   /** The database does not answer when `profiles` is read. */
   profilesUnreadable: false,
@@ -59,6 +67,9 @@ export const world = {
 export function resetWorld() {
   world.user = null
   world.accounts = []
+  world.passwords = {}
+  world.accountUpdateError = null
+  world.liveTokens = []
   world.tables = { profiles: [] }
   world.profilesUnreadable = false
   world.clients = { '501': { ...ANA } }
@@ -147,7 +158,12 @@ const byEmail = (email: string) => world.accounts.find((a) => a.email.toLowerCas
  * whose session a route handed out.
  */
 const authAdmin = {
-  createUser: async (attrs: { email: string; email_confirm?: boolean; user_metadata?: Record<string, unknown> }) => {
+  createUser: async (attrs: {
+    email: string
+    email_confirm?: boolean
+    user_metadata?: Record<string, unknown>
+    app_metadata?: Record<string, unknown>
+  }) => {
     if (byEmail(attrs.email)) {
       return {
         data: { user: null },
@@ -156,6 +172,7 @@ const authAdmin = {
     }
     const user = account(attrs.email, { confirmed: attrs.email_confirm === true })
     user.user_metadata = { ...attrs.user_metadata }
+    if (attrs.app_metadata) user.app_metadata = { ...attrs.app_metadata }
     return { data: { user }, error: null }
   },
   generateLink: async (params: { type: string; email: string }) => {
@@ -163,12 +180,31 @@ const authAdmin = {
     if (params.type !== 'magiclink' || !user) {
       return { data: { user: null, properties: null }, error: { message: 'User not found' } }
     }
-    return { data: { user, properties: { hashed_token: `magic:${user.email}` } }, error: null }
+    const token = `magic:${user.email}`
+    if (!world.liveTokens.includes(token)) world.liveTokens.push(token)
+    return { data: { user, properties: { hashed_token: token } }, error: null }
   },
-  updateUserById: async (id: string, attrs: { user_metadata?: Record<string, unknown> }) => {
+  updateUserById: async (
+    id: string,
+    attrs: {
+      user_metadata?: Record<string, unknown>
+      app_metadata?: Record<string, unknown>
+      password?: string
+      email_confirm?: boolean
+    }
+  ) => {
+    if (world.accountUpdateError) return { data: { user: null }, error: { message: world.accountUpdateError } }
     const user = world.accounts.find((a) => a.id === id)
     if (!user) return { data: { user: null }, error: { message: 'User not found' } }
     user.user_metadata = { ...user.user_metadata, ...attrs.user_metadata }
+    if (attrs.app_metadata) user.app_metadata = { ...user.app_metadata, ...attrs.app_metadata }
+    if (attrs.password !== undefined) {
+      world.passwords[id] = attrs.password
+      // As the auth server is taken to do: a new password ends the account's
+      // sessions and its one-time tokens.
+      world.liveTokens = world.liveTokens.filter((token) => token !== `magic:${user.email}`)
+    }
+    if (attrs.email_confirm) user.email_confirmed_at ??= new Date().toISOString()
     return { data: { user }, error: null }
   },
 }

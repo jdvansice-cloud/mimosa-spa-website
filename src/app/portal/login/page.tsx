@@ -306,9 +306,7 @@ function PortalLoginContent() {
           body: JSON.stringify({
             phone: selectedClient.phone,
             otp_code: code,
-            email: selectedClient.email,
             clientId: selectedClient.clientId,
-            clientName: selectedClient.clientName,
           }),
         })
         const data = await response.json()

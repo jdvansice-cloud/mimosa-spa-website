@@ -21,6 +21,8 @@ const MALLORY_PHONE = '50760000000'
 // Rosa has no email in Mindbody: client 505.
 const ROSA_PHONE = '50761112222'
 const ROSA_ACCOUNT = 'phone.50761112222@auth.mimosaspa.app'
+const ANA_ACCOUNT = 'phone.50766124546@auth.mimosaspa.app'
+const MALLORY_ACCOUNT = 'phone.50760000000@auth.mimosaspa.app'
 
 const verify = (body: unknown) =>
   POST(
@@ -136,9 +138,7 @@ describe('POST /api/portal/auth/verify-otp: whose client', () => {
 
       const res = await verify({ phone: MALLORY_PHONE, otp_code: CODE, clientId: 502, email: 'owner@example.com' })
 
-      const answer = await res.json()
-      expect(answer.token_hash).not.toBe('magic:owner@example.com')
-      expect(answer.session_email).not.toBe('owner@example.com')
+      expect(await res.json()).toMatchObject({ token_hash: `magic:${MALLORY_ACCOUNT}`, session_email: MALLORY_ACCOUNT })
       expect(profileOf(owner)).toMatchObject({ mindbody_client_id: null, role })
       expect(owner.user_metadata).toEqual({})
     }
@@ -239,10 +239,122 @@ describe('POST /api/portal/auth/verify-otp: whose client', () => {
     expect(world.accounts).toEqual([])
   })
 
-  // Waiting on the owner's decision (2026-12-03): which account a WhatsApp
-  // code signs in when the client has an email in Mindbody.
-  it.todo("never signs in the account of an email that only the request names (another person's email)")
-  it.todo('signs a returning client who has an email in Mindbody into the account the owner decides on')
+})
+
+// The owner's decision (2026-12-03): a WhatsApp code signs in the phone's own
+// account, always. The account of an email is opened only by a code that
+// Supabase sent to that email.
+describe("POST /api/portal/auth/verify-otp: whose account", () => {
+  // The takeover: a code on your own phone, your own client, and somebody
+  // else's email in the request. It used to sign the caller in as that person.
+  it("never signs in the account of an email the request names: the caller gets their own phone's account", async () => {
+    const ana = account('ana@example.com')
+    profileOf(ana)!.mindbody_client_id = 501
+    codeSentTo(MALLORY_PHONE)
+
+    const res = await verify({ phone: MALLORY_PHONE, otp_code: CODE, clientId: 502, email: 'ana@example.com' })
+
+    expect(res.status).toBe(200)
+    expect(await res.json()).toMatchObject({ token_hash: `magic:${MALLORY_ACCOUNT}`, session_email: MALLORY_ACCOUNT, clientId: 502 })
+    expect(profileOf(ana)).toMatchObject({ mindbody_client_id: 501, full_name: '' })
+    expect(ana.user_metadata).toEqual({})
+    expect(profileOf(accountOf(MALLORY_ACCOUNT)!)).toMatchObject({ mindbody_client_id: 502, full_name: 'Mallory Ruiz' })
+  })
+
+  it("signs a client who has an email in Mindbody into the account of their phone, not the email's", async () => {
+    const byEmail = account('ana@example.com')
+    codeSentTo(ANA_PHONE)
+
+    const res = await verify({ phone: ANA_PHONE, otp_code: CODE, clientId: 501 })
+
+    expect(res.status).toBe(200)
+    expect(await res.json()).toMatchObject({ token_hash: `magic:${ANA_ACCOUNT}`, session_email: ANA_ACCOUNT, clientId: 501 })
+    expect(profileOf(accountOf(ANA_ACCOUNT)!)).toMatchObject({ mindbody_client_id: 501, full_name: 'Ana Pérez', role: 'user' })
+    expect(profileOf(byEmail)).toMatchObject({ mindbody_client_id: null })
+  })
+
+  // Anyone can sign up at Supabase with a phone's address and a password of
+  // their own, before the phone's owner ever signs in. Once the owner's first
+  // sign-in confirmed that account, it would answer to the stranger's password.
+  it("takes the password off an account at the phone's address that somebody else made, before it hands out a session", async () => {
+    const planted = account(ROSA_ACCOUNT, { confirmed: false })
+    world.passwords[planted.id] = 'known-to-a-stranger'
+    codeSentTo(ROSA_PHONE)
+
+    const res = await verify({ phone: ROSA_PHONE, otp_code: CODE, clientId: 505 })
+
+    expect(res.status).toBe(200)
+    expect(world.passwords[planted.id]).not.toBe('known-to-a-stranger')
+    expect(world.passwords[planted.id].length).toBeGreaterThanOrEqual(32)
+    expect(planted.email_confirmed_at).not.toBeNull()
+    // The token it hands out was made after the password changed, so it still works.
+    expect(world.liveTokens).toContain((await res.json()).token_hash)
+  })
+
+  // Planted before this check existed, and confirmed since by its owner's own sign-in.
+  it('does the same for an account that was planted and is confirmed by now', async () => {
+    const planted = account(ROSA_ACCOUNT)
+    world.passwords[planted.id] = 'known-to-a-stranger'
+    codeSentTo(ROSA_PHONE)
+
+    const res = await verify({ phone: ROSA_PHONE, otp_code: CODE, clientId: 505 })
+
+    expect(res.status).toBe(200)
+    expect(world.passwords[planted.id]).not.toBe('known-to-a-stranger')
+    expect(world.liveTokens).toContain((await res.json()).token_hash)
+  })
+
+  // A new password ends the account's other sessions: once, not at every sign-in.
+  it('replaces the password of an account once, not at every sign-in', async () => {
+    const rosa = account(ROSA_ACCOUNT)
+    codeSentTo(ROSA_PHONE)
+    await verify({ phone: ROSA_PHONE, otp_code: CODE, clientId: 505 })
+    const first = world.passwords[rosa.id]
+
+    world.tables.phone_verifications = []
+    codeSentTo(ROSA_PHONE)
+    const res = await verify({ phone: ROSA_PHONE, otp_code: CODE, clientId: 505 })
+
+    expect(res.status).toBe(200)
+    expect(first).toBeDefined()
+    expect(world.passwords[rosa.id]).toBe(first)
+  })
+
+  it('gives an account it makes itself no password at all, the first time or later', async () => {
+    codeSentTo(ROSA_PHONE)
+    await verify({ phone: ROSA_PHONE, otp_code: CODE, clientId: 505 })
+    world.tables.phone_verifications = []
+    codeSentTo(ROSA_PHONE)
+    await verify({ phone: ROSA_PHONE, otp_code: CODE, clientId: 505 })
+
+    expect(world.passwords[accountOf(ROSA_ACCOUNT)!.id]).toBeUndefined()
+  })
+
+  it('gives every account a password of its own', async () => {
+    const rosa = account(ROSA_ACCOUNT)
+    const ana = account(ANA_ACCOUNT)
+    codeSentTo(ROSA_PHONE)
+    codeSentTo(ANA_PHONE)
+
+    await verify({ phone: ROSA_PHONE, otp_code: CODE, clientId: 505 })
+    await verify({ phone: ANA_PHONE, otp_code: CODE, clientId: 501 })
+
+    expect(world.passwords[rosa.id]).not.toBe(world.passwords[ana.id])
+  })
+
+  it('signs nobody in when that password cannot be replaced', async () => {
+    vi.spyOn(console, 'error').mockImplementation(() => {})
+    const planted = account(ROSA_ACCOUNT, { confirmed: false })
+    world.passwords[planted.id] = 'known-to-a-stranger'
+    world.accountUpdateError = 'Database error updating user'
+    codeSentTo(ROSA_PHONE)
+
+    const res = await verify({ phone: ROSA_PHONE, otp_code: CODE, clientId: 505 })
+
+    expect(res.status).toBe(500)
+    expect(await res.json()).not.toHaveProperty('token_hash')
+    expect(profileOf(planted)).toMatchObject({ mindbody_client_id: null })
+  })
 })
 
 // The second step of claiming an existing client with a new email and phone:
