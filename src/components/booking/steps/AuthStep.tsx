@@ -336,8 +336,11 @@ function AuthStepContent() {
           return
         }
 
-        // Save profile and link (fire-and-forget)
-        Promise.all([
+        // Save profile and link, and wait for both: the profile read below is
+        // answered only for the client linked to this user. Either request
+        // writes the link (save-profile refuses an id that arrives as text,
+        // as it does after a registration; link-account takes it).
+        await Promise.all([
           fetch('/api/portal/auth/save-profile', {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
