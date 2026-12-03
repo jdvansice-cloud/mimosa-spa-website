@@ -22,6 +22,8 @@ export interface PortalUser {
 
 /** A client as Mindbody has it. */
 export interface WorldClient {
+  /** Only to make Mindbody answer with another client than the one asked for; left out, it is the id asked for. */
+  Id?: string
   FirstName: string
   LastName: string
   Email: string | null

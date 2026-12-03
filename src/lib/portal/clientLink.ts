@@ -86,7 +86,8 @@ export async function proveClient(
     console.error('Portal link: Mindbody did not answer:', err instanceof Error ? err.message : err)
     return refuse(502, 'No pudimos verificar tu cuenta en este momento. Intenta de nuevo.')
   }
-  if (!client) return refuse(403, NOT_THEIRS)
+  // The record must be the one asked for, not whatever came first in a list.
+  if (!client || toClientId(client.Id) !== clientId) return refuse(403, NOT_THEIRS)
 
   const byPhone =
     !!proved.phone && (samePhone(proved.phone, client.MobilePhone) || samePhone(proved.phone, client.HomePhone))

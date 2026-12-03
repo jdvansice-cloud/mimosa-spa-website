@@ -147,6 +147,21 @@ describe('POST /api/portal/auth/link-account', () => {
     expect(await res.json()).toEqual(REFUSED)
   })
 
+  // The record that proves a link must be the record of the id asked for. If
+  // Mindbody ever answers with another client (a list it did not narrow to
+  // the id), that client's email proves nothing about the one named.
+  it('refuses when Mindbody answers with another client than the one asked for', async () => {
+    const mallory = account('mallory@example.com')
+    signInAs(mallory)
+    world.clients['501'] = { ...world.clients['502'], Id: '502' }
+
+    const res = await link({ clientId: 501 })
+
+    expect(res.status).toBe(403)
+    expect(await res.json()).toEqual(REFUSED)
+    expect(profileOf(mallory)).toMatchObject({ mindbody_client_id: null })
+  })
+
   it('refuses a client that has no email in Mindbody', async () => {
     world.clients['501'].Email = null
     const ana = account('ana@example.com')
