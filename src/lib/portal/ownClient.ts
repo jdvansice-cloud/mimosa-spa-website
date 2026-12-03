@@ -7,7 +7,7 @@ export type OwnClientAccess =
   | { ok: false; response: NextResponse }
 
 /** A Mindbody client id as the portal keeps it: a positive whole number, written in digits only. */
-function toClientId(value: unknown): number | null {
+export function toClientId(value: unknown): number | null {
   if (typeof value !== 'number' && typeof value !== 'string') return null
   const written = String(value)
   if (!/^\d+$/.test(written)) return null
