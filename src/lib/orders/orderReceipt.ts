@@ -284,8 +284,10 @@ export type OrderReceiptOutcome =
  * Send the purchase receipt of a bag order to its buyer, once. "Sent" is
  * stamped on the order's gift-card rows (gc_orders.receipt_sent_at), so a
  * re-run — callback replay, cron resume — never sends it twice. Not ready
- * until every card of the order exists, nor while the shop settings (the staff
- * notice's address) cannot be read; the orders cron retries after that.
+ * until every card of the order exists and none is still paid (the card engine
+ * has not finished it), nor while the shop settings (the staff notice's
+ * address), the cards or their bonus cards cannot be read; the orders cron
+ * retries after that.
  */
 export async function sendOrderReceipt(
   supabase: SupabaseClient,
@@ -307,8 +309,21 @@ export async function sendOrderReceipt(
     console.error('order receipt: children query failed', order.order_number, error.message)
     return { sent: false, reason: 'not_ready' }
   }
-  const children = (rows ?? []) as Array<ReceiptChild & { id: string; receipt_sent_at?: string | null; bonus_card_id?: string | null }>
+  const children = (rows ?? []) as Array<
+    ReceiptChild & { id: string; status?: string | null; receipt_sent_at?: string | null; bonus_card_id?: string | null }
+  >
   if (children.length < gcItems.length || children.some(c => !c.gift_card_id)) {
+    return { sent: false, reason: 'not_ready' }
+  }
+  // A card that is still paid is one the card engine has not finished: it has
+  // its number, but its bonus card may not be settled yet (a run that cannot
+  // settle it stops there and leaves the card paid). This receipt is the only
+  // place the buyer is told about that bonus card, so it waits for the card.
+  // The test is "paid", not "anything but finished", so that the wait always
+  // has a run coming to end it: paid is exactly what the gift card cron runs
+  // again, every time, until the card is finished. A card in any other state
+  // is one no run will change, and it does not hold the receipt.
+  if (children.some(c => c.status === 'paid')) {
     return { sent: false, reason: 'not_ready' }
   }
   if (!opts.force && children.every(c => !!c.receipt_sent_at)) {
