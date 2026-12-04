@@ -324,22 +324,22 @@ describe('the buyer of a massage and a gift card coming back from the payment pa
   })
 })
 
+// The cards exist and the receipt has not gone out: what the cron finds owed.
+const owedAReceipt = async () => {
+  seedPaidCardPurchase(2)
+  await run()
+  for (const card of cards()) card.receipt_sent_at = null
+  world.emails = []
+}
+const sendReceipt = async () => {
+  const supabase = createClient('https://db.example', 'key')
+  return sendOrderReceipt(supabase, (await loadOrder(supabase, 'o1'))!)
+}
+
 // The staff notice goes out with the receipt, once, to an address kept in the
 // shop settings. A receipt sent while they cannot be read would be marked as
 // sent with no notice ever following it.
 describe('the receipt of a purchase whose cards are issued, when the shop settings cannot be read', () => {
-  // The cards exist and the receipt has not gone out: what the cron finds owed.
-  const owedAReceipt = async () => {
-    seedPaidCardPurchase(2)
-    await run()
-    for (const card of cards()) card.receipt_sent_at = null
-    world.emails = []
-  }
-  const sendReceipt = async () => {
-    const supabase = createClient('https://db.example', 'key')
-    return sendOrderReceipt(supabase, (await loadOrder(supabase, 'o1'))!)
-  }
-
   beforeEach(() => {
     vi.spyOn(console, 'error').mockImplementation(() => {})
   })
@@ -362,5 +362,53 @@ describe('the receipt of a purchase whose cards are issued, when the shop settin
     expect(await sendReceipt()).toEqual({ sent: true })
 
     expect(emails()).toEqual(['purchase to ana@example.com', 'purchase to ventas@mimosa.example'])
+  })
+})
+
+// The receipt is where the buyer gets each card's code and its link, and it
+// goes once. Built while the cards could not be read, it went out with neither,
+// and the staff notice listed every card as "s/n".
+describe('the receipt of a purchase whose cards are issued, when the cards cannot be read', () => {
+  beforeEach(() => {
+    vi.spyOn(console, 'error').mockImplementation(() => {})
+  })
+
+  it('is held: nothing is sent and no card is marked, so the cron tries again', async () => {
+    await owedAReceipt()
+    world.failedReads = ['gift_cards']
+
+    expect(await sendReceipt()).toEqual({ sent: false, reason: 'not_ready' })
+
+    expect(world.emails).toEqual([])
+    expect(cards().map((c) => c.receipt_sent_at)).toEqual([null, null])
+  })
+
+  it('goes out once on the next try, with its staff notice and every card’s code and link', async () => {
+    await owedAReceipt()
+    world.failedReads = ['gift_cards']
+    await sendReceipt()
+
+    expect(await sendReceipt()).toEqual({ sent: true })
+    expect(await sendReceipt()).toEqual({ sent: false, reason: 'already_sent' })
+
+    expect(emails()).toEqual(['purchase to ana@example.com', 'purchase to ventas@mimosa.example'])
+    const [receipt, notice] = world.emails
+    expect(world.tables.gift_cards).toHaveLength(2)
+    for (const card of world.tables.gift_cards) {
+      expect(receipt.html).toContain(card.serial)
+      expect(receipt.html).toContain(`https://mimosa.example/gift/${card.view_token}`)
+      expect(notice.html).toContain(`(${card.serial})`)
+    }
+  })
+
+  // An answer that leaves out a card the purchase names is not an answer either.
+  it('is held too when the answer has fewer cards than the purchase names', async () => {
+    await owedAReceipt()
+    world.tables.gift_cards.pop()
+
+    expect(await sendReceipt()).toEqual({ sent: false, reason: 'not_ready' })
+
+    expect(world.emails).toEqual([])
+    expect(cards().map((c) => c.receipt_sent_at)).toEqual([null, null])
   })
 })

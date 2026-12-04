@@ -325,12 +325,23 @@ export async function sendOrderReceipt(
   })
   if (!settings) return { sent: false, reason: 'not_ready' }
 
+  // The receipt is where the buyer gets each card's code and its link, and it
+  // goes once. A read the database did not answer, or one that leaves out a
+  // card the purchase names, is not "these cards have no code": nothing is sent
+  // and nothing is marked, and the cron sends the receipt on its next run.
   const cardIds = children.map(c => c.gift_card_id).filter((x): x is string => !!x)
-  const { data: cardRows } = await supabase
+  const { data: cardRows, error: cardsError } = await supabase
     .from('gift_cards')
     .select('id, view_token, serial')
     .in('id', cardIds)
   const cards = new Map<string, ReceiptCard>((cardRows ?? []).map(c => [c.id as string, c as ReceiptCard]))
+  if (cardsError || cardIds.some(id => !cards.has(id))) {
+    console.error(
+      'order receipt: held for', order.order_number, '- its cards could not be read:',
+      cardsError?.message ?? 'a card is missing from the answer'
+    )
+    return { sent: false, reason: 'not_ready' }
+  }
 
   const locale: Locale = order.locale === 'en' ? 'en' : 'es'
   const bonusIds = children.map(c => c.bonus_card_id).filter((x): x is string => !!x)
