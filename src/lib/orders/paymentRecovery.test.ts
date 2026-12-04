@@ -281,6 +281,28 @@ describe('recoverOrderPayment — an order the database did not answer for', () 
   })
 })
 
+// Marking the order paid is a guarded write: no row changed means the redirect
+// (or another run) took the order first. A write that was not answered changes
+// no row either, and on the last look "taken elsewhere" let the order expire.
+describe('recoverOrderPayment — a paid order the database would not mark as paid', () => {
+  it('does not take a write that was not answered for an order something else took', async () => {
+    const tables = bagTables()
+    let left = 1
+    const db = fakeSupabase(tables, { writeFails: (table) => table === 'orders' && left-- > 0 })
+    const { svc, calls, sent } = services(tables)
+
+    await expect(recoverOrderPayment(db, 'o1', svc)).rejects.toThrow(
+      'order o1 could not be marked as paid: the database did not take the write'
+    )
+
+    expect(calls.pipeline).toEqual([])
+    expect(sent).toEqual([])
+    expect(tables.orders[0].status).toBe('totals_verified')
+    // Asked about again, it is finished.
+    expect(await recoverOrderPayment(db, 'o1', svc)).toMatchObject({ result: 'completed' })
+  })
+})
+
 const gcTables = (over: Record<string, unknown> = {}): FakeTables => ({
   gc_orders: [{
     id: 'g1', order_number: 'GC261202-AB12CD', status: 'pending', total_cents: 5000,

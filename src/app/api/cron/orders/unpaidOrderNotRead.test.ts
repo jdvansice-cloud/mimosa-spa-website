@@ -428,3 +428,34 @@ describe('an ordinary pass, when the cron could not read which orders wait for a
     expect(cron.summary).toMatchObject({ paymentsRecovered: 1 })
   })
 })
+
+// Taking a paid order is a guarded write: it changes no row when the redirect
+// (or another run) took the order first, and the recovery then stands down.
+// A write the database did not answer changes no row either, and is not that.
+describe('the last look before a day-old order expires, when marking the order paid was not answered', () => {
+  it('does not expire the order Tilopay was paid for', async () => {
+    chargedGiftCardOrder(25 * HOUR)
+    // The first write to the order on this run: Tilopay confirmed the payment, the order is marked paid.
+    world.writesTaken = { orders: [false] }
+
+    const cron = await runCron()
+
+    expect(order().status).toBe('totals_verified')
+    expect(cron.summary).toMatchObject({ expired: 0, paymentChecksFailed: 1 })
+    expect(logged()).toMatch(/o1.*could not be marked as paid/)
+    expect(logged()).toMatch(/not expired.*MO-0004AB/)
+  })
+
+  it('finishes it on the next run', async () => {
+    chargedGiftCardOrder(25 * HOUR)
+    world.writesTaken = { orders: [false] }
+    await runCron()
+    tenMinutesLater()
+
+    const cron = await runCron()
+
+    expect(order().status).toBe('fulfilled')
+    expect(cron.summary).toMatchObject({ paymentsRecovered: 1, expired: 0 })
+    expect(world.giftCardSales).toHaveLength(1)
+  })
+})

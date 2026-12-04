@@ -86,12 +86,16 @@ export async function recoverOrderPayment(
     // taken, so the order goes straight to `captured`, as in the redirect.
     async claimPaid(tx, method) {
       const now = svc.now().toISOString()
-      const { data: claimed } = await supabase
+      const { data: claimed, error } = await supabase
         .from('orders')
         .update({ status: 'captured', authorized_at: now, captured_at: now, updated_at: now })
         .eq('id', order.id)
         .eq('status', 'totals_verified')
         .select('id')
+      // No row changed is "something else took the order". A write that was not
+      // answered changes none either and is not that: Tilopay has the money, and
+      // on the last look "taken elsewhere" let the order expire with no alarm.
+      if (error) throw new Error(`order ${order.id} could not be marked as paid: ${error.message}`)
       if (!claimed || claimed.length === 0) return false
       await supabase
         .from('order_payments')
