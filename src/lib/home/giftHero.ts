@@ -45,26 +45,33 @@ export function giftHeroSeason(input: {
 /**
  * What the homepage shows first: the gift hero for a season, or null for
  * today's booking hero. The gift hero needs the shop launched in code, open in
- * the admin and able to take payments; a shop that cannot sell is never
+ * the admin and able to take payments, and, where cards are paid through the
+ * bag, the bag's online payment switched on; a shop that cannot sell is never
  * advertised.
  */
-export function homeGiftHero(input: {
+export async function homeGiftHero(input: {
   /** FEATURES.giftShop */
   launched: boolean
   /** "Tienda activa" in the shop admin. */
   shopEnabled: boolean
   /** The payment gateway is configured. */
   paymentsReady: boolean
+  /** FEATURES.bag: cards are paid through the bag's checkout. */
+  bag: boolean
+  /** The bag's online payment switch. Asked only when a gift hero would otherwise show. */
+  checkoutEnabled: () => Promise<boolean>
   /** "Campaña de temporada" in the shop admin. */
   occasion: string | null | undefined
   /** Treatment gift cards are on sale. */
   treatmentCards: boolean
   now: Date
-}): { season: GiftSeason; treatments: boolean } | null {
+}): Promise<{ season: GiftSeason; treatments: boolean } | null> {
   const season = giftHeroSeason({
     shopOpen: input.launched && input.shopEnabled && input.paymentsReady,
     occasion: input.occasion,
     now: input.now,
   })
-  return season ? { season, treatments: input.treatmentCards } : null
+  if (!season) return null
+  if (input.bag && !(await input.checkoutEnabled())) return null
+  return { season, treatments: input.treatmentCards }
 }

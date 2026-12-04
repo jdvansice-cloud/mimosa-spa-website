@@ -1,4 +1,4 @@
-import { describe, it, expect } from 'vitest'
+import { describe, it, expect, vi } from 'vitest'
 import { giftHeroSeason, homeGiftHero } from './giftHero'
 
 // Noon in Panama on the given day.
@@ -41,20 +41,41 @@ describe('which gift hero the homepage shows', () => {
 })
 
 describe('the hero the homepage chooses', () => {
-  const open = { launched: true, shopEnabled: true, paymentsReady: true, occasion: 'dic8', treatmentCards: true, now: day('2026-12-04') }
-  it('is the gift hero when the shop is launched, open, can take payments and a campaign is in season', () => {
-    expect(homeGiftHero(open)).toEqual({ season: 'dic8', treatments: true })
+  const switchOn = async () => true
+  const open = {
+    launched: true, shopEnabled: true, paymentsReady: true, bag: true, checkoutEnabled: switchOn,
+    occasion: 'dic8', treatmentCards: true, now: day('2026-12-04'),
+  }
+  it('is the gift hero when the shop is launched, open, can take payments and a campaign is in season', async () => {
+    expect(await homeGiftHero(open)).toEqual({ season: 'dic8', treatments: true })
   })
-  it('does not promise treatments when treatment cards are not on sale', () => {
-    expect(homeGiftHero({ ...open, treatmentCards: false })).toEqual({ season: 'dic8', treatments: false })
+  it('does not promise treatments when treatment cards are not on sale', async () => {
+    expect(await homeGiftHero({ ...open, treatmentCards: false })).toEqual({ season: 'dic8', treatments: false })
   })
-  it('is today\u2019s hero when any one of the three switches is off', () => {
-    expect(homeGiftHero({ ...open, launched: false })).toBeNull()
-    expect(homeGiftHero({ ...open, shopEnabled: false })).toBeNull()
-    expect(homeGiftHero({ ...open, paymentsReady: false })).toBeNull()
+  it('is today’s hero when any one of the three switches is off', async () => {
+    expect(await homeGiftHero({ ...open, launched: false })).toBeNull()
+    expect(await homeGiftHero({ ...open, shopEnabled: false })).toBeNull()
+    expect(await homeGiftHero({ ...open, paymentsReady: false })).toBeNull()
   })
-  it('is today\u2019s hero with no campaign or outside its season', () => {
-    expect(homeGiftHero({ ...open, occasion: null })).toBeNull()
-    expect(homeGiftHero({ ...open, now: day('2026-12-26') })).toBeNull()
+  it('is today’s hero with no campaign or outside its season', async () => {
+    expect(await homeGiftHero({ ...open, occasion: null })).toBeNull()
+    expect(await homeGiftHero({ ...open, now: day('2026-12-26') })).toBeNull()
+  })
+  // With the bag on, cards are paid through the bag's checkout, which has its
+  // own switch: with it off every payment is refused, so nothing is advertised.
+  it('is today’s hero when cards are paid through the bag and the bag’s online payment is switched off', async () => {
+    expect(await homeGiftHero({ ...open, checkoutEnabled: async () => false })).toBeNull()
+  })
+  it('does not depend on the bag’s payment switch while the bag is off', async () => {
+    const asked = vi.fn(async () => false)
+    expect(await homeGiftHero({ ...open, bag: false, checkoutEnabled: asked })).toEqual({ season: 'dic8', treatments: true })
+    expect(asked).not.toHaveBeenCalled()
+  })
+  it('does not ask for the bag’s payment switch when no gift hero would show anyway', async () => {
+    const asked = vi.fn(switchOn)
+    await homeGiftHero({ ...open, occasion: null, checkoutEnabled: asked })
+    await homeGiftHero({ ...open, shopEnabled: false, checkoutEnabled: asked })
+    await homeGiftHero({ ...open, now: day('2027-06-01'), checkoutEnabled: asked })
+    expect(asked).not.toHaveBeenCalled()
   })
 })
