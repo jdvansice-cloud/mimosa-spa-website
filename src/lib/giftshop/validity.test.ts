@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest'
-import { expiryDate, validityMonthsOf, conditionsForDatedCard } from './validity'
+import { expiryDate, validityMonthsOf, conditionsForDatedCard, validityMonthLabel } from './validity'
 
 describe('card validity', () => {
   const now = new Date('2026-12-02T15:00:00.000Z')
@@ -62,5 +62,22 @@ describe('conditionsForDatedCard', () => {
       'No válida con otras promociones.',
     ]
     expect(conditionsForDatedCard(others, true)).toEqual(others)
+  })
+})
+
+describe('the validity a card shows', () => {
+  it('is the month and the year, never the day', () => {
+    expect(validityMonthLabel('2027-12-04T19:41:07.012Z')).toBe('diciembre de 2027')
+    expect(validityMonthLabel('2027-12-04T19:41:07.012Z', 'en')).toBe('December 2027')
+    expect(validityMonthLabel(new Date('2028-06-02T15:00:00.000Z'))).toBe('junio de 2028')
+  })
+  it('is the month in Panama, not in UTC', () => {
+    // 11:59 pm on 31 Dec 2027 in Panama is already 1 Jan 2028 in UTC.
+    expect(validityMonthLabel('2028-01-01T04:59:59.000Z')).toBe('diciembre de 2027')
+    expect(validityMonthLabel('2028-01-01T05:00:00.000Z', 'en')).toBe('January 2028')
+  })
+  it('is empty for a date that cannot be read', () => {
+    expect(validityMonthLabel('not a date')).toBe('')
+    expect(validityMonthLabel('')).toBe('')
   })
 })

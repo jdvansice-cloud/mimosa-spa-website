@@ -4,7 +4,7 @@ import { giftshopAdminClient } from '@/lib/giftshop/data'
 import { GiftBarcode } from '@/components/giftshop/GiftBarcode'
 import { cardFace } from '@/lib/giftshop/cardFace'
 import { TREATMENT_CARD_NOTE } from '@/lib/giftshop/treatmentCard'
-import { conditionsForDatedCard } from '@/lib/giftshop/validity'
+import { conditionsForDatedCard, validityMonthLabel } from '@/lib/giftshop/validity'
 
 export const dynamic = 'force-dynamic'
 
@@ -49,13 +49,8 @@ export default async function GiftViewPage({
   const amountCents = card.amount_cents % 100
   const voided = !!card.voided_at
   const redeemed = !!card.redeemed_at
-  const expiry = card.expires_at
-    ? new Date(card.expires_at).toLocaleDateString('es-PA', {
-        year: 'numeric',
-        month: 'long',
-        day: 'numeric',
-      })
-    : null
+  // Month and year only (owner, 4 Dec 2026): the day adds nothing for the holder.
+  const expiry = card.expires_at ? validityMonthLabel(card.expires_at) || null : null
   // The card's own date is printed above the conditions, so a general
   // "12 meses" line is left out where it would say something different.
   const conditions = conditionsForDatedCard(settings?.conditions_es ?? [], !!expiry && !redeemed)

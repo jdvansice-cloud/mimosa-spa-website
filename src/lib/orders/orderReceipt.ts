@@ -16,6 +16,7 @@ import { esc } from '@/lib/email/templates/giftcard'
 import { paymentSummary } from '@/lib/giftshop/paymentSummary'
 import { discountLine, giftForwardUrl, isSelfDelivery, longDateLabel, subtotalTaxLine } from '@/lib/giftshop/thankYou'
 import { positionInPurchase } from '@/lib/giftshop/cardNumbering'
+import { validityMonthLabel } from '@/lib/giftshop/validity'
 import { SITE_URL } from '@/lib/nav'
 import { usd, usdWhole } from '@/lib/money'
 import { formatTreatmentNames } from '@/lib/giftcards/treatments'
@@ -330,8 +331,8 @@ export async function sendOrderReceipt(
     for (const b of bonuses ?? []) {
       bonusLabels.push(
         locale === 'en'
-          ? `Your purchase earned a $${(b.amount_cents / 100).toFixed(0)} bonus card (${b.serial}), valid until ${new Date(b.expires_at).toLocaleDateString('en-US')}.`
-          : `Tu compra ganó una bonus card de $${(b.amount_cents / 100).toFixed(0)} (${b.serial}), válida hasta ${new Date(b.expires_at).toLocaleDateString('es-PA')}.`
+          ? `Your purchase earned a $${(b.amount_cents / 100).toFixed(0)} bonus card (${b.serial}), valid until ${validityMonthLabel(b.expires_at, 'en')}.`
+          : `Tu compra ganó una bonus card de $${(b.amount_cents / 100).toFixed(0)} (${b.serial}), válida hasta ${validityMonthLabel(b.expires_at)}.`
       )
     }
   }

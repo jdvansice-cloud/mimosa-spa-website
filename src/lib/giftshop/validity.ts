@@ -24,6 +24,25 @@ export function expiryDate(now: Date, validityMonths: unknown): Date {
   return d
 }
 
+const MONTHS_ES = ['enero', 'febrero', 'marzo', 'abril', 'mayo', 'junio', 'julio', 'agosto', 'septiembre', 'octubre', 'noviembre', 'diciembre']
+const MONTHS_EN = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December']
+// Panama has no daylight saving time: always UTC-5.
+const PANAMA_OFFSET_MS = -5 * 60 * 60 * 1000
+
+/**
+ * The validity a card shows: the month and the year, without the day
+ * ("diciembre de 2027", "December 2027"), read in Panama. Empty for a date
+ * that cannot be read.
+ */
+export function validityMonthLabel(at: string | Date, locale: 'es' | 'en' = 'es'): string {
+  const t = at instanceof Date ? at.getTime() : at ? new Date(at).getTime() : NaN
+  if (!Number.isFinite(t)) return ''
+  const local = new Date(t + PANAMA_OFFSET_MS)
+  const m = local.getUTCMonth()
+  const y = local.getUTCFullYear()
+  return locale === 'en' ? `${MONTHS_EN[m]} ${y}` : `${MONTHS_ES[m]} de ${y}`
+}
+
 // The conditions under a card are the spa's general ones, written once in the
 // admin ("Validez de 12 meses a partir de la fecha de compra"). A card that
 // prints its own date ("Válida hasta 2 de junio de 2028") may last longer or

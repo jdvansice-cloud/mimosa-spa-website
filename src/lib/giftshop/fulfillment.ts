@@ -6,7 +6,7 @@ import { orderReceiptEmail } from '@/lib/email/templates/orderReceipt'
 import { buildSingleCardReceiptData } from '@/lib/orders/orderReceipt'
 import { isBagChildOrderNumber } from '@/lib/orders/giftCardItems'
 import { deliveryPlan } from '@/lib/giftshop/deliveryPlan'
-import { expiryDate } from '@/lib/giftshop/validity'
+import { expiryDate, validityMonthLabel } from '@/lib/giftshop/validity'
 import { usdWhole } from '@/lib/money'
 import { recipientPosition } from '@/lib/giftshop/recipientPosition'
 import {
@@ -617,8 +617,8 @@ export async function deliverOrder(
       if (bonus) {
         bonusLabel =
           order.locale === 'en'
-            ? `Your purchase earned a $${(bonus.amount_cents / 100).toFixed(0)} bonus card (${bonus.serial}), valid until ${new Date(bonus.expires_at).toLocaleDateString('en-US')}.`
-            : `Tu compra ganó una bonus card de $${(bonus.amount_cents / 100).toFixed(0)} (${bonus.serial}), válida hasta ${new Date(bonus.expires_at).toLocaleDateString('es-PA')}.`
+            ? `Your purchase earned a $${(bonus.amount_cents / 100).toFixed(0)} bonus card (${bonus.serial}), valid until ${validityMonthLabel(bonus.expires_at, 'en')}.`
+            : `Tu compra ganó una bonus card de $${(bonus.amount_cents / 100).toFixed(0)} (${bonus.serial}), válida hasta ${validityMonthLabel(bonus.expires_at)}.`
       }
     }
     const receipt = orderReceiptEmail(
