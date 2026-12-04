@@ -305,7 +305,8 @@ export function giftCardChildRow(args: {
     hasServices: boolean
   }
   item: {
-    gc_catalog_item_id: string
+    /** null on a treatment card, which has no catalogue item. */
+    gc_catalog_item_id: string | null
     name_es: string
     total_cents: number
     tax_cents: number
@@ -317,18 +318,24 @@ export function giftCardChildRow(args: {
     gc_delivery_date: string | null
     gc_design_slug: string | null
     gc_face_value_cents?: number | null
+    // Set only on a treatment card (migration 20261203_treatment_gift_cards).
+    gc_treatment_names?: string[] | null
+    gc_promotion_id?: string | null
+    gc_promotion_name?: string | null
   }
   catalog: { kind: 'monetary' | 'experience' } | undefined
   payment: { tilopay_tpt: string | null; tilopay_method: string | null }
   nowIso: string
 }): Record<string, unknown> {
   const { orderNumber, index, order, item, catalog, payment, nowIso } = args
+  // A treatment card: no catalogue item, and the treatments the buyer chose.
+  const isTreatmentCard = !item.gc_catalog_item_id && !!item.gc_treatment_names?.length
   const row: Record<string, unknown> = {
     order_number: `${orderNumber}-G${index + 1}`,
     status: 'paid',
     paid_at: nowIso,
     catalog_item_id: item.gc_catalog_item_id,
-    item_kind: catalog?.kind ?? 'monetary',
+    item_kind: isTreatmentCard ? 'treatments' : (catalog?.kind ?? 'monetary'),
     item_name: item.name_es,
     base_amount_cents: item.total_cents - item.tax_cents,
     itbms_cents: item.tax_cents,
@@ -353,5 +360,12 @@ export function giftCardChildRow(args: {
   // PostgREST reject every child insert.
   // Omit when unset: inserting a column that doesn't exist yet (migration pending) would be rejected.
   if (typeof item.gc_face_value_cents === 'number') row.face_value_cents = item.gc_face_value_cents
+  // Only a treatment card writes these: until its migration is run, a card from
+  // the catalogue (every card sold today) must insert exactly what it always did.
+  if (isTreatmentCard) {
+    row.treatment_names = item.gc_treatment_names
+    if (item.gc_promotion_id) row.promotion_id = item.gc_promotion_id
+    if (item.gc_promotion_name) row.promotion_name = item.gc_promotion_name
+  }
   return row
 }

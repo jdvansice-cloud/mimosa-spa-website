@@ -47,6 +47,13 @@ export const world = {
   serials: 0,
   /** Tables whose next read the database does not answer, one read per entry. */
   failedReads: [] as string[],
+  /** Every gift card Mindbody was asked to sell, with the amount paid for it. */
+  giftCardSales: [] as Array<{ giftCardId: number; amount: number; barcodeId?: string }>,
+  /**
+   * What Mindbody answers as the sold card's `Value`: the amount paid (as its
+   * open-value card does), a fixed figure, or nothing at all (undefined).
+   */
+  giftCardSaleValue: undefined as 'paid' | number | undefined,
 }
 
 type MindbodySale = { Id: number; SaleDateTime: string; ClientId: string; Payments: Array<{ Amount: number }> }
@@ -65,6 +72,8 @@ export function resetWorld(): void {
   world.emptyPaymentMethodAnswers = 0
   world.serials = 0
   world.failedReads = []
+  world.giftCardSales = []
+  world.giftCardSaleValue = undefined
 }
 
 const serviceTotalCents = () =>
@@ -132,9 +141,17 @@ export const mindbodyModule = {
     return [{ Id: 7, Name: 'Visa/MC Web' }, { Id: 8, Name: 'AMEX Web' }, { Id: 9, Name: 'Yappy Web' }]
   },
   // Mindbody keeps the serial it is given as the card's number.
-  purchaseGiftCard: async (sale: { barcodeId?: string; purchaserClientId: string | number }) => {
+  purchaseGiftCard: async (sale: {
+    giftCardId: number
+    barcodeId?: string
+    purchaserClientId: string | number
+    paymentInfo: { Metadata?: Record<string, unknown> }
+  }) => {
     world.calls.push(`mindbody:giftcard-sale ${sale.barcodeId} to client ${sale.purchaserClientId}`)
-    return { BarcodeId: sale.barcodeId }
+    const amount = sale.paymentInfo.Metadata?.Amount as number
+    world.giftCardSales.push({ giftCardId: sale.giftCardId, amount, barcodeId: sale.barcodeId })
+    const value = world.giftCardSaleValue === 'paid' ? amount : world.giftCardSaleValue
+    return value === undefined ? { BarcodeId: sale.barcodeId } : { BarcodeId: sale.barcodeId, Value: value }
   },
 }
 
@@ -302,6 +319,35 @@ export function seedCardPurchase(count: number, order: FakeRow = {}, payment: Fa
   const line = world.tables.order_items[0]
   world.tables.order_items = Array.from({ length: count }, (_, n) => ({ ...line, id: `i${n + 1}`, sort_order: n }))
   seedCardEngine()
+}
+
+/**
+ * One treatment gift card for Luis, paid by Visa: two relaxing massages and a
+ * facial, $215.00 plus $15.05 ITBMS, the way POST /api/checkout stores it.
+ * The shop sells it in Mindbody as the open-value card 10121, which takes the
+ * amount paid as its value. `line` replaces fields of the order line.
+ */
+export function seedTreatmentCardPurchase(line: FakeRow = {}): void {
+  seedCardPurchase(
+    1,
+    { status: 'captured', captured_at: '2026-12-02T20:31:00.000Z', subtotal_cents: 23005, total_cents: 23005, tax_cents: 1505 },
+    { status: 'captured', tilopay_tpt: '6590904', tilopay_method: '||Visa|4242', amount_cents: 23005 }
+  )
+  world.tables.order_items[0] = {
+    ...world.tables.order_items[0],
+    name_es: 'Gift Card de tratamientos',
+    unit_price_cents: 23005,
+    total_cents: 23005,
+    tax_cents: 1505,
+    tax_rate_code: '01',
+    gc_catalog_item_id: null,
+    gc_face_value_cents: 23005,
+    gc_treatment_names: ['Masaje Relajante', 'Masaje Relajante', 'Facial Hidratante'],
+    gc_delivery_method: 'email',
+    ...line,
+  }
+  world.tables.gc_shop_settings[0].treatments_mindbody_giftcard_id = 10121
+  world.giftCardSaleValue = 'paid'
 }
 
 /** What the real card engine reads besides the order (see seedPaidCardPurchase). */

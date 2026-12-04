@@ -240,6 +240,10 @@ export async function fulfillOrder(
       throw new Error(`Serial mint failed: ${serialError?.message}`)
     }
     const isExperience = order.item_kind === 'experience'
+    // A treatment card is worth what was paid, kept with its tax like an
+    // experience; it shows its treatments and never a dollar figure.
+    const isTreatments = order.item_kind === 'treatments'
+    const keepsTax = isExperience || isTreatments
     // Validity comes from the catalogue item when it sets one (Privilege cards
     // differ by tier); otherwise one year. select('*') tolerates the column
     // not existing yet (migration 20261202 pending).
@@ -265,18 +269,23 @@ export async function fulfillOrder(
         recipient_email: order.recipient_email,
         // Issued at face value; a discounted order was charged less (total_cents).
         amount_cents: order.face_value_cents ?? order.total_cents,
-        base_amount_cents: isExperience ? order.base_amount_cents : null,
-        tax_cents: isExperience ? order.itbms_cents : null,
-        gift_treatment_names: isExperience && order.item_name ? [order.item_name] : null,
+        base_amount_cents: keepsTax ? order.base_amount_cents : null,
+        tax_cents: keepsTax ? order.itbms_cents : null,
+        gift_treatment_names: isTreatments
+          ? order.treatment_names
+          : isExperience && order.item_name ? [order.item_name] : null,
         message: order.gift_message,
         view_token: viewToken(),
         expires_at: expiryDate(new Date(), validityMonths).toISOString(),
-        print_amount: true,
+        print_amount: !isTreatments,
         print_message: !!order.gift_message,
         print_recipient: true,
-        print_treatments: isExperience,
+        print_treatments: keepsTax,
         gift_card_serial_config_id: settings.serial_config_id ?? null,
         mindbody_location_id: locationId,
+        // Only a treatment card can hold a promotion; other cards insert what they always did.
+        ...(isTreatments && order.promotion_id ? { promotion_id: order.promotion_id } : {}),
+        ...(isTreatments && order.promotion_name ? { promotion_name: order.promotion_name } : {}),
       })
       .select('id')
       .single()
@@ -328,22 +337,41 @@ async function registerInMindbody(
   const locationId: number =
     order.mindbody_location_id ?? settings.default_mindbody_location_id
 
-  // Catalog item must be mapped to a Mindbody GC product; otherwise the card
-  // stays app-native and front desk sells our serial at first redemption.
-  const { data: item } = order.catalog_item_id
-    ? await supabase
-        .from('gc_catalog_items')
-        .select('mindbody_giftcard_id, mindbody_layout_id')
-        .eq('id', order.catalog_item_id)
-        .single()
-    : { data: null }
+  // A treatment card is sold as the open-value card the shop settings name,
+  // with no layout. Without one it stays app-native, like an unmapped card.
+  let item: { mindbody_giftcard_id: number | string | null; mindbody_layout_id: number | string | null } | null
+  if (order.item_kind === 'treatments') {
+    const treatmentsCardId = settings.treatments_mindbody_giftcard_id
+    if (!treatmentsCardId) {
+      await supabase
+        .from('gc_orders')
+        .update({
+          mindbody_status: 'skipped',
+          mindbody_error: 'No hay tarjeta de Mindbody elegida para gift cards de tratamientos',
+        })
+        .eq('id', orderId)
+      return
+    }
+    item = { mindbody_giftcard_id: treatmentsCardId, mindbody_layout_id: null }
+  } else {
+    // Catalog item must be mapped to a Mindbody GC product; otherwise the card
+    // stays app-native and front desk sells our serial at first redemption.
+    const { data: catalogItem } = order.catalog_item_id
+      ? await supabase
+          .from('gc_catalog_items')
+          .select('mindbody_giftcard_id, mindbody_layout_id')
+          .eq('id', order.catalog_item_id)
+          .single()
+      : { data: null }
+    item = catalogItem
 
-  if (!item?.mindbody_giftcard_id) {
-    await supabase
-      .from('gc_orders')
-      .update({ mindbody_status: 'skipped', mindbody_error: 'No Mindbody GC product mapped' })
-      .eq('id', orderId)
-    return
+    if (!item?.mindbody_giftcard_id) {
+      await supabase
+        .from('gc_orders')
+        .update({ mindbody_status: 'skipped', mindbody_error: 'No Mindbody GC product mapped' })
+        .eq('id', orderId)
+      return
+    }
   }
 
   try {
@@ -398,7 +426,9 @@ async function registerInMindbody(
     // Mindbody issues the card at ITS product's value, whatever we charged. If
     // that is not the value our card shows, the buyer holds a card that says one
     // amount and redeems for another: flag it loudly. (The admin picker prevents
-    // it by taking value and price from Mindbody.)
+    // it by taking value and price from Mindbody.) The open-value card a
+    // treatment card is sold as is the exception: it takes the amount paid
+    // (spec 7.1), which is why its sale is always for the card's full total.
     let valueNote: string | null = null
     if (typeof result?.Value === 'number' && typeof cardRow?.amount_cents === 'number') {
       const mindbodyCents = Math.round(result.Value * 100)

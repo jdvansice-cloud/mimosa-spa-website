@@ -109,7 +109,7 @@ describe('giftCardChildRow', () => {
   it('only writes columns that exist on gc_orders (PostgREST rejects the whole insert otherwise)', () => {
     // Columns from supabase/migrations: 20260818_gc_shop, 20260901_bonus_referral,
     // 20260902_gc_payment_method, 20260913_gc_order_location, 20261104_gc_sale_price,
-    // 20261201_gc_receipt_sent.
+    // 20261201_gc_receipt_sent, 20261203_treatment_gift_cards.
     const GC_ORDERS_COLUMNS = new Set([
       'id', 'order_number', 'status', 'catalog_item_id', 'item_kind', 'item_name', 'base_amount_cents',
       'itbms_cents', 'total_cents', 'currency', 'buyer_name', 'buyer_email', 'buyer_phone', 'buyer_country',
@@ -120,15 +120,36 @@ describe('giftCardChildRow', () => {
       'mindbody_error', 'mindbody_attempts', 'mindbody_registered_at', 'refunded_at', 'refund_amount_cents',
       'refunded_by', 'created_at', 'updated_at', 'referral_code_id', 'bonus_card_id', 'tilopay_method',
       'mindbody_tender', 'mindbody_location_id', 'face_value_cents', 'receipt_sent_at',
+      'treatment_names', 'promotion_id', 'promotion_name',
     ])
     const rows = [
       giftCardChildRow(base),
       giftCardChildRow({ ...base, catalog: { kind: 'experience' }, item: { ...base.item, gc_face_value_cents: 10000 }, order: { ...base.order, hasServices: true } }),
+      giftCardChildRow({ ...base, item: { ...base.item, gc_catalog_item_id: null, name_es: 'Promo Navidad',
+        gc_treatment_names: ['Masaje Relajante'], gc_promotion_id: 'p1', gc_promotion_name: 'Promo Navidad' }, catalog: undefined }),
     ]
     for (const row of rows) {
       const unknown = Object.keys(row).filter(k => !GC_ORDERS_COLUMNS.has(k))
       expect(unknown).toEqual([])
     }
+  })
+  it('turns a treatment line into a card order that carries its treatments', () => {
+    const row = giftCardChildRow({ ...base, item: { ...base.item, gc_catalog_item_id: null, name_es: 'Gift Card de tratamientos',
+      total_cents: 23005, tax_cents: 1505, gc_face_value_cents: 23005,
+      gc_treatment_names: ['Masaje Relajante', 'Masaje Relajante', 'Facial Hidratante'] }, catalog: undefined })
+    expect(row).toMatchObject({ item_kind: 'treatments', catalog_item_id: null, item_name: 'Gift Card de tratamientos',
+      base_amount_cents: 21500, itbms_cents: 1505, total_cents: 23005,
+      treatment_names: ['Masaje Relajante', 'Masaje Relajante', 'Facial Hidratante'] })
+    expect(row).not.toHaveProperty('promotion_id')
+  })
+  it('keeps the promotion of a promotion card', () => {
+    const row = giftCardChildRow({ ...base, item: { ...base.item, gc_catalog_item_id: null, name_es: 'Promo Navidad',
+      gc_treatment_names: ['Masaje Relajante'], gc_promotion_id: 'p1', gc_promotion_name: 'Promo Navidad' }, catalog: undefined })
+    expect(row).toMatchObject({ item_kind: 'treatments', promotion_id: 'p1', promotion_name: 'Promo Navidad' })
+  })
+  it('writes none of the new columns for a card from the catalogue', () => {
+    const row = giftCardChildRow(base)
+    for (const k of ['treatment_names', 'promotion_id', 'promotion_name']) expect(row).not.toHaveProperty(k)
   })
 })
 

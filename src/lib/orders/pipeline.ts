@@ -98,6 +98,10 @@ export interface OrderItemRow {
   gc_delivery_method?: string | null
   gc_design_slug?: string | null
   gc_face_value_cents?: number | null
+  // A treatment card's (migration 20261203_treatment_gift_cards).
+  gc_treatment_names?: string[] | null
+  gc_promotion_id?: string | null
+  gc_promotion_name?: string | null
   sort_order: number
 }
 
@@ -703,7 +707,8 @@ async function handoffGiftCardItems(
 
     if (!childId) {
       const cat = item.gc_catalog_item_id ? catalog.get(item.gc_catalog_item_id) : undefined
-      if (!cat) console.error('handoff: catalog row missing', item.gc_catalog_item_id)
+      // A treatment card has no catalogue item, so only a line that names one can miss it.
+      if (item.gc_catalog_item_id && !cat) console.error('handoff: catalog row missing', item.gc_catalog_item_id)
       const row = giftCardChildRow({
         orderNumber: order.order_number,
         index: n,
@@ -716,7 +721,7 @@ async function handoffGiftCardItems(
           hasServices,
         },
         item: {
-          gc_catalog_item_id: item.gc_catalog_item_id ?? '',
+          gc_catalog_item_id: item.gc_catalog_item_id,
           name_es: item.name_es,
           total_cents: item.total_cents,
           tax_cents: item.tax_cents,
@@ -728,6 +733,9 @@ async function handoffGiftCardItems(
           gc_delivery_date: item.gc_delivery_date,
           gc_design_slug: item.gc_design_slug ?? null,
           gc_face_value_cents: item.gc_face_value_cents ?? null,
+          gc_treatment_names: item.gc_treatment_names ?? null,
+          gc_promotion_id: item.gc_promotion_id ?? null,
+          gc_promotion_name: item.gc_promotion_name ?? null,
         },
         catalog: cat ? { kind: cat.kind } : undefined,
         payment: { tilopay_tpt: tp?.tilopay_tpt ?? null, tilopay_method: tp?.tilopay_method ?? null },

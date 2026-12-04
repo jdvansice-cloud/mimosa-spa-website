@@ -1,0 +1,73 @@
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
+import { bookRoute, resetWorld, seedTreatmentCardPurchase, world } from '@/lib/testing/orderPipelineWorld'
+
+// A paid treatment gift card from the pipeline to the last email, with the real
+// gift card engine and the real receipt. Only what leaves the process is
+// replaced (database, Mindbody, Tilopay, invoicing, mail): see
+// lib/testing/orderPipelineWorld.ts.
+vi.mock('@supabase/supabase-js', async () => (await import('@/lib/testing/orderPipelineWorld')).supabaseModule)
+vi.mock('@/lib/booking/mindbody', async () => (await import('@/lib/testing/orderPipelineWorld')).mindbodyModule)
+vi.mock('@/lib/payments/tilopay', async () => (await import('@/lib/testing/orderPipelineWorld')).tilopayModule)
+vi.mock('@/lib/efactura/emit', async () => (await import('@/lib/testing/orderPipelineWorld')).efacturaModule)
+vi.mock('@/lib/email/resend', async () => (await import('@/lib/testing/orderPipelineWorld')).emailModule)
+vi.mock('@/lib/booking/wati', async () => (await import('@/lib/testing/orderPipelineWorld')).watiModule)
+vi.mock('next/cache', async () => (await import('@/lib/testing/orderPipelineWorld')).nextCacheModule)
+vi.mock('@/lib/nav', () => ({ SITE_URL: 'https://mimosa.example' }))
+
+import { runPaidOrderPipeline } from './pipeline'
+
+const run = () => runPaidOrderPipeline('o1', 'https://mimosa.example')
+const emails = () => world.emails.map((e) => `${e.kind} to ${e.to}`)
+const cards = () => world.tables.gc_orders
+
+const names = ['Masaje Relajante', 'Masaje Relajante', 'Facial Hidratante']
+
+beforeEach(() => {
+  resetWorld()
+  vi.stubGlobal('fetch', bookRoute)
+  vi.spyOn(console, 'log').mockImplementation(() => {})
+})
+afterEach(() => {
+  vi.unstubAllGlobals()
+  vi.restoreAllMocks()
+})
+
+describe('a paid treatment gift card', () => {
+  it('is issued with its treatments and no printed amount', async () => {
+    seedTreatmentCardPurchase(); await run()
+    expect(cards()[0]).toMatchObject({ item_kind: 'treatments', catalog_item_id: null, treatment_names: names,
+      base_amount_cents: 21500, itbms_cents: 1505, total_cents: 23005, status: 'fulfilled', mindbody_status: 'registered', mindbody_error: null })
+    expect(world.tables.gift_cards[0]).toMatchObject({ amount_cents: 23005, base_amount_cents: 21500, tax_cents: 1505,
+      gift_treatment_names: names, print_amount: false, print_treatments: true })
+  })
+  it('is sold in Mindbody as the open-value card, for the full total, under its own serial', async () => {
+    seedTreatmentCardPurchase(); await run()
+    expect(world.giftCardSales).toEqual([{ giftCardId: 10121, amount: 230.05, barcodeId: world.tables.gift_cards[0].serial }])
+  })
+  it('sends one gift email, one receipt and one staff notice', async () => {
+    seedTreatmentCardPurchase(); await run()
+    expect(emails()).toEqual(['gift to luis@example.com', 'purchase to ana@example.com', 'purchase to ventas@mimosa.example'])
+    expect(world.emails[2].subject).toBe('Venta online MO-0004AB: 1 gift card · $230.05')
+  })
+  it('keeps the promotion on the card', async () => {
+    seedTreatmentCardPurchase({ name_es: 'Promo Navidad', gc_promotion_id: 'p1', gc_promotion_name: 'Promo Navidad' }); await run()
+    expect(world.tables.gift_cards[0]).toMatchObject({ promotion_id: 'p1', promotion_name: 'Promo Navidad' })
+  })
+  it('sells and sends nothing twice when the finished purchase is run again', async () => {
+    seedTreatmentCardPurchase(); await run(); await run()
+    expect(world.giftCardSales).toHaveLength(1)
+    expect(emails().filter((e) => e.startsWith('gift'))).toHaveLength(1)
+  })
+  it('is issued and emailed, not registered, when no Mindbody card is chosen', async () => {
+    seedTreatmentCardPurchase(); world.tables.gc_shop_settings[0].treatments_mindbody_giftcard_id = null; await run()
+    expect(cards()[0]).toMatchObject({ mindbody_status: 'skipped', mindbody_error: 'No hay tarjeta de Mindbody elegida para gift cards de tratamientos' })
+    expect(world.giftCardSales).toEqual([])
+  })
+  it('records it when Mindbody gives the card another value', async () => {
+    // The mismatch is also raised as an alarm on the console; the test reads the order.
+    vi.spyOn(console, 'error').mockImplementation(() => {})
+    seedTreatmentCardPurchase(); world.giftCardSaleValue = 200; await run()
+    expect(String(cards()[0].mindbody_error)).toMatch(/^Valor distinto: .* dice 230\.05 y Mindbody la emitió por 200\.00 \(gift card 10121\)$/)
+    expect(cards()[0].mindbody_status).toBe('registered')
+  })
+})
