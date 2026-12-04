@@ -9,12 +9,19 @@ import { asDiscountPercent } from '@/lib/orders/onlineDiscount'
 import { validatePromoCode } from '@/lib/orders/promo'
 import type { OrderItemInput } from '@/lib/orders/types'
 import { signOrderNumber } from '@/lib/giftshop/sign'
-import { buildGiftCardLine, giftCardItemExtras, type BagGiftCardInput, type CatalogItemLite } from '@/lib/orders/giftCardItems'
+import {
+  buildGiftCardLine, buildTreatmentCardLine, giftCardItemExtras,
+  TREATMENT_CARD_PRICE_CHANGED, TREATMENT_CARD_UNAVAILABLE,
+  type BagGiftCardInput, type CatalogItemLite, type GiftCardLine,
+} from '@/lib/orders/giftCardItems'
+import { loadTreatmentCardOptions, panamaToday, treatmentCardsEnabled } from '@/lib/giftshop/treatmentOptions'
+import type { TreatmentCardOptions } from '@/lib/giftshop/treatmentCard'
 
 /**
  * POST /api/checkout — create a unified order (services + gift cards) and
  * start the prepay flow. Never trusts client prices: services are re-priced
- * from Mindbody, gift cards from gc_catalog_items. Returns either
+ * from Mindbody, gift cards from gc_catalog_items, treatment gift cards from
+ * treatment_settings and promotions (refused if the bag showed another total). Returns either
  * { url } (Tilopay hosted checkout for the card portion) or
  * { paid: true, redirect } (gift cards covered everything).
  *
@@ -32,6 +39,26 @@ interface SessionInput {
 type GiftCardInput = BagGiftCardInput
 
 const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/
+
+/** The order line every priced gift card shares, catalogue or treatments. */
+function giftCardLineItem(line: GiftCardLine): OrderItemInput {
+  return {
+    itemType: 'gift_card',
+    quantity: 1,
+    nameEs: line.nameEs,
+    nameEn: line.nameEn,
+    unitPriceCents: line.unitPriceCents, // tax-inclusive, on the sale price when set
+    taxRateCode: line.taxRateCode,
+    gcRecipientName: line.recipientName,
+    gcRecipientEmail: line.recipientEmail ?? undefined,
+    gcRecipientPhone: line.recipientPhone ?? undefined,
+    gcDeliveryMethod: line.deliveryMethod,
+    gcMessage: line.message ?? undefined,
+    gcDeliveryDate: line.deliveryDate ?? undefined,
+    gcDesignSlug: line.designSlug,
+    gcFaceValueCents: line.faceValueCents,
+  }
+}
 
 export async function POST(request: NextRequest) {
   const rl = checkRateLimit(`checkout:${getClientIdentifier(request)}`, RATE_LIMIT_AUTH)
@@ -172,18 +199,60 @@ export async function POST(request: NextRequest) {
 
   if (giftCards.length > 0) {
     const todayIso = new Date().toLocaleDateString('en-CA', { timeZone: 'America/Panama' })
-    const ids = [...new Set(giftCards.map(g => g.catalogItemId))]
-    const { data: rows } = await supabase
-      .from('gc_catalog_items')
-      .select('id, kind, name_es, name_en, amount_cents, sale_amount_cents, treatment_names, default_design_slug, is_active')
-      .in('id', ids)
-    const catalogById = new Map((rows ?? []).map(r => [r.id as string, r as CatalogItemLite]))
+    // A treatment card carries a selection and no catalogue item.
+    const isTreatmentCard = (g: GiftCardInput) => g.selection !== undefined
+    const ids = [...new Set(giftCards.filter(g => !isTreatmentCard(g)).map(g => g.catalogItemId))]
+    const catalogById = new Map<string, CatalogItemLite>()
+    if (ids.length > 0) {
+      const { data: rows } = await supabase
+        .from('gc_catalog_items')
+        .select('id, kind, name_es, name_en, amount_cents, sale_amount_cents, treatment_names, default_design_slug, is_active')
+        .in('id', ids)
+      for (const r of rows ?? []) catalogById.set(r.id as string, r as CatalogItemLite)
+    }
+    // Read only when the bag holds a treatment card, so a purchase without one
+    // reads and writes exactly what it did before treatment cards existed.
+    let treatmentOptions: TreatmentCardOptions | null = null
+    // Panama's date, so a promotion bought on its last evening there still counts.
+    const treatmentToday = panamaToday()
     for (const g of giftCards) {
       const designSlug = typeof g.designSlug === 'string' && /^[a-z0-9-]{1,40}$/.test(g.designSlug)
         ? g.designSlug : undefined
+
+      if (isTreatmentCard(g)) {
+        if (!treatmentOptions) {
+          // Sold only once the owner has filled in the Mindbody card they are sold as.
+          const { data: shop } = await supabase.from('gc_shop_settings').select('*').eq('id', 1).maybeSingle()
+          if (!treatmentCardsEnabled(shop)) {
+            return NextResponse.json({ error: 'Gift card no disponible' }, { status: 409 })
+          }
+          try {
+            treatmentOptions = await loadTreatmentCardOptions(supabase, treatmentToday)
+          } catch (e) {
+            // Answered like an unreadable catalogue: nothing is charged and no order is made.
+            console.error('treatment card options read failed:', e)
+            return NextResponse.json({ error: 'Gift card no disponible' }, { status: 409 })
+          }
+        }
+        const built = buildTreatmentCardLine({ ...g, designSlug }, treatmentOptions, { todayIso: treatmentToday })
+        if (!built.ok) {
+          const stale = built.error === TREATMENT_CARD_UNAVAILABLE || built.error === TREATMENT_CARD_PRICE_CHANGED
+          return NextResponse.json({ error: built.error }, { status: stale ? 409 : 400 })
+        }
+        const line = built.line
+        items.push({
+          ...giftCardLineItem(line),
+          gcKind: 'treatments',
+          gcTreatmentNames: line.treatmentNames ?? undefined,
+          gcPromotionId: line.promotionId ?? undefined,
+          gcPromotionName: line.promotionName ?? undefined,
+        })
+        continue
+      }
+
       const built = buildGiftCardLine(
         { ...g, designSlug },
-        catalogById.get(g.catalogItemId),
+        g.catalogItemId === undefined ? undefined : catalogById.get(g.catalogItemId),
         { whatsappEnabled: gcSettings?.whatsapp_delivery_enabled === true, todayIso }
       )
       if (!built.ok) {
@@ -192,24 +261,7 @@ export async function POST(request: NextRequest) {
           { status: built.error === 'Gift card no disponible' ? 409 : 400 }
         )
       }
-      const line = built.line
-      items.push({
-        itemType: 'gift_card',
-        quantity: 1,
-        nameEs: line.nameEs,
-        nameEn: line.nameEn,
-        unitPriceCents: line.unitPriceCents, // tax-inclusive, on the sale price when set
-        taxRateCode: line.taxRateCode,
-        gcCatalogItemId: line.catalogItemId,
-        gcRecipientName: line.recipientName,
-        gcRecipientEmail: line.recipientEmail ?? undefined,
-        gcRecipientPhone: line.recipientPhone ?? undefined,
-        gcDeliveryMethod: line.deliveryMethod,
-        gcMessage: line.message ?? undefined,
-        gcDeliveryDate: line.deliveryDate ?? undefined,
-        gcDesignSlug: line.designSlug,
-        gcFaceValueCents: line.faceValueCents,
-      })
+      items.push({ ...giftCardLineItem(built.line), gcCatalogItemId: built.line.catalogItemId ?? undefined })
     }
   }
 

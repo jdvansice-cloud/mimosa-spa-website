@@ -60,6 +60,13 @@ export interface OrderItemInput {
   gcDesignSlug?: string
   /** Catalogue face value; set only when the card is sold at a discount. */
   gcFaceValueCents?: number
+  /** A gift card made of treatments (no catalogue item). */
+  gcKind?: 'treatments'
+  /** A treatment card's treatments, quantity as repetition. */
+  gcTreatmentNames?: string[]
+  /** The promotion a treatment card holds, and its Spanish title. */
+  gcPromotionId?: string
+  gcPromotionName?: string
 }
 
 export interface ComputedOrderLine extends OrderItemInput {

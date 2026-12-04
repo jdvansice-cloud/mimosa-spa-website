@@ -1,5 +1,9 @@
 import { describe, it, expect } from 'vitest'
-import { buildGiftCardLine, giftCardChildRow, isBagChildOrderNumber, parentOrderNumber, giftCardItemExtras, isImmediateCapture } from './giftCardItems'
+import {
+  buildGiftCardLine, buildTreatmentCardLine, giftCardChildRow, isBagChildOrderNumber, parentOrderNumber, giftCardItemExtras, isImmediateCapture,
+  TREATMENT_CARD_INVALID, TREATMENT_CARD_NO_WHATSAPP, TREATMENT_CARD_PRICE_CHANGED, TREATMENT_CARD_UNAVAILABLE, type BagGiftCardInput,
+} from './giftCardItems'
+import type { TreatmentCardOptions, TreatmentSelection } from '@/lib/giftshop/treatmentCard'
 
 const item = { id: 'i1', kind: 'monetary' as const, name_es: 'Gift Card $50', name_en: 'Gift Card $50', amount_cents: 5000, is_active: true, default_design_slug: 'general' }
 const exp = { ...item, id: 'i2', kind: 'experience' as const, amount_cents: 10000, treatment_names: ['Mimosa Relax'] }
@@ -191,5 +195,65 @@ describe('bag child order numbers', () => {
   it('derives the parent number', () => {
     expect(parentOrderNumber('MO-0003F8-G2')).toBe('MO-0003F8')
     expect(parentOrderNumber('GC261201-A1B2C3')).toBeNull()
+  })
+})
+
+// The same lists as the pricing tests in treatmentCard.test.ts.
+const options: TreatmentCardOptions = {
+  treatments: [
+    { id: 101, name: 'Masaje Relajante', priceCents: 7500, durationMinutes: 60, group: 'body' },
+    { id: 102, name: 'Masaje Piedras', priceCents: 3333, durationMinutes: 60, group: 'body' },
+    { id: 103, name: 'Masaje Deportivo', priceCents: 8000, durationMinutes: 60, group: 'body' },
+    { id: 201, name: 'Facial Hidratante', priceCents: 6500, durationMinutes: 60, group: 'facial' },
+    { id: 301, name: 'Aromaterapia', priceCents: 1000, durationMinutes: null, group: 'addon' },
+  ],
+  promotions: [{ id: 'p1', titleEs: 'Promo Navidad', titleEn: null, services: ['Masaje Relajante', 'Masaje Relajante'], priceCents: 9900 }],
+}
+
+describe('buildTreatmentCardLine', () => {
+  const input = (o: Partial<BagGiftCardInput> = {}): BagGiftCardInput => ({
+    selection: { treatments: [{ id: 101, qty: 2 }, { id: 201, qty: 1 }] }, expectedTotalCents: 23005,
+    recipientName: 'Ana', recipientEmail: 'ana@example.com', deliveryMethod: 'email', ...o })
+  const build = (o: Partial<BagGiftCardInput> = {}) => buildTreatmentCardLine(input(o), options, { todayIso: '2026-12-03' })
+
+  it('prices a treatment card from the server list, tax included', () => {
+    expect(build()).toMatchObject({ ok: true, line: {
+      catalogItemId: null, kind: 'treatments', nameEs: 'Gift Card de tratamientos', nameEn: 'Treatments gift card',
+      unitPriceCents: 23005, faceValueCents: 23005, discountPercent: null, taxRateCode: '01', taxCents: 1505,
+      treatmentNames: ['Masaje Relajante', 'Masaje Relajante', 'Facial Hidratante'], promotionId: null, promotionName: null,
+      recipientName: 'Ana', recipientEmail: 'ana@example.com', deliveryMethod: 'email', deliveryWhatsapp: false, designSlug: 'general' } })
+  })
+  it('names a card that is one promotion after it and keeps the promotion', () => {
+    expect(build({ selection: { treatments: [], promotionId: 'p1' }, expectedTotalCents: 10593 })).toMatchObject({ ok: true, line: {
+      nameEs: 'Promo Navidad', unitPriceCents: 10593, taxCents: 693, promotionId: 'p1', promotionName: 'Promo Navidad' } })
+  })
+  it('stops when the total is not the one the bag showed', () => {
+    expect(build({ expectedTotalCents: 23000 })).toEqual({ ok: false, error: TREATMENT_CARD_PRICE_CHANGED })
+    expect(build({ expectedTotalCents: undefined })).toEqual({ ok: false, error: TREATMENT_CARD_PRICE_CHANGED })
+  })
+  it('stops when a treatment or the promotion is no longer offered', () => {
+    expect(build({ selection: { treatments: [{ id: 999, qty: 1 }] } })).toEqual({ ok: false, error: TREATMENT_CARD_UNAVAILABLE })
+    expect(build({ selection: { treatments: [], promotionId: 'ended' } })).toEqual({ ok: false, error: TREATMENT_CARD_UNAVAILABLE })
+  })
+  it('refuses a selection that breaks the rules, and WhatsApp delivery', () => {
+    expect(build({ selection: { treatments: [{ id: 301, qty: 1 }] } })).toEqual({ ok: false, error: TREATMENT_CARD_INVALID })
+    expect(build({ selection: { treatments: [{ id: 101, qty: 11 }] } })).toEqual({ ok: false, error: TREATMENT_CARD_INVALID })
+    expect(build({ deliveryMethod: 'whatsapp', recipientPhone: '50760000000' })).toEqual({ ok: false, error: TREATMENT_CARD_NO_WHATSAPP })
+  })
+  it('keeps the recipient rules of every gift card', () => {
+    expect(build({ recipientName: ' ' })).toEqual({ ok: false, error: 'Indica el nombre de quien recibe' })
+    expect(build({ deliveryDate: '2026-12-01' })).toEqual({ ok: false, error: 'La fecha de envío debe ser hoy o después' })
+  })
+  // The selection comes from the browser: a malformed one is refused, never thrown on.
+  it('refuses a selection that is not shaped like one', () => {
+    const malformed: unknown[] = [
+      null, 'x', 7, [], {}, { treatments: 'x' }, { treatments: null }, { treatments: [null] }, { treatments: ['101'] },
+      { treatments: [{ id: '101', qty: 1 }] }, { treatments: [{ id: 101 }] }, { treatments: [{ id: 101, qty: '2' }] },
+      { treatments: [{ id: 101, qty: 1 }], promotionId: 5 }, { treatments: [{ id: 101, qty: 1 }], promotionId: {} },
+    ]
+    for (const selection of malformed) {
+      expect(build({ selection: selection as TreatmentSelection }), JSON.stringify(selection))
+        .toEqual({ ok: false, error: TREATMENT_CARD_INVALID })
+    }
   })
 })

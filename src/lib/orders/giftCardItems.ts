@@ -1,13 +1,23 @@
 // Pure gift-card helpers for the unified bag (no I/O, no Supabase, no fetch).
 //  - buildGiftCardLine: validates a bag gift-card input against a catalog row
 //    and prices it (used by POST /api/checkout).
+//  - buildTreatmentCardLine: validates a treatment card (no catalog row) and
+//    prices its selection from the server's own lists (used by POST /api/checkout).
 //  - giftCardChildRow: maps a paid order_items gift-card row + its parent
 //    order into a gc_orders insert (used by the orders pipeline hand-off).
 import { lineDelivery, resolveDelivery } from '@/lib/giftshop/delivery'
 import { itbmsCentsFor } from '@/lib/giftshop/data'
+import {
+  priceTreatmentCard, treatmentCardName, type TreatmentCardOptions, type TreatmentSelection,
+} from '@/lib/giftshop/treatmentCard'
 
 export interface BagGiftCardInput {
-  catalogItemId: string
+  /** Absent on a treatment card. */
+  catalogItemId?: string
+  /** A treatment card: what the buyer put on it, as the browser sent it (not trusted). */
+  selection?: TreatmentSelection
+  /** A treatment card: the total the bag showed, tax included. Paying stops if the server's differs. */
+  expectedTotalCents?: number
   recipientName?: string
   recipientEmail?: string
   recipientPhone?: string
@@ -33,8 +43,9 @@ export interface CatalogItemLite {
 }
 
 export interface GiftCardLine {
-  catalogItemId: string
-  kind: 'monetary' | 'experience'
+  /** null on a treatment card, which has no catalogue item. */
+  catalogItemId: string | null
+  kind: 'monetary' | 'experience' | 'treatments'
   nameEs: string
   nameEn: string
   /** tax-inclusive */
@@ -55,6 +66,9 @@ export interface GiftCardLine {
   deliveryDate: string | null
   designSlug: string
   treatmentNames: string[] | null
+  /** The promotion a treatment card holds (its id and Spanish title); null otherwise. */
+  promotionId: string | null
+  promotionName: string | null
 }
 
 export type GiftCardLineResult = { ok: true; line: GiftCardLine } | { ok: false; error: string }
@@ -72,13 +86,23 @@ function trimmed(v: unknown): string {
   return typeof v === 'string' ? v.trim() : ''
 }
 
-export function buildGiftCardLine(
-  input: BagGiftCardInput,
-  item: CatalogItemLite | undefined,
-  opts: { whatsappEnabled: boolean; todayIso: string /* YYYY-MM-DD, Panama */ }
-): GiftCardLineResult {
-  if (!item || !item.is_active) return { ok: false, error: 'Gift card no disponible' }
+export const TREATMENT_CARD_UNAVAILABLE = 'Un tratamiento de tu regalo ya no está disponible. Vuelve a armarlo.'
+export const TREATMENT_CARD_PRICE_CHANGED = 'Los precios cambiaron desde que armaste este regalo. Revísalo antes de pagar.'
+export const TREATMENT_CARD_INVALID = 'Este regalo no es válido. Vuelve a armarlo.'
+export const TREATMENT_CARD_NO_WHATSAPP = 'Las gift cards de tratamientos se entregan por correo o a ti.'
 
+type Recipient = Pick<GiftCardLine,
+  'recipientName' | 'recipientEmail' | 'recipientPhone' | 'deliveryMethod' | 'deliveryEmail' | 'deliveryWhatsapp' | 'message' | 'deliveryDate'>
+
+/**
+ * Who receives a gift card, how and when: the same rules for every kind of
+ * card, in one place so the builders cannot drift apart. `whatsappRefusal` is
+ * the answer when the card would go by WhatsApp and must not (null = allowed).
+ */
+function checkRecipient(
+  input: BagGiftCardInput,
+  opts: { whatsappRefusal: string | null; todayIso: string }
+): { ok: true; recipient: Recipient } | { ok: false; error: string } {
   const recipientName = trimmed(input.recipientName)
   if (recipientName.length < 1 || recipientName.length > 120) {
     return { ok: false, error: 'Indica el nombre de quien recibe' }
@@ -91,13 +115,12 @@ export function buildGiftCardLine(
   })
   if (!delivery.ok) return { ok: false, error: delivery.error }
 
-  if (delivery.method === 'whatsapp' && !opts.whatsappEnabled) {
-    return { ok: false, error: 'La entrega por WhatsApp no está disponible todavía.' }
+  if (delivery.method === 'whatsapp' && opts.whatsappRefusal) {
+    return { ok: false, error: opts.whatsappRefusal }
   }
 
   // Truncate (like legacy /api/checkout) rather than drop: the buyer has paid for this text.
   const message = trimmed(input.message).slice(0, 300)
-  const messageOrNull = message || null
 
   // Date rules apply only when the channel can schedule; otherwise it is dropped silently.
   let deliveryDate: string | null = null
@@ -110,6 +133,34 @@ export function buildGiftCardLine(
     }
     deliveryDate = input.deliveryDate
   }
+
+  return {
+    ok: true,
+    recipient: {
+      recipientName,
+      recipientEmail: delivery.recipientEmail,
+      recipientPhone: delivery.recipientPhone,
+      deliveryMethod: delivery.method,
+      deliveryEmail: delivery.deliveryEmail,
+      deliveryWhatsapp: delivery.deliveryWhatsapp,
+      message: message || null,
+      deliveryDate,
+    },
+  }
+}
+
+export function buildGiftCardLine(
+  input: BagGiftCardInput,
+  item: CatalogItemLite | undefined,
+  opts: { whatsappEnabled: boolean; todayIso: string /* YYYY-MM-DD, Panama */ }
+): GiftCardLineResult {
+  if (!item || !item.is_active) return { ok: false, error: 'Gift card no disponible' }
+
+  const checked = checkRecipient(input, {
+    whatsappRefusal: opts.whatsappEnabled ? null : 'La entrega por WhatsApp no está disponible todavía.',
+    todayIso: opts.todayIso,
+  })
+  if (!checked.ok) return checked
 
   // A sale price applies to monetary cards only (experiences are always full price).
   const saleCents = item.kind === 'experience' ? null : (item.sale_amount_cents ?? null)
@@ -130,16 +181,71 @@ export function buildGiftCardLine(
         : null,
       taxRateCode: item.kind === 'experience' ? '01' : '00',
       taxCents: itbmsCents,
-      recipientName,
-      recipientEmail: delivery.recipientEmail,
-      recipientPhone: delivery.recipientPhone,
-      deliveryMethod: delivery.method,
-      deliveryEmail: delivery.deliveryEmail,
-      deliveryWhatsapp: delivery.deliveryWhatsapp,
-      message: messageOrNull,
-      deliveryDate,
+      ...checked.recipient,
       designSlug: input.designSlug || item.default_design_slug || 'general',
       treatmentNames: item.treatment_names ?? null,
+      promotionId: null,
+      promotionName: null,
+    },
+  }
+}
+
+/** True when the browser sent something shaped like a selection; priceTreatmentCard assumes one. */
+function isSelectionShape(v: unknown): v is TreatmentSelection {
+  if (typeof v !== 'object' || v === null || Array.isArray(v)) return false
+  const { treatments, promotionId } = v as Record<string, unknown>
+  if (!Array.isArray(treatments)) return false
+  for (const t of treatments) {
+    if (typeof t !== 'object' || t === null) return false
+    const { id, qty } = t as Record<string, unknown>
+    if (typeof id !== 'number' || typeof qty !== 'number') return false
+  }
+  return promotionId === undefined || promotionId === null || typeof promotionId === 'string'
+}
+
+/**
+ * A gift card made of treatments: priced again from the server's own lists
+ * (`options`, read today), and refused unless that total is exactly the one
+ * the bag showed, so the buyer is never charged a figure they did not see.
+ * The card is worth exactly what is paid.
+ */
+export function buildTreatmentCardLine(
+  input: BagGiftCardInput,
+  options: TreatmentCardOptions,
+  opts: { todayIso: string /* YYYY-MM-DD, Panama */ }
+): GiftCardLineResult {
+  if (!isSelectionShape(input.selection)) return { ok: false, error: TREATMENT_CARD_INVALID }
+  // Answered before anything else: no other answer would help a buyer who chose WhatsApp.
+  if (input.deliveryMethod === 'whatsapp') return { ok: false, error: TREATMENT_CARD_NO_WHATSAPP }
+
+  // The refusal again covers an old bag with no method and only a phone, which resolves to WhatsApp.
+  const checked = checkRecipient(input, { whatsappRefusal: TREATMENT_CARD_NO_WHATSAPP, todayIso: opts.todayIso })
+  if (!checked.ok) return checked
+
+  const priced = priceTreatmentCard(input.selection, options)
+  if (!priced.ok) {
+    return { ok: false, error: priced.error === 'unavailable' ? TREATMENT_CARD_UNAVAILABLE : TREATMENT_CARD_INVALID }
+  }
+  const price = priced.price
+  if (input.expectedTotalCents !== price.totalCents) return { ok: false, error: TREATMENT_CARD_PRICE_CHANGED }
+
+  return {
+    ok: true,
+    line: {
+      catalogItemId: null,
+      kind: 'treatments',
+      nameEs: treatmentCardName(price, 'es'),
+      nameEn: treatmentCardName(price, 'en'),
+      unitPriceCents: price.totalCents,
+      faceValueCents: price.totalCents,
+      discountPercent: null,
+      taxRateCode: '01',
+      taxCents: price.itbmsCents,
+      ...checked.recipient,
+      designSlug: input.designSlug || 'general',
+      treatmentNames: price.names,
+      promotionId: price.promotionId,
+      promotionName: price.promotionName,
     },
   }
 }
@@ -150,12 +256,19 @@ export function giftCardItemExtras(l: {
   gcRecipientPhone?: string
   gcDesignSlug?: string
   gcFaceValueCents?: number
+  gcTreatmentNames?: string[]
+  gcPromotionId?: string
+  gcPromotionName?: string
 }): Record<string, unknown> {
   const extras: Record<string, unknown> = {}
   if (l.gcDeliveryMethod) extras.gc_delivery_method = l.gcDeliveryMethod
   if (l.gcRecipientPhone) extras.gc_recipient_phone = l.gcRecipientPhone
   if (l.gcDesignSlug) extras.gc_design_slug = l.gcDesignSlug
   if (typeof l.gcFaceValueCents === 'number') extras.gc_face_value_cents = l.gcFaceValueCents
+  // Only a treatment card sets these, and only once its setting is filled in.
+  if (l.gcTreatmentNames && l.gcTreatmentNames.length > 0) extras.gc_treatment_names = l.gcTreatmentNames
+  if (l.gcPromotionId) extras.gc_promotion_id = l.gcPromotionId
+  if (l.gcPromotionName) extras.gc_promotion_name = l.gcPromotionName
   return extras
 }
 

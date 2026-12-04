@@ -4,6 +4,7 @@ import { create } from 'zustand'
 import { persist, createJSONStorage, type StateStorage } from 'zustand/middleware'
 import { track } from '@/lib/track'
 import type { DeliveryMethod } from '@/lib/giftshop/delivery'
+import type { TreatmentSelection } from '@/lib/giftshop/treatmentCard'
 
 /**
  * Site-wide bag ("Bolsa"): one booking session (the widget's configured
@@ -36,7 +37,14 @@ export interface BagSession {
 
 export interface BagGiftCard {
   key: string
-  catalogItemId: string
+  /** The catalogue card bought; absent on a treatment card, which has no catalogue item. */
+  catalogItemId?: string
+  /** A treatment card: what the buyer put on it. The server prices it again at checkout. */
+  selection?: TreatmentSelection
+  /** A treatment card's treatments, for display only (quantity as repetition). */
+  treatmentNames?: string[]
+  /** A treatment card's ITBMS, for display only; already inside amountCents. */
+  itbmsCents?: number
   name: string
   /** Face value in cents (monetary cards — untaxed). */
   amountCents: number

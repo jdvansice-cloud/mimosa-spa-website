@@ -13,6 +13,10 @@ const state = vi.hoisted(() => ({
   cardAsks: [] as number[],
   /** Orders handed to the paid-order pipeline with nothing to charge. */
   paidWithoutCard: [] as string[],
+  /** Every table the route read, in order. */
+  reads: [] as string[],
+  /** Tables whose reads the database does not answer. */
+  failReads: [] as string[],
 }))
 
 vi.mock('@/lib/nav', () => ({ SITE_URL: 'https://mimosa.example' }))
@@ -32,7 +36,10 @@ vi.mock('@/lib/orders/pipeline', async () => {
   const { fakeSupabase } = await import('@/lib/testing/fakeSupabase')
   return {
     ordersAdminClient: () =>
-      fakeSupabase(state.tables, { defaults: { orders: () => ({ order_number: 'MO-0007AB' }) } }),
+      fakeSupabase(state.tables, {
+        defaults: { orders: () => ({ order_number: 'MO-0007AB' }) },
+        readFails: (table) => { state.reads.push(table); return state.failReads.includes(table) },
+      }),
     runPaidOrderPipeline: async (orderId: string) => {
       state.paidWithoutCard.push(orderId)
       return { ok: true }
@@ -75,11 +82,36 @@ const withStoredDiscount = (site: Record<string, unknown>) => {
     order_payments: [],
   }
 }
+const withTreatmentShop = () => {
+  state.tables = {
+    checkout_settings: [{ id: 1, checkout_enabled: true, services_enabled: true }],
+    gc_shop_settings: [{ id: 1, shop_enabled: true, whatsapp_delivery_enabled: false, default_mindbody_location_id: 1, treatments_mindbody_giftcard_id: 10121 }],
+    site_settings: [{ online_discount_active: false }],
+    treatment_settings: [
+      { mindbody_service_id: 101, service_name: 'Masaje Relajante', program_id: 4, price: 75, duration: 60, is_visible: true, sort_order: 1 },
+      { mindbody_service_id: 201, service_name: 'Facial Hidratante', program_id: 6, price: 65, duration: 60, is_visible: true, sort_order: 2 },
+    ],
+    promotions: [], gc_catalog_items: [], orders: [], order_items: [], order_payments: [],
+  }
+}
+/** One treatment card (two massages and a facial) for Luis, bought by Ana, each time from another address. */
+const payForTreatmentCard = (card: Record<string, unknown> = {}) =>
+  POST(new NextRequest('https://mimosa.example/api/checkout', {
+    method: 'POST',
+    headers: { 'x-forwarded-for': `203.0.113.${++caller}` },
+    body: JSON.stringify({
+      giftCards: [{ selection: { treatments: [{ id: 101, qty: 2 }, { id: 201, qty: 1 }] }, expectedTotalCents: 23005,
+        recipientName: 'Luis', recipientEmail: 'luis@example.com', deliveryMethod: 'email', ...card }],
+      buyerName: 'Ana Pérez', buyerEmail: 'ana@example.com',
+    }),
+  }))
 const order = () => state.tables.orders[0]
 
 beforeEach(() => {
   state.cardAsks = []
   state.paidWithoutCard = []
+  state.reads = []
+  state.failReads = []
   vi.stubGlobal('fetch', servicesRoute)
 })
 afterEach(() => vi.unstubAllGlobals())
@@ -128,5 +160,84 @@ describe('POST /api/checkout and the site-wide online discount', () => {
     expect(state.cardAsks).toEqual([])
     expect(state.paidWithoutCard).toEqual([order().id])
     expect(await res.json()).toMatchObject({ paid: true })
+  })
+})
+
+describe('POST /api/checkout and a treatment gift card', () => {
+  beforeEach(() => withTreatmentShop())
+
+  it('charges a treatment card at the server price and stores what it holds', async () => {
+    const res = await payForTreatmentCard({ expectedTotalCents: 23005 })
+    expect(res.status).toBe(200)
+    expect(state.cardAsks).toEqual([23005])
+    expect(state.tables.order_items[0]).toMatchObject({
+      item_type: 'gift_card', name_es: 'Gift Card de tratamientos', gc_catalog_item_id: null,
+      unit_price_cents: 23005, total_cents: 23005, tax_cents: 1505, tax_rate_code: '01', gc_face_value_cents: 23005,
+      gc_treatment_names: ['Masaje Relajante', 'Masaje Relajante', 'Facial Hidratante'] })
+  })
+  it('stops, charges nothing and creates no order when a price changed since the bag', async () => {
+    const res = await payForTreatmentCard({ expectedTotalCents: 21000 })
+    expect(res.status).toBe(409)
+    expect((await res.json()).error).toBe('Los precios cambiaron desde que armaste este regalo. Revísalo antes de pagar.')
+    expect(state.cardAsks).toEqual([])
+    expect(state.tables.orders ?? []).toEqual([])
+  })
+  it('does not sell a treatment card while the setting is empty', async () => {
+    state.tables.gc_shop_settings[0].treatments_mindbody_giftcard_id = null
+    const res = await payForTreatmentCard({ expectedTotalCents: 23005 })
+    expect(res.status).toBe(409)
+    expect((await res.json()).error).toBe('Gift card no disponible')
+  })
+  it('stops, charges nothing and creates no order when the promotion ended while it sat in the bag', async () => {
+    state.tables.promotions = [{ id: 'p1', title_es: 'Promo Navidad', title_en: null, services: ['Masaje Relajante'],
+      price: 99, valid_from: '2020-12-01', valid_until: '2020-12-31', is_active: true, sort_order: 1 }]
+    const res = await payForTreatmentCard({ selection: { treatments: [], promotionId: 'p1' }, expectedTotalCents: 10593 })
+    expect(res.status).toBe(409)
+    expect((await res.json()).error).toBe('Un tratamiento de tu regalo ya no está disponible. Vuelve a armarlo.')
+    expect(state.cardAsks).toEqual([])
+    expect(state.tables.orders).toEqual([])
+  })
+  it('keeps the promotion a card holds', async () => {
+    state.tables.promotions = [{ id: 'p1', title_es: 'Promo Navidad', title_en: 'Christmas', services: ['Masaje Relajante'],
+      price: 99, valid_from: '2020-12-01', valid_until: '2099-12-31', is_active: true, sort_order: 1 }]
+    const res = await payForTreatmentCard({ selection: { treatments: [], promotionId: 'p1' }, expectedTotalCents: 10593 })
+    expect(res.status).toBe(200)
+    expect(state.cardAsks).toEqual([10593])
+    expect(state.tables.order_items[0]).toMatchObject({ name_es: 'Promo Navidad', name_en: 'Christmas',
+      gc_promotion_id: 'p1', gc_promotion_name: 'Promo Navidad', gc_treatment_names: ['Masaje Relajante'] })
+  })
+  it('refuses a selection that is not shaped like one, without charging', async () => {
+    for (const selection of [{}, { treatments: 'x' }, { treatments: [{ id: 101 }] }]) {
+      const res = await payForTreatmentCard({ selection })
+      expect(res.status).toBe(400)
+      expect((await res.json()).error).toBe('Este regalo no es válido. Vuelve a armarlo.')
+    }
+    expect(state.cardAsks).toEqual([])
+    expect(state.tables.orders).toEqual([])
+  })
+  it('charges nothing and creates no order when the treatment list cannot be read', async () => {
+    state.failReads = ['treatment_settings']
+    const logged = vi.spyOn(console, 'error').mockImplementation(() => {})
+    const res = await payForTreatmentCard()
+    expect(res.status).toBe(409)
+    expect((await res.json()).error).toBe('Gift card no disponible')
+    expect(logged).toHaveBeenCalledWith('treatment card options read failed:', expect.any(Error))
+    logged.mockRestore()
+    expect(state.cardAsks).toEqual([])
+    expect(state.tables.orders).toEqual([])
+  })
+  // The new order_items columns come from a migration not yet run on the shared database.
+  it('sells a catalogue card exactly as before: no treatment reads, no new columns', async () => {
+    state.tables.gc_catalog_items = [{ id: 'c1', kind: 'monetary', name_es: 'Gift Card $50', name_en: 'Gift Card $50',
+      amount_cents: 5000, is_active: true, default_design_slug: 'general' }]
+    const res = await payForTreatmentCard({ selection: undefined, expectedTotalCents: undefined, catalogItemId: 'c1' })
+    expect(res.status).toBe(200)
+    expect(state.cardAsks).toEqual([5000])
+    expect(state.reads).not.toContain('treatment_settings')
+    expect(state.reads).not.toContain('promotions')
+    expect(state.reads.filter(t => t === 'gc_shop_settings')).toHaveLength(1)
+    const row = state.tables.order_items[0]
+    expect(row).toMatchObject({ gc_catalog_item_id: 'c1', unit_price_cents: 5000 })
+    for (const col of ['gc_treatment_names', 'gc_promotion_id', 'gc_promotion_name', 'gc_kind']) expect(row).not.toHaveProperty(col)
   })
 })
