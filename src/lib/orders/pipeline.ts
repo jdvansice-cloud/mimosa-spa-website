@@ -507,18 +507,27 @@ async function bookOrderServices(
         .update({ status: v.ok ? 'voided' : 'failed', updated_at: nowIso() }).eq('id', tp.id)
       if (!v.ok) notReleased = JSON.stringify(v.raw).slice(0, 300)
     }
-    await setOrder(supabase, order.id, { status: 'cancelled', cancelled_at: nowIso() })
     // The code is `slot_lost_voided` either way (the only lost-slot code the
     // database accepts). Whether the hold is still on the card is on the card
     // row, which the admin list goes by (holdNotReleased) to count the order
     // and offer "Liberar retención". The detail keeps what Tilopay answered;
     // it says "at the time" because it stays after a later release.
-    await fail(
-      supabase, order.id, 'slot_lost_voided',
-      notReleased === null
-        ? 'Slot no longer available after retries'
-        : `Slot no longer available after retries. Tilopay did not release the hold at the time: ${notReleased}`
-    )
+    //
+    // One write, not two: the admin list needs the status and the code
+    // together, and with the code written apart and lost, an order was
+    // cancelled with its hold still on the card and showed nowhere. When this
+    // write is lost the order is as it was, and the next run finds the time
+    // taken again.
+    await setOrder(supabase, order.id, {
+      status: 'cancelled',
+      cancelled_at: nowIso(),
+      failure_code: 'slot_lost_voided',
+      failure_detail: (
+        notReleased === null
+          ? 'Slot no longer available after retries'
+          : `Slot no longer available after retries. Tilopay did not release the hold at the time: ${notReleased}`
+      ).slice(0, 500),
+    })
     if (notReleased !== null) {
       // Nobody is looking at the admin list when this happens.
       console.error(

@@ -1,6 +1,6 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 import { NextRequest } from 'next/server'
-import { resetWorld, seedServiceOrder, world } from '@/lib/testing/orderPipelineWorld'
+import { listedOrder, resetWorld, seedServiceOrder, world } from '@/lib/testing/orderPipelineWorld'
 
 // A write to an order that the database did not take. Supabase answers
 // `{ error }` instead of throwing, and a write that was not answered changed
@@ -74,6 +74,7 @@ vi.mock('next/server', async (original) => ({
 }))
 
 import { runPaidOrderPipeline } from './pipeline'
+import { holdNotReleased } from './paidStatus'
 import { GET as checkoutCallback } from '@/app/api/checkout/callback/route'
 
 type Table = 'orders' | 'order_items' | 'order_payments'
@@ -92,6 +93,10 @@ const bookingRoute = async () => {
   }
   const id = 501 + calendar.appointments++
   return Response.json({ success: true, appointments: [{ Id: id }], confirmationNumber: `MB-${id}` })
+}
+/** The time was taken by someone else while the buyer paid. */
+const timeTaken = () => {
+  calendar.therapistsFree = 0
 }
 
 /** The run, answered with what it returned or with what it threw. */
@@ -332,6 +337,54 @@ describe('a treatment whose sale was posted, when the order could not be given i
 
     expect(mindbody.sold).toHaveLength(1)
     expect(order()).toMatchObject({ status: 'fulfilled', mindbody_sale_id: 9001 })
+  })
+})
+
+// The time was taken while the buyer paid. The order is cancelled, and its
+// label ("slot lost") is what the admin list goes by to show a hold that
+// Tilopay did not release. They were two writes: with the second one lost the
+// order was cancelled with no label, and the hold left on the card showed
+// nowhere.
+describe('a treatment whose time was taken, and whose hold Tilopay did not release', () => {
+  const timeTakenAndHoldKept = () => {
+    timeTaken()
+    authorizedTreatment()
+    world.tilopayRefuses = true
+  }
+
+  it.each([1, 2])('is cancelled and labelled together, or neither, when write %i to the order is lost', async (nth) => {
+    timeTakenAndHoldKept()
+    lost('orders', nth)
+
+    expect(await run()).toEqual({ ok: false, reason: 'slot_lost' })
+
+    const cancelled = order().status === 'cancelled'
+    expect([cancelled, order().failure_code]).toEqual(cancelled ? [true, 'slot_lost_voided'] : [false, null])
+  })
+
+  it('shows in the admin list as a hold to release', async () => {
+    timeTakenAndHoldKept()
+    lost('orders', 2)
+
+    await run()
+
+    expect(order().status).toBe('cancelled')
+    expect(order().failure_detail).toMatch(/Tilopay did not release the hold/)
+    expect(holdNotReleased(listedOrder())).toBe(true)
+  })
+
+  // The one write that cancels it is lost: the order is as it was, and the
+  // next run finds the time taken again and cancels it then.
+  it('is cancelled by the next run when its cancellation was lost', async () => {
+    timeTakenAndHoldKept()
+    lost('orders', 1)
+    await run()
+    expect(order().status).toBe('authorized')
+
+    expect(await run()).toEqual({ ok: false, reason: 'slot_lost' })
+
+    expect(order()).toMatchObject({ status: 'cancelled', failure_code: 'slot_lost_voided' })
+    expect(holdNotReleased(listedOrder())).toBe(true)
   })
 })
 
