@@ -101,11 +101,19 @@ const line = () => world.tables.order_items[0]
 const cardPayment = () => world.tables.order_payments[0]
 const asked = (what: string) => world.calls.filter((c) => c === what).length
 
+const BOOKED_AT = '2026-12-02T20:31:00.000Z'
+const CHARGED_AT = '2026-12-02T20:31:05.000Z'
 /** A $100 massage; the buyer is still on the payment page. */
 const treatmentBeingPaid = () => seedServiceOrder()
 /** The same once its card was authorized: the hold is on the card, nothing is booked or charged yet. */
 const authorizedTreatment = () =>
   seedServiceOrder({ status: 'authorized' }, { status: 'authorized', tilopay_tpt: '6590905', tilopay_method: '||Visa|4242' })
+/** The same once it is booked and charged, with its sale still to post. */
+const chargedTreatment = () =>
+  seedServiceOrder(
+    { status: 'captured', booked_at: BOOKED_AT, captured_at: CHARGED_AT },
+    { status: 'captured', tilopay_tpt: '6590905', tilopay_method: '||Visa|4242' }
+  )
 
 /** Tilopay sends the buyer back approved. Answers the response, or what the route threw. */
 const comeBack = (redirect: Record<string, string> = {}) => {
@@ -135,6 +143,8 @@ const CALLBACK = {
 const RUN = {
   order_payments: { CHARGED: 1 },
 }
+// A run of an order that is booked and charged, with its sale still to post.
+const SALE = { orders: { ATTEMPT_COUNTED: 2, SOLD: 3 } }
 
 let errors: ReturnType<typeof vi.spyOn>
 let log: ReturnType<typeof vi.spyOn>
@@ -295,6 +305,33 @@ describe('a treatment whose hold was captured, when one of the two records of th
     expect(asked('tilopay:capture')).toBe(1)
     expect(order()).toMatchObject({ status: 'fulfilled', mindbody_sale_id: 9001 })
     expect(order().captured_at).toBeTruthy()
+  })
+})
+
+// Posting a sale has no deduplication at Mindbody. What makes the next run
+// look for a sale before it posts again is the count of attempts, written
+// before the sale is posted.
+describe('a treatment whose sale was posted, when the order could not be given its sale number', () => {
+  it('is found in Mindbody by the next run and not posted again', async () => {
+    chargedTreatment()
+    lost('orders', SALE.orders.SOLD)
+    await run()
+
+    expect(await run()).toEqual({ ok: true })
+
+    expect(mindbody.sold).toHaveLength(1)
+    expect(order()).toMatchObject({ status: 'fulfilled', mindbody_sale_id: 9001 })
+  })
+
+  it('is not posted a second time when the attempt could not be counted either', async () => {
+    chargedTreatment()
+    lost('orders', SALE.orders.ATTEMPT_COUNTED, SALE.orders.SOLD)
+    await run()
+
+    await run()
+
+    expect(mindbody.sold).toHaveLength(1)
+    expect(order()).toMatchObject({ status: 'fulfilled', mindbody_sale_id: 9001 })
   })
 })
 

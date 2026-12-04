@@ -721,9 +721,14 @@ async function commitServiceSale(
       }
     }
 
-    await supabase.from('orders')
+    // Counted BEFORE the sale is posted: the count is what makes the next run
+    // look for this sale (above) should its number not be saved. A sale posted
+    // with no count and no number is posted again by the next run, so an
+    // attempt that could not be counted is not made.
+    const { error: countError } = await supabase.from('orders')
       .update({ posting_attempts: order.posting_attempts + 1, updated_at: nowIso() })
       .eq('id', orderId)
+    if (countError) throw new Error(`sale not posted, the attempt could not be counted on the order: ${countError.message}`)
 
     // Fiscal reference for the accountant: readable back as PurchasedItems[].Notes.
     const { data: inv } = await supabase
