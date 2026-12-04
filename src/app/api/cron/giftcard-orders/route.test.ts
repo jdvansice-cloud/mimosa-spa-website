@@ -221,6 +221,22 @@ describe('the gift card cron, on a paid order whose sale was posted but not reco
     expect(world.giftCardSaleBranches).toEqual([{ serial: 'MW-000001', locationId: 3 }])
   })
 
+  // The bonus card is settled between the sale and the emails, and a run that
+  // cannot settle it stops there too.
+  it('does not post the sale again when the bonus rules could not be read', async () => {
+    seedShop(shopOrder())
+    theSaleCannotBeRecorded()
+    world.failedReads = ['bonus_rules']
+    await firstRun()
+    expect(world.giftCardSaleBranches).toEqual([{ serial: 'MW-000001', locationId: 2 }])
+
+    const summary = await runCron()
+    await runCron()
+
+    expect(world.giftCardSaleBranches).toEqual([{ serial: 'MW-000001', locationId: 2 }])
+    expect(summary).toMatchObject({ saleOutcomeUnknown: 1, refulfilled: 0 })
+  })
+
   it('reports the order as one whose sale has an unknown outcome, and the first run says its emails did not go', async () => {
     seedShop(shopOrder())
     theSaleCannotBeRecorded()

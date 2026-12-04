@@ -376,19 +376,16 @@ export async function fulfillOrder(
   // written on the order (see registerInMindbody and step 4).
   const saleOnRecord = saleIsDue ? await registerInMindbody(order, giftCardId!, lookups, timer) : true
 
-  // --- Step 3: bonus card (skip if already issued) --------------------------
-  if (!order.bonus_card_id) {
-    await maybeIssueBonusCard(orderId, order)
-  }
-
-  // --- Step 4: delivery -----------------------------------------------------
+  // --- Step 3: bonus card (skip if already issued), step 4: delivery --------
   // The buyer's receipt always goes now; only the gift itself waits for
   // scheduled_send_at (the cron sends it when due).
   const scheduled = !!order.scheduled_send_at && new Date(order.scheduled_send_at) > new Date()
-  // A delivery that could not read what it needs throws, and the run ends here:
-  // a paid order stays paid, the cron runs it again, and the stamps make each
-  // email go once. Finishing it instead would leave it with nothing sent and no
-  // pass of the cron to send it.
+  // A bonus card that could not be settled, or a delivery that could not read
+  // what it needs, throws, and the run ends here: a paid order stays paid, the
+  // cron runs it again, and the stamps make each email go once. Finishing it
+  // instead would leave it with no bonus, or with nothing sent, and no pass of
+  // the cron to make up for either. The bonus is settled before the first
+  // email because the receipt is what tells the buyer about it.
   //
   // One order must not stay paid, though: the one whose sale Mindbody took in
   // this run and the run could not record. It still says the sale is waiting,
@@ -399,6 +396,7 @@ export async function fulfillOrder(
   // after the write says so to whoever started this run.
   let deliveryFailure: unknown = null
   try {
+    if (!order.bonus_card_id) await maybeIssueBonusCard(orderId, order)
     await timer.step('emails', () => deliverOrder(orderId, { receiptOnly: scheduled }))
   } catch (e) {
     if (saleOnRecord) throw e
@@ -661,26 +659,81 @@ async function registerInMindbody(
   }
 }
 
+/**
+ * Settles the order's bonus card before the emails: the one a run already
+ * issued for it, a new one when a rule grants it, or none.
+ *
+ * The buyer learns of the bonus card from the receipt, which goes once, in the
+ * step right after this one. So "none" has to be an answer the database gave
+ * (no rule applies). A read or a write it did not answer throws instead: the
+ * order is not finished with no bonus (nothing looks at a finished order's
+ * bonus again), and the run that does settle it still has the receipt to send.
+ */
 async function maybeIssueBonusCard(
   orderId: string,
-  order: { total_cents: number; buyer_name: string | null; buyer_email: string; buyer_phone: string | null }
+  order: {
+    order_number: string
+    total_cents: number
+    buyer_name: string | null
+    buyer_email: string
+    buyer_phone: string | null
+  }
 ) {
   const supabase = giftshopAdminClient()
+  const recordOnOrder = async (bonusCardId: string) => {
+    const { error: recordError } = await supabase
+      .from('gc_orders')
+      .update({ bonus_card_id: bonusCardId })
+      .eq('id', orderId)
+    if (recordError) {
+      throw new Error(
+        `bonus card ${bonusCardId} could not be recorded on order ${order.order_number}: ${recordError.message}`
+      )
+    }
+  }
+
+  // The bonus card is made first and noted on the order second, and that second
+  // write can be lost (or the run killed before it). The card names its order,
+  // so the next run finds it here and notes it, whatever the rules say by then,
+  // instead of issuing the buyer a second one. Not knowing is not "there is
+  // none": a look that was not answered issues nothing.
+  const { data: issued, error: issuedError } = await supabase
+    .from('bonus_cards')
+    .select('id')
+    .eq('source_order_id', orderId)
+    .eq('kind', 'promo')
+    .order('issued_at', { ascending: true })
+    .limit(1)
+    .maybeSingle()
+  if (issuedError) {
+    throw new Error(`the bonus card of order ${order.order_number} could not be looked for: ${issuedError.message}`)
+  }
+  if (issued) {
+    await recordOnOrder(issued.id as string)
+    return
+  }
+
   const now = new Date().toISOString()
-  const { data: rules } = await supabase
+  const { data: rules, error: rulesError } = await supabase
     .from('bonus_rules')
     .select('*')
     .eq('is_active', true)
     .lte('min_total_cents', order.total_cents)
     .order('bonus_cents', { ascending: false })
     .limit(5)
+  if (rulesError) {
+    throw new Error(`the bonus rules could not be read for order ${order.order_number}: ${rulesError.message}`)
+  }
 
   const rule = (rules || []).find(
     (r) => (!r.starts_at || r.starts_at <= now) && (!r.ends_at || r.ends_at >= now)
   )
-  if (!rule) return
+  // A rule that grants nothing is no bonus: the table refuses a card worth
+  // nothing, which would hold the order on every run.
+  if (!rule || !(rule.bonus_cents > 0)) return
 
   // Serial collision retry (random alphabet, unique constraint backs us up).
+  let refusal = 'no free serial in three tries'
   for (let attempt = 0; attempt < 3; attempt++) {
     const { data: bonus, error } = await supabase
       .from('bonus_cards')
@@ -700,11 +753,15 @@ async function maybeIssueBonusCard(
       .select('id')
       .single()
     if (!error && bonus) {
-      await supabase.from('gc_orders').update({ bonus_card_id: bonus.id }).eq('id', orderId)
+      await recordOnOrder(bonus.id as string)
       return
     }
-    if (error && !/duplicate|unique/i.test(error.message)) return
+    if (!error || !/duplicate|unique/i.test(error.message)) {
+      refusal = error?.message ?? 'no row'
+      break
+    }
   }
+  throw new Error(`the bonus card of order ${order.order_number} could not be issued: ${refusal}`)
 }
 
 /**

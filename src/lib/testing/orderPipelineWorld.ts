@@ -35,8 +35,8 @@ export const world = {
   mindbodySales: [] as MindbodySale[],
   /** Every `startSaleDateTime` the sales were asked for. */
   salesLookups: [] as string[],
-  /** Every email handed to the mail service, in order. */
-  emails: [] as Array<{ to: string; subject: string; kind: string }>,
+  /** Every email handed to the mail service, in order, with its body. */
+  emails: [] as Array<{ to: string; subject: string; kind: string; html: string }>,
   /** The clients Mindbody knows. Empty it for a buyer who is new to the spa. */
   mindbodyClients: [] as Array<{ Id: number; Email: string }>,
   /** How many of the next client searches Mindbody answers with an error. */
@@ -201,8 +201,8 @@ export const mindbodyModule = {
 
 export const emailModule = {
   isEmailConfigured: () => true,
-  sendEmail: async (mail: { to: string; subject: string; kind?: string }) => {
-    world.emails.push({ to: mail.to, subject: mail.subject, kind: mail.kind ?? 'purchase' })
+  sendEmail: async (mail: { to: string; subject: string; kind?: string; html?: string }) => {
+    world.emails.push({ to: mail.to, subject: mail.subject, kind: mail.kind ?? 'purchase', html: mail.html ?? '' })
     return { ok: true, id: `email-${world.emails.length}` }
   },
 }

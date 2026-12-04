@@ -218,6 +218,193 @@ describe('a paid order, when its new card cannot be recorded on the order', () =
   })
 })
 
+// A purchase that meets an active bonus rule earns its buyer a bonus card, and
+// the buyer's receipt is where they are told about it. The receipt goes once,
+// in the step right after: so a run either knows the order's bonus by then
+// (a card, or none), or it stops before the emails and the cron runs it again.
+describe('a paid order that earns a bonus card', () => {
+  const aBonusRule = (over: Record<string, unknown> = {}) => {
+    world.tables.bonus_rules = [{
+      id: 'rule1', name: 'Compra $100+ → Bonus $25', is_active: true, min_total_cents: 10000,
+      bonus_cents: 2500, validity_days: 90, starts_at: null, ends_at: null, ...over,
+    }]
+  }
+  const bonusCards = () => world.tables.bonus_cards ?? []
+  const receipt = () => world.emails.find((e) => e.kind === 'purchase' && e.to === 'ana@example.com')
+  const THE_EMAILS = ['gift to luis@example.com', 'purchase to ana@example.com', 'purchase to ventas@mimosa.example']
+
+  it('gets one, recorded on the order and named in the buyer’s receipt', async () => {
+    seed(shopOrder())
+    aBonusRule()
+
+    await fulfillOrder('gc1')
+
+    expect(bonusCards()).toHaveLength(1)
+    expect(bonusCards()[0]).toMatchObject({ kind: 'promo', amount_cents: 2500, source_order_id: 'gc1', owner_email: 'ana@example.com' })
+    expect(order()).toMatchObject({ status: 'fulfilled', bonus_card_id: bonusCards()[0].id })
+    expect(receipt()?.html).toContain(bonusCards()[0].serial)
+  })
+
+  it('gets none, and is finished, when the rules were read and none applies to it', async () => {
+    seed(shopOrder())
+    aBonusRule({ min_total_cents: 15000 })
+
+    await fulfillOrder('gc1')
+
+    expect(bonusCards()).toEqual([])
+    expect(emails()).toEqual(THE_EMAILS)
+    expect(order()).toMatchObject({ status: 'fulfilled', bonus_card_id: null })
+  })
+
+  // The table refuses a bonus card worth nothing, on every run.
+  it('gets none, and is finished, when the rule that applies grants nothing', async () => {
+    seed(shopOrder())
+    aBonusRule({ bonus_cents: 0 })
+
+    await fulfillOrder('gc1')
+
+    expect(bonusCards()).toEqual([])
+    expect(emails()).toEqual(THE_EMAILS)
+    expect(order()).toMatchObject({ status: 'fulfilled', bonus_card_id: null })
+  })
+
+  describe('when the bonus card cannot be recorded on the order', () => {
+    // A first run writes to its order: the card's id, the sale, then the bonus card's id.
+    const theBonusCardCannotBeRecorded = () => {
+      world.writesTaken = { gc_orders: [true, true, false] }
+    }
+
+    it('stops before the emails: the order stays paid for the cron, with its card sold once', async () => {
+      seed(shopOrder())
+      aBonusRule()
+      theBonusCardCannotBeRecorded()
+
+      await expect(fulfillOrder('gc1')).rejects.toThrow('could not be recorded on order GC261204-A1B2C3')
+
+      expect(world.emails).toEqual([])
+      expect(world.giftCardSaleBranches).toEqual([{ serial: 'MW-000001', locationId: 2 }])
+      expect(order()).toMatchObject({ status: 'paid', mindbody_status: 'registered', bonus_card_id: null, receipt_sent_at: null })
+    })
+
+    it('gives the order that same bonus card on the next run: no second one, and the receipt names it', async () => {
+      seed(shopOrder())
+      aBonusRule()
+      theBonusCardCannotBeRecorded()
+      await fulfillOrder('gc1').catch(() => {})
+
+      await fulfillOrder('gc1')
+
+      expect(bonusCards()).toHaveLength(1)
+      expect(order()).toMatchObject({ status: 'fulfilled', bonus_card_id: bonusCards()[0].id })
+      expect(emails()).toEqual(THE_EMAILS)
+      expect(receipt()?.html).toContain(bonusCards()[0].serial)
+      expect(world.tables.gift_cards).toHaveLength(1)
+      expect(world.giftCardSaleBranches).toEqual([{ serial: 'MW-000001', locationId: 2 }])
+    })
+
+    it('finds that bonus card on the next run even when the rule has ended since', async () => {
+      seed(shopOrder())
+      aBonusRule()
+      theBonusCardCannotBeRecorded()
+      await fulfillOrder('gc1').catch(() => {})
+      world.tables.bonus_rules = []
+
+      await fulfillOrder('gc1')
+
+      expect(bonusCards()).toHaveLength(1)
+      expect(order()).toMatchObject({ status: 'fulfilled', bonus_card_id: bonusCards()[0].id })
+    })
+
+    it('makes no second bonus card when the next run cannot see whether the first one made one', async () => {
+      seed(shopOrder())
+      aBonusRule()
+      theBonusCardCannotBeRecorded()
+      await fulfillOrder('gc1').catch(() => {})
+      world.failedReads = ['bonus_cards']
+
+      await expect(fulfillOrder('gc1')).rejects.toThrow('the database did not answer')
+
+      expect(bonusCards()).toHaveLength(1)
+      expect(world.emails).toEqual([])
+      expect(order()).toMatchObject({ status: 'paid', bonus_card_id: null })
+    })
+  })
+
+  describe('when the bonus rules cannot be read', () => {
+    const theRulesCannotBeRead = () => {
+      world.failedReads = ['bonus_rules']
+    }
+
+    // "No rule applies" is an answer. A read that was not answered used to be
+    // taken for it: the order was finished with no bonus, and nothing looks at
+    // a finished order's bonus again.
+    it('is not finished without its bonus: the run fails before the emails and the order stays paid for the cron', async () => {
+      seed(shopOrder())
+      aBonusRule()
+      theRulesCannotBeRead()
+
+      await expect(fulfillOrder('gc1')).rejects.toThrow('the database did not answer')
+
+      expect(bonusCards()).toEqual([])
+      expect(world.emails).toEqual([])
+      expect(world.giftCardSaleBranches).toEqual([{ serial: 'MW-000001', locationId: 2 }])
+      expect(order()).toMatchObject({ status: 'paid', mindbody_status: 'registered', bonus_card_id: null })
+    })
+
+    it('gets its bonus card from the next run, in time for the receipt to name it, with no second card or sale', async () => {
+      seed(shopOrder())
+      aBonusRule()
+      theRulesCannotBeRead()
+      await fulfillOrder('gc1').catch(() => {})
+
+      await fulfillOrder('gc1')
+
+      expect(bonusCards()).toHaveLength(1)
+      expect(order()).toMatchObject({ status: 'fulfilled', bonus_card_id: bonusCards()[0].id })
+      expect(emails()).toEqual(THE_EMAILS)
+      expect(receipt()?.html).toContain(bonusCards()[0].serial)
+      expect(world.tables.gift_cards).toHaveLength(1)
+      expect(world.giftCardSaleBranches).toEqual([{ serial: 'MW-000001', locationId: 2 }])
+    })
+
+    // The one order that must not stay paid: its sale is in Mindbody and not on
+    // the order, and the cron posts the waiting sale of a paid order. (The cron
+    // itself is run on this case in api/cron/giftcard-orders/route.test.ts.)
+    it('is finished all the same when its Mindbody sale could not be recorded either, and the run says what is missing', async () => {
+      seed(shopOrder())
+      aBonusRule()
+      // The run's writes to its order: the card's id, then the outcome of the sale.
+      world.writesTaken = { gc_orders: [true, false] }
+      theRulesCannotBeRead()
+
+      const failure = await fulfillOrder('gc1').then(() => null, (e: Error) => e)
+
+      expect(order()).toMatchObject({ status: 'fulfilled', mindbody_status: 'pending', bonus_card_id: null })
+      expect(world.emails).toEqual([])
+      expect(failure?.message).toContain('its Mindbody sale is not on the order')
+      expect(failure?.message).toContain('the bonus rules could not be read')
+    })
+  })
+
+  describe('when the bonus card cannot be saved', () => {
+    it('is not finished without its bonus, and gets exactly one from the next run', async () => {
+      seed(shopOrder())
+      aBonusRule()
+      world.writesTaken = { bonus_cards: [false] }
+
+      await expect(fulfillOrder('gc1')).rejects.toThrow('the database did not take the write')
+      expect(world.emails).toEqual([])
+      expect(order()).toMatchObject({ status: 'paid', bonus_card_id: null })
+
+      await fulfillOrder('gc1')
+
+      expect(bonusCards()).toHaveLength(1)
+      expect(order()).toMatchObject({ status: 'fulfilled', bonus_card_id: bonusCards()[0].id })
+      expect(emails()).toEqual(THE_EMAILS)
+    })
+  })
+})
+
 describe('a card already issued that is waiting for its Mindbody sale, when the shop settings cannot be read', () => {
   it('is not sold at branch 1: the sale is marked failed, which the cron retries', async () => {
     seed(finishedOrder({ mindbody_status: 'pending', mindbody_registered_at: null }), [issuedCard()])
