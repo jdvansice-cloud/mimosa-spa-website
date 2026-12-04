@@ -3,6 +3,7 @@ import {
   recoverOrderPayment,
   recoverGiftCardOrderPayment,
   pendingOrderIds,
+  withPendingCardPayment,
   pendingGiftCardOrderIds,
   claimCallbackCheck,
   recoverPendingPayments,
@@ -373,6 +374,27 @@ describe('pendingOrderIds', () => {
       order_payments: [pay('a'), pay('b'), pay('c')],
     }
     expect(await pendingOrderIds(fakeSupabase(tables), NOW, 2)).toEqual(['c', 'b'])
+  })
+})
+
+// The cron asks this before the last look at day-old orders: the ones not
+// named here are expired without Tilopay being asked.
+describe('withPendingCardPayment', () => {
+  const tables = (): FakeTables => ({
+    order_payments: [
+      { id: 'p-a', order_id: 'a', kind: 'tilopay', status: 'pending' },
+      { id: 'p-b', order_id: 'b', kind: 'tilopay', status: 'failed' },
+    ],
+  })
+
+  it('names the orders whose card payment is still open', async () => {
+    expect(await withPendingCardPayment(fakeSupabase(tables()), ['b', 'a', 'c'])).toEqual(['a'])
+  })
+
+  it('does not answer "none of them" when the payments were not answered', async () => {
+    await expect(withPendingCardPayment(notAnswering(tables(), 'order_payments'), ['b', 'a', 'c'])).rejects.toThrow(
+      'could not be read: the database did not answer'
+    )
   })
 })
 

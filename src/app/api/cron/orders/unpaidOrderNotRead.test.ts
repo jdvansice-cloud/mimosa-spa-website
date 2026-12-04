@@ -183,6 +183,29 @@ describe('the last look before day-old orders expire, when the cron could not re
     expect(order().status).toBe('fulfilled')
     expect(cron.summary).toMatchObject({ paymentsRecovered: 1, expired: 0 })
   })
+
+  it('expires nothing when it could not read which of them reached Tilopay', async () => {
+    chargedGiftCardOrder(25 * HOUR)
+    world.listReadsAnswered = { order_payments: [false] }
+
+    const cron = await runCron()
+
+    expect(order().status).toBe('totals_verified')
+    expect(cron.summary).toMatchObject({ expired: 0 })
+    expect(logged()).toMatch(/nothing was expired/)
+  })
+
+  it('asks which of them reached Tilopay again on the next run, and finishes the order Tilopay was paid for', async () => {
+    chargedGiftCardOrder(25 * HOUR)
+    world.listReadsAnswered = { order_payments: [false] }
+    await runCron()
+    tenMinutesLater()
+
+    const cron = await runCron()
+
+    expect(order().status).toBe('fulfilled')
+    expect(cron.summary).toMatchObject({ paymentsRecovered: 1, expired: 0 })
+  })
 })
 
 describe('an ordinary pass over a ten-minute-old order that could not be read', () => {
@@ -261,5 +284,17 @@ describe('an ordinary pass over a ten-minute-old order that could not be read', 
     expect(order('o2').status).toBe('totals_verified')
     expect(order('o1').status).toBe('fulfilled')
     expect(cron.summary).toMatchObject({ paymentsChecked: 2, paymentChecksFailed: 1, paymentsRecovered: 1 })
+  })
+})
+
+describe('an ordinary pass, when the cron could not read which orders wait for a payment', () => {
+  it('says so when their card payments were not answered', async () => {
+    chargedGiftCardOrder(10 * MINUTE)
+    world.listReadsAnswered = { order_payments: [false] }
+
+    const cron = await runCron()
+
+    expect(cron.summary).toMatchObject({ paymentsChecked: 0 })
+    expect(logged()).toMatch(/payment recovery pass failed.*could not be read/)
   })
 })

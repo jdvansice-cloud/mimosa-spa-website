@@ -102,6 +102,7 @@ export async function GET(request: NextRequest) {
   // A list that was not answered is not "no order to look at": the update
   // below would then close every day-old order with no last look at Tilopay.
   // Nothing is expired on this run, and the next one reads the list again.
+  let lastLookMade = !toExpireError
   if (toExpireError) {
     console.error(
       'cron orders: nothing was expired on this run, the orders to expire could not be read:',
@@ -133,10 +134,13 @@ export async function GET(request: NextRequest) {
         }
       }
     } catch (e) {
-      console.error('cron orders: last payment check before expiry failed', e)
+      // Which of the orders reached Tilopay could not be read: none of them
+      // has had its last look, so none is closed. The next run asks again.
+      lastLookMade = false
+      console.error('cron orders: nothing was expired on this run, the last payment check before expiry failed', e)
     }
   }
-  if (!toExpireError) {
+  if (lastLookMade) {
     const { data: expired } = await supabase
       .from('orders')
       .update({ status: 'expired', updated_at: new Date().toISOString() })

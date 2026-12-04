@@ -253,15 +253,21 @@ export async function pendingOrderIds(supabase: SupabaseClient, now: Date, limit
   return (await withPendingCardPayment(supabase, ids)).slice(0, limit)
 }
 
-/** Of these orders, the ones whose card payment is still open at Tilopay — in the order given. */
+/**
+ * Of these orders, the ones whose card payment is still open at Tilopay — in the order given.
+ *
+ * Throws when the payments were not answered: "none of them" is what lets the
+ * cron expire a day-old order without asking Tilopay about it.
+ */
 export async function withPendingCardPayment(supabase: SupabaseClient, orderIds: string[]): Promise<string[]> {
   if (orderIds.length === 0) return []
-  const { data: rows } = await supabase
+  const { data: rows, error } = await supabase
     .from('order_payments')
     .select('order_id')
     .eq('kind', 'tilopay')
     .eq('status', 'pending')
     .in('order_id', orderIds)
+  if (error) throw new Error(`the open card payments of ${orderIds.length} order(s) could not be read: ${error.message}`)
   const open = new Set((rows ?? []).map((r) => r.order_id as string))
   return orderIds.filter((id) => open.has(id))
 }
