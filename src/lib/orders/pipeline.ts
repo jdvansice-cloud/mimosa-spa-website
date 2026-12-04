@@ -189,10 +189,9 @@ async function fail(
   code: string,
   detail: string
 ) {
-  await supabase
-    .from('orders')
-    .update({ failure_code: code, failure_detail: detail.slice(0, 500), updated_at: nowIso() })
-    .eq('id', orderId)
+  // Through setOrder so a failure the database did not take is at least in
+  // the log: without the code on the order, nothing else says the run failed.
+  await setOrder(supabase, orderId, { failure_code: code, failure_detail: detail.slice(0, 500) })
 }
 
 /**

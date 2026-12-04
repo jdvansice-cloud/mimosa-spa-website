@@ -146,6 +146,7 @@ const CALLBACK = {
 }
 // A run of an order whose card was authorized, with nothing done yet.
 const RUN = {
+  orders: { BOOKED: 1, FAILURE: 2 },
   order_payments: { CHARGED: 1 },
 }
 // A run of an order that is booked and charged, with its sale still to post.
@@ -440,6 +441,25 @@ describe('a paid order the callback could not claim', () => {
     expect(sentTo(await comeBack())).toMatch(THANK_YOU_PAGE)
 
     expect(logged()).toBe('')
+  })
+})
+
+// A failure the run could not write on the order. The code on the order is
+// all that says the run failed, and the write that sets it was never looked
+// at: a failure the database did not take left nothing anywhere.
+describe('a capture Tilopay did not answer, when "capture failed" could not be written on the order', () => {
+  const unansweredAndNotWritten = async () => {
+    authorizedTreatment()
+    world.tilopayUnanswered = 'no_answer'
+    lost('orders', RUN.orders.FAILURE)
+    await run()
+    world.tilopayUnanswered = null
+  }
+
+  it('is named in the log', async () => {
+    await unansweredAndNotWritten()
+
+    expect(logged()).toMatch(/order o1: a write was not taken \(failure_code, failure_detail\)/)
   })
 })
 
