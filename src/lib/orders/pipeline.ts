@@ -200,6 +200,8 @@ const spaLocalDate = (iso: string) =>
   new Intl.DateTimeFormat('en-CA', { timeZone: PANAMA_TIMEZONE }).format(new Date(iso))
 
 const serviceItems = (l: LoadedOrder) => l.items.filter(i => i.item_type === 'service')
+/** The order's appointment exists in Mindbody: its ids are on a service line, written as soon as it is booked. */
+const hasAppointment = (l: LoadedOrder) => serviceItems(l).some(i => (i.mindbody_appointment_ids ?? []).length > 0)
 const giftCardItems = (l: LoadedOrder) => l.items.filter(i => i.item_type === 'gift_card')
 const tilopayPayment = (l: LoadedOrder) => l.payments.find(p => p.kind === 'tilopay')
 const giftCardPayments = (l: LoadedOrder) => l.payments.filter(p => p.kind === 'gift_card')
@@ -257,10 +259,26 @@ export async function runPaidOrderPipeline(
 
   // ---- STEP 1: book appointments (before any money is captured) ----
   if (serviceItems(loaded).length > 0 && !loaded.order.booked_at) {
-    const booking = loaded
-    const outcome = await timer.step('booking', () => bookOrderServices(supabase, booking, origin))
-    if (!outcome.ok) return ended(outcome)
-    loaded = (await loadOrder(supabase, orderId))!
+    // A booking is written in two places: the appointment's ids on the order's
+    // line, then "booked" on the order. A line that carries them is booked,
+    // whatever the order says: its mark was not saved. Booking again would
+    // leave the buyer two appointments, or find the time taken by the first
+    // one and cancel as "slot lost" an order that may already be charged (the
+    // callback runs the order twice in one request). The order is put right
+    // instead, as it is for a charge whose card row was not saved.
+    if (!hasAppointment(loaded)) {
+      const booking = loaded
+      const outcome = await timer.step('booking', () => bookOrderServices(supabase, booking, origin))
+      if (!outcome.ok) return ended(outcome)
+      loaded = (await loadOrder(supabase, orderId))!
+    }
+    if (!loaded.order.booked_at && hasAppointment(loaded)) {
+      await setOrder(supabase, orderId, {
+        booked_at: nowIso(),
+        // Only an order that has gone no further: one already charged keeps its status.
+        ...(loaded.order.status === 'authorized' ? { status: 'booked' } : {}),
+      })
+    }
   }
 
   // ---- STEP 2: capture the card hold ----
