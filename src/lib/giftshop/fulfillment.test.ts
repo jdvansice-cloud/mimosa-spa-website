@@ -76,6 +76,67 @@ describe('a paid order whose card is not issued yet, when the shop settings cann
   })
 })
 
+// A catalogue item may set how long its card is valid (Privilege cards differ by
+// tier); an item that sets nothing gives a card valid for a year. "Sets nothing"
+// is an answer the catalogue gives. A read the database did not answer is not:
+// a card issued on it would carry a year for good, whatever its item says.
+describe('a paid order for a card whose catalogue item sets its own validity, when the catalogue cannot be read', () => {
+  const NOW = new Date('2026-12-04T15:00:00.000Z')
+  const sixMonthItem = () => {
+    world.tables.gc_catalog_items = [
+      { id: 'cat1', kind: 'monetary', mindbody_giftcard_id: 555, mindbody_layout_id: null, validity_months: 6 },
+    ]
+  }
+  // The first read of the catalogue in a run is the card step's.
+  const theCatalogueCannotBeRead = () => {
+    world.failedReads = ['gc_catalog_items']
+  }
+
+  beforeEach(() => {
+    vi.useFakeTimers({ toFake: ['Date'], now: NOW })
+  })
+  afterEach(() => {
+    vi.useRealTimers()
+  })
+
+  it('is not issued: no serial is taken, nothing is sold or sent, and the order stays paid for the cron', async () => {
+    seed(shopOrder())
+    sixMonthItem()
+    theCatalogueCannotBeRead()
+
+    await expect(fulfillOrder('gc1')).rejects.toThrow('the database did not answer')
+
+    expect(world.serials).toBe(0)
+    expect(world.tables.gift_cards).toEqual([])
+    expect(world.giftCardSaleBranches).toEqual([])
+    expect(world.emails).toEqual([])
+    expect(order()).toMatchObject({ status: 'paid', gift_card_id: null, mindbody_status: 'pending', receipt_sent_at: null })
+  })
+
+  it('is issued with its item’s six months when the cron runs it again', async () => {
+    seed(shopOrder())
+    sixMonthItem()
+    theCatalogueCannotBeRead()
+    await fulfillOrder('gc1').catch(() => {})
+
+    await fulfillOrder('gc1')
+
+    expect(world.tables.gift_cards).toHaveLength(1)
+    expect(world.tables.gift_cards[0]).toMatchObject({ serial: 'MW-000001', expires_at: '2027-06-04T15:00:00.000Z' })
+    expect(world.giftCardSaleBranches).toEqual([{ serial: 'MW-000001', locationId: 2 }])
+    expect(order()).toMatchObject({ status: 'fulfilled', mindbody_status: 'registered' })
+  })
+
+  it('is issued for a year when its item was read and sets no validity', async () => {
+    seed(shopOrder())
+
+    await fulfillOrder('gc1')
+
+    expect(world.tables.gift_cards[0]).toMatchObject({ serial: 'MW-000001', expires_at: '2027-12-04T15:00:00.000Z' })
+    expect(order()).toMatchObject({ status: 'fulfilled' })
+  })
+})
+
 // The card is made first and then noted on the order. A run that went on after
 // that note was lost sold a card the order knew nothing about, and the next run
 // made the order a second card, with a new serial and a second sale.

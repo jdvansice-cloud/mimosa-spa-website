@@ -272,6 +272,30 @@ export async function fulfillOrder(
     const locationId: number =
       order.mindbody_location_id ?? settings.default_mindbody_location_id
 
+    // Validity comes from the catalogue item when it sets one (Privilege cards
+    // differ by tier); otherwise one year. select('*') tolerates the column
+    // not existing yet (migration 20261202 pending).
+    //
+    // "Sets none" is an answer the catalogue gave (so is an item that is gone).
+    // A read the database did not answer is not: the card's expiry is written
+    // once, so a six-month card issued on it would carry a year for good. It is
+    // read before the serial is claimed, and nothing is issued without it: the
+    // order stays paid and the cron runs it again.
+    let validityMonths: unknown = null
+    if (order.catalog_item_id) {
+      const { data: catItem, error: catError } = await supabase
+        .from('gc_catalog_items')
+        .select('*')
+        .eq('id', order.catalog_item_id)
+        .maybeSingle()
+      if (catError) {
+        throw new Error(
+          `the catalogue item of order ${order.order_number} could not be read for its card's validity: ${catError.message}`
+        )
+      }
+      validityMonths = (catItem as { validity_months?: number | null } | null)?.validity_months ?? null
+    }
+
     // Mint from the admin-managed sequence when one is configured (so the
     // online channel has its own prefix and counter, visible in
     // /admin/giftcards/config); otherwise fall back to the legacy MW- series.
@@ -292,18 +316,6 @@ export async function fulfillOrder(
     // experience; it shows its treatments and never a dollar figure.
     const isTreatments = order.item_kind === 'treatments'
     const keepsTax = isExperience || isTreatments
-    // Validity comes from the catalogue item when it sets one (Privilege cards
-    // differ by tier); otherwise one year. select('*') tolerates the column
-    // not existing yet (migration 20261202 pending).
-    let validityMonths: unknown = null
-    if (order.catalog_item_id) {
-      const { data: catItem } = await supabase
-        .from('gc_catalog_items')
-        .select('*')
-        .eq('id', order.catalog_item_id)
-        .maybeSingle()
-      validityMonths = (catItem as { validity_months?: number | null } | null)?.validity_months ?? null
-    }
     // gift_cards.promotion_id points at promotions (a foreign key), so a
     // promotion deleted after payment would refuse the insert on every retry:
     // a paid card must not wait on it. Linked only while the promotion is still
