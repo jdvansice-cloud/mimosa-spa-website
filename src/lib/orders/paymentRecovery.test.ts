@@ -241,6 +241,34 @@ describe('recoverOrderPayment — an order the database did not answer for', () 
     expect(tables.orders[0].status).toBe('totals_verified')
   })
 
+  // No items reads as "gift cards only, charged at once" (isImmediateCapture):
+  // a treatment whose amount Tilopay only holds was then reported to staff as
+  // "approved but not captured", with no word about the appointment.
+  it('does not judge an order whose items were not answered: a treatment is not taken for gift cards only', async () => {
+    const tables = bagTables({ itemType: 'service' })
+    const { svc, calls, sent } = services(tables, { consult: { ok: true, transactions: [tx({ capture: 'Authorization' })] } })
+
+    await expect(recoverOrderPayment(notAnswering(tables, 'order_items'), 'o1', svc)).rejects.toThrow(
+      'order o1 could not be read (its items): the database did not answer'
+    )
+
+    expect(calls.consult).toEqual([])
+    expect(sent).toEqual([])
+    expect(tables.orders[0].failure_detail).toBeNull()
+  })
+
+  it('does not finish a treatment order as if it held only gift cards when Tilopay reports its amount captured', async () => {
+    // Its hold was captured by hand in Tilopay's portal: with the items in hand, that is for a person to decide.
+    const tables = bagTables({ itemType: 'service' })
+    const { svc, calls } = services(tables)
+
+    await recoverOrderPayment(notAnswering(tables, 'order_items'), 'o1', svc).catch(() => {})
+
+    expect(calls.pipeline).toEqual([])
+    expect(tables.orders[0]).toMatchObject({ status: 'totals_verified', captured_at: null })
+    expect(tables.order_payments[0].status).toBe('pending')
+  })
+
   it('finishes the order when it is asked about again', async () => {
     const tables = bagTables()
     const db = notAnswering(tables, 'orders')

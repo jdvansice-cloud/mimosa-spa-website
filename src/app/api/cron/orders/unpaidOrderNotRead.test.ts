@@ -197,6 +197,32 @@ describe('an ordinary pass over a ten-minute-old order that could not be read', 
     expect(logged()).toMatch(/o1.*could not be read \(its payments\)/)
   })
 
+  it('does not tell staff the wrong thing about a treatment order whose items were not answered', async () => {
+    heldTreatmentOrder(10 * MINUTE)
+    world.listReadsAnswered = { order_items: [false] }
+
+    const cron = await runCron()
+
+    expect(cron.sent).toEqual([])
+    expect(order().failure_detail).toBeNull()
+    expect(cron.summary).toMatchObject({ paymentChecksFailed: 1, paymentsNeedReview: 0 })
+    expect(tilopay.asked).toEqual([])
+    expect(logged()).toMatch(/o1.*could not be read \(its items\)/)
+  })
+
+  it('tells them about the treatment and its held amount on the next run', async () => {
+    heldTreatmentOrder(10 * MINUTE)
+    world.listReadsAnswered = { order_items: [false] }
+    await runCron()
+    tenMinutesLater()
+
+    const cron = await runCron()
+
+    expect(cron.sent).toEqual(['Pago aprobado en Tilopay sin pedido completado: MO-0004AB, $100.00, transacción 6590904'])
+    expect(world.emails[0].html).toContain('El pedido incluye un tratamiento')
+    expect(cron.summary).toMatchObject({ paymentsNeedReview: 1 })
+  })
+
   it('goes on to the other orders of the same pass', async () => {
     chargedGiftCardOrder(30 * MINUTE)
     addSecondOrder(10 * MINUTE)
