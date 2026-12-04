@@ -829,6 +829,28 @@ export async function deliverOrder(
   // pass sends that copy later.
   const settings = plan.sendReceipt ? await requireShopSettings() : await getShopSettings()
 
+  // The receipt is where the buyer is told about the bonus card their purchase
+  // earned, and it goes once. A bonus card that cannot be read is not "no
+  // bonus": the pass stops here, before the first email like the reads above,
+  // and the pass that does read it sends a receipt that names the card.
+  let bonusLabel: string | null = null
+  if (plan.sendReceipt && isEmailConfigured() && order.bonus_card_id) {
+    const { data: bonus, error: bonusError } = await supabase
+      .from('bonus_cards')
+      .select('amount_cents, expires_at, serial')
+      .eq('id', order.bonus_card_id)
+      .single()
+    if (bonusError || !bonus) {
+      throw new Error(
+        `the bonus card of order ${order.order_number} could not be read for its receipt: ${bonusError?.message ?? 'no row'}`
+      )
+    }
+    bonusLabel =
+      order.locale === 'en'
+        ? `Your purchase earned a $${(bonus.amount_cents / 100).toFixed(0)} bonus card (${bonus.serial}), valid until ${validityMonthLabel(bonus.expires_at, 'en')}.`
+        : `Tu compra ganó una bonus card de $${(bonus.amount_cents / 100).toFixed(0)} (${bonus.serial}), válida hasta ${validityMonthLabel(bonus.expires_at)}.`
+  }
+
   if (plan.sendGift && isEmailConfigured()) {
     // Recipient email — ALWAYS when we have an address, even if the buyer
     // chose WhatsApp delivery: the gift card is a document the recipient
@@ -865,20 +887,6 @@ export async function deliverOrder(
 
   if (plan.sendReceipt && isEmailConfigured()) {
     // Buyer receipt — once, at purchase, also when the gift is scheduled.
-    let bonusLabel: string | null = null
-    if (order.bonus_card_id) {
-      const { data: bonus } = await supabase
-        .from('bonus_cards')
-        .select('amount_cents, expires_at, serial')
-        .eq('id', order.bonus_card_id)
-        .single()
-      if (bonus) {
-        bonusLabel =
-          order.locale === 'en'
-            ? `Your purchase earned a $${(bonus.amount_cents / 100).toFixed(0)} bonus card (${bonus.serial}), valid until ${validityMonthLabel(bonus.expires_at, 'en')}.`
-            : `Tu compra ganó una bonus card de $${(bonus.amount_cents / 100).toFixed(0)} (${bonus.serial}), válida hasta ${validityMonthLabel(bonus.expires_at)}.`
-      }
-    }
     const receipt = orderReceiptEmail(
       buildSingleCardReceiptData({ order, card, bonusLabel, siteUrl: SITE_URL, now: new Date() })
     )

@@ -386,6 +386,44 @@ describe('a paid order that earns a bonus card', () => {
     })
   })
 
+  describe('when the bonus card cannot be read for the receipt', () => {
+    // A first run reads the bonus cards twice as one row: the look for a card
+    // already issued for the order (there is none), then the read for the receipt.
+    const theBonusCardCannotBeReadForTheReceipt = () => {
+      world.rowReadsAnswered = { bonus_cards: [true, false] }
+    }
+
+    // The receipt used to go out without a word about the bonus card, and it goes once.
+    it('sends nothing: the run fails before the first email and the order stays paid for the cron', async () => {
+      seed(shopOrder())
+      aBonusRule()
+      theBonusCardCannotBeReadForTheReceipt()
+
+      await expect(fulfillOrder('gc1')).rejects.toThrow('the database did not answer')
+
+      expect(world.emails).toEqual([])
+      expect(bonusCards()).toHaveLength(1)
+      expect(order()).toMatchObject({
+        status: 'paid', bonus_card_id: bonusCards()[0].id, email_sent_at: null, receipt_sent_at: null,
+      })
+    })
+
+    it('gets every email once from the next run, with the bonus card named in the receipt', async () => {
+      seed(shopOrder())
+      aBonusRule()
+      theBonusCardCannotBeReadForTheReceipt()
+      await fulfillOrder('gc1').catch(() => {})
+
+      await fulfillOrder('gc1')
+
+      expect(emails()).toEqual(THE_EMAILS)
+      expect(receipt()?.html).toContain(bonusCards()[0].serial)
+      expect(bonusCards()).toHaveLength(1)
+      expect(world.giftCardSaleBranches).toEqual([{ serial: 'MW-000001', locationId: 2 }])
+      expect(order()).toMatchObject({ status: 'fulfilled' })
+    })
+  })
+
   describe('when the bonus card cannot be saved', () => {
     it('is not finished without its bonus, and gets exactly one from the next run', async () => {
       seed(shopOrder())
