@@ -255,7 +255,8 @@ describe('the last look before a day-old order expires, when the order could not
 
   it('still expires, on the same run, the other day-old orders nobody paid for', async () => {
     chargedGiftCardOrder(25 * HOUR)
-    addSecondOrder(26 * HOUR)
+    addSecondOrder(24 * HOUR + 30 * MINUTE)
+    // The oldest order is looked at first: MO-0004AB is the one that cannot be read.
     world.rowReadsAnswered = { orders: [false] }
 
     const cron = await runCron()
@@ -457,5 +458,33 @@ describe('the last look before a day-old order expires, when marking the order p
     expect(order().status).toBe('fulfilled')
     expect(cron.summary).toMatchObject({ paymentsRecovered: 1, expired: 0 })
     expect(world.giftCardSales).toHaveLength(1)
+  })
+})
+
+// The orders to close are named by id, in the request that asks which of them
+// reached Tilopay and in the one that closes them, and a request only takes so
+// many. A pile too large for one request would fail that read on every run,
+// and nothing would ever be closed.
+describe('the orders cron, with more day-old orders than one run closes', () => {
+  it('closes the hundred oldest, and the rest on the next run', async () => {
+    seedCardPurchase(1, created(25 * HOUR))
+    for (let n = 1; n <= 100; n++) {
+      world.tables.orders.push({
+        ...world.tables.orders[0], id: `d${n}`, order_number: `MO-D${n}`, status: 'draft', ...created(26 * HOUR + n * MINUTE),
+      })
+    }
+
+    const cron = await runCron()
+
+    expect(cron.summary).toMatchObject({ expired: 100 })
+    expect(order('o1').status).toBe('totals_verified')
+    expect(tilopay.asked).toEqual([])
+
+    tenMinutesLater()
+    const next = await runCron()
+
+    expect(next.summary).toMatchObject({ expired: 1, paymentsChecked: 1 })
+    expect(order('o1').status).toBe('expired')
+    expect(tilopay.asked).toEqual(['MO-0004AB'])
   })
 })

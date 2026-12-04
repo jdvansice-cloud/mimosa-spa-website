@@ -15,6 +15,15 @@ import { SITE_URL } from '@/lib/nav'
 export const maxDuration = 300
 
 /**
+ * How many day-old unpaid orders one run closes, oldest first. They are named
+ * by id in the request that asks which of them reached Tilopay and in the one
+ * that closes them, and a request only takes so many: a pile too large for
+ * one would fail that read on every run, and nothing would ever be closed.
+ * Whatever is left is closed by the next runs.
+ */
+const EXPIRE_PER_RUN = 100
+
+/**
  * GET /api/cron/orders — every 10 min. Finishes what the callback started
  * whenever a step died mid-flight, and expires abandoned drafts.
  *
@@ -99,6 +108,8 @@ export async function GET(request: NextRequest) {
     .select('id, order_number')
     .in('status', ['draft', 'totals_verified'])
     .lt('created_at', dayAgo)
+    .order('created_at')
+    .limit(EXPIRE_PER_RUN)
   // A list that was not answered is not "no order to look at": the update
   // below would then close every day-old order with no last look at Tilopay.
   // Nothing is expired on this run, and the next one reads the list again.
