@@ -85,6 +85,24 @@ export function priceTreatmentCard(
   }
 }
 
+/**
+ * Can this promotion be put on a treatment gift card today (YYYY-MM-DD in
+ * Panama)? The builder offers only these, so the "gift this promotion" link
+ * follows the same rule and never leads to a builder with nothing chosen.
+ */
+export function promotionGiftableToday(
+  p: { is_active: boolean; valid_from: string; valid_until: string; price: number | string | null; services: string[] | null },
+  todayIso: string
+): boolean {
+  return (
+    p.is_active &&
+    p.valid_from <= todayIso &&
+    todayIso <= p.valid_until &&
+    Math.round(Number(p.price ?? 0) * 100) > 0 &&
+    (p.services?.length ?? 0) > 0
+  )
+}
+
 /** A dollar figure in a title ("2 masajes por $99"). */
 const PRICE_IN_TITLE = /\$\s?\d/
 

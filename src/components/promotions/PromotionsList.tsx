@@ -6,6 +6,8 @@ import { Loader2 } from 'lucide-react'
 import { PromotionCard } from './PromotionCard'
 import { FEATURES, GIFT_SHOP_PATH } from '@/lib/nav'
 import type { Promotion } from '@/types'
+import { promotionGiftableToday } from '@/lib/giftshop/treatmentCard'
+import { panamaToday } from '@/lib/giftshop/treatmentOptions'
 
 export function PromotionsList() {
   const t = useTranslations('promotions')
@@ -56,6 +58,10 @@ export function PromotionsList() {
     )
   }
 
+  // The builder's own rule: a promotion not started yet (it is listed until it
+  // ends) gets no link to a builder that could not offer it.
+  const today = panamaToday()
+
   return (
     <div className="flex justify-center">
       <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-6 max-w-5xl">
@@ -64,7 +70,7 @@ export function PromotionsList() {
             key={promotion.id}
             promotion={promotion}
             defaultOpen
-            giftHref={canGift && promotion.price > 0 ? `${GIFT_SHOP_PATH}?regalar=${promotion.id}` : null}
+            giftHref={canGift && promotionGiftableToday(promotion, today) ? `${GIFT_SHOP_PATH}?regalar=${promotion.id}` : null}
           />
         ))}
       </div>

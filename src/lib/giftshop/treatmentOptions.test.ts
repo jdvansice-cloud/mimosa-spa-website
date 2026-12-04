@@ -22,6 +22,13 @@ describe('treatment card options', () => {
       row({ mindbody_service_id: 9, sort_order: 5 }),                          // the same massage at the other location
     ])).toEqual(['body:Masaje Relajante:7500', 'facial:Facial Hidratante:6500'])
   })
+  it('keeps the same one of two same-name rows whichever order they come in', () => {
+    const a = row({ mindbody_service_id: 7, price: 80 })
+    const b = row({ mindbody_service_id: 3, price: 75 })
+    const kept = (rows: TreatmentSettingsRow[]) => toTreatmentCardOptions(rows, [], '2026-12-03').treatments
+    expect(kept([a, b])).toEqual(kept([b, a]))
+    expect(kept([a, b])).toEqual([{ id: 3, name: 'Masaje Relajante', priceCents: 7500, durationMinutes: 60, group: 'body' }])
+  })
   it('offers add-ons even though the public menu hides them', () => {
     expect(names([row({ service_name: 'Aromaterapia', program_id: 8, price: 10, is_visible: false }),
                   row({ mindbody_service_id: 3, service_name: 'Exfoliación', program_id: 12, price: 15, is_visible: false, sort_order: 2 })]))

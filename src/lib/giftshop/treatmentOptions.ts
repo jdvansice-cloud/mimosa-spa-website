@@ -6,7 +6,7 @@
  */
 import type { SupabaseClient } from '@supabase/supabase-js'
 import { PROGRAM_IDS } from '@/lib/booking/constants'
-import type { PromotionOption, TreatmentCardOptions, TreatmentGroup, TreatmentOption } from './treatmentCard'
+import { promotionGiftableToday, type PromotionOption, type TreatmentCardOptions, type TreatmentGroup, type TreatmentOption } from './treatmentCard'
 
 export interface TreatmentSettingsRow {
   mindbody_service_id: number
@@ -52,7 +52,11 @@ export function toTreatmentCardOptions(
   const treatments: TreatmentOption[] = []
   const seen = new Set<string>()
   const sorted = [...rows].sort(
-    (a, b) => (a.sort_order ?? 0) - (b.sort_order ?? 0) || a.service_name.localeCompare(b.service_name)
+    (a, b) =>
+      (a.sort_order ?? 0) - (b.sort_order ?? 0) ||
+      a.service_name.localeCompare(b.service_name) ||
+      // Same name (the same treatment at both spas): the lowest id is kept, whatever the row order.
+      a.mindbody_service_id - b.mindbody_service_id
   )
   for (const r of sorted) {
     const priceCents = toCents(r.price)
@@ -67,7 +71,7 @@ export function toTreatmentCardOptions(
 
   const promotions: PromotionOption[] = [...promos]
     .sort((a, b) => (a.sort_order ?? 0) - (b.sort_order ?? 0))
-    .filter((p) => p.is_active && p.valid_from <= todayIso && todayIso <= p.valid_until && toCents(p.price) > 0 && (p.services?.length ?? 0) > 0)
+    .filter((p) => promotionGiftableToday(p, todayIso))
     .map((p) => ({ id: p.id, titleEs: p.title_es, titleEn: p.title_en, services: p.services ?? [], priceCents: toCents(p.price) }))
 
   return { treatments, promotions }

@@ -1,7 +1,7 @@
 import { describe, it, expect } from 'vitest'
 import { computeOrderTotals } from '@/lib/orders/totals'
 import {
-  priceTreatmentCard, treatmentCardName, setTreatmentQty, setPromotion, builderGroups, builderMessageKey, startingSelection, promotionIdFromSearch, shownPickMode,
+  priceTreatmentCard, treatmentCardName, setTreatmentQty, setPromotion, builderGroups, builderMessageKey, startingSelection, promotionIdFromSearch, shownPickMode, promotionGiftableToday,
   type TreatmentCardOptions,
 } from './treatmentCard'
 
@@ -125,5 +125,24 @@ describe('the builder screen', () => {
     expect(shownPickMode(true, null, false)).toBe('amount')
     expect(shownPickMode(false, 'treatments', true)).toBe('amount')
     expect(shownPickMode(false, null, true)).toBe('amount')
+  })
+})
+
+describe('promotionGiftableToday', () => {
+  const current = { is_active: true, valid_from: '2026-12-01', valid_until: '2026-12-24', price: 99, services: ['Masaje Relajante'] }
+  it('is true for a promotion running today, on its first and last day too', () => {
+    expect(promotionGiftableToday(current, '2026-12-04')).toBe(true)
+    expect(promotionGiftableToday(current, '2026-12-01')).toBe(true)
+    expect(promotionGiftableToday(current, '2026-12-24')).toBe(true)
+    expect(promotionGiftableToday({ ...current, price: '99.00' }, '2026-12-04')).toBe(true)
+  })
+  it('is false before it starts, after it ends, with no services, at no price, or switched off', () => {
+    expect(promotionGiftableToday(current, '2026-11-30')).toBe(false)
+    expect(promotionGiftableToday(current, '2026-12-25')).toBe(false)
+    expect(promotionGiftableToday({ ...current, services: [] }, '2026-12-04')).toBe(false)
+    expect(promotionGiftableToday({ ...current, services: null }, '2026-12-04')).toBe(false)
+    expect(promotionGiftableToday({ ...current, price: 0 }, '2026-12-04')).toBe(false)
+    expect(promotionGiftableToday({ ...current, price: null }, '2026-12-04')).toBe(false)
+    expect(promotionGiftableToday({ ...current, is_active: false }, '2026-12-04')).toBe(false)
   })
 })
