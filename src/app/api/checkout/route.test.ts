@@ -187,6 +187,11 @@ describe('POST /api/checkout and a treatment gift card', () => {
     const res = await payForTreatmentCard({ expectedTotalCents: 23005 })
     expect(res.status).toBe(409)
     expect((await res.json()).error).toBe('Gift card no disponible')
+    expect(state.cardAsks).toEqual([])
+    expect(state.paidWithoutCard).toEqual([])
+    expect(state.tables.orders).toEqual([])
+    expect(state.tables.order_items).toEqual([])
+    expect(state.tables.gift_cards ?? []).toEqual([])
   })
   it('stops, charges nothing and creates no order when the promotion ended while it sat in the bag', async () => {
     state.tables.promotions = [{ id: 'p1', title_es: 'Promo Navidad', title_en: null, services: ['Masaje Relajante'],
