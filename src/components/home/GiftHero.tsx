@@ -6,7 +6,7 @@ import type { ReactNode } from 'react'
 import { useTranslations, useLocale } from 'next-intl'
 import { Calendar, Gift } from 'lucide-react'
 import { HomeBookingButton } from '@/components/shared/HomeBookingButton'
-import { trackEvent } from '@/lib/analytics'
+import { reportHeroClick } from '@/lib/home/heroClick'
 import { GIFT_SHOP_PATH } from '@/lib/nav'
 import type { GiftSeason } from '@/lib/home/giftHero'
 
@@ -36,7 +36,7 @@ export function GiftHero({ season, treatments, image, rating }: GiftHeroProps) {
   const seasonLine = { dic8: t('season.dic8'), navidad: t('season.navidad'), feb14: t('season.feb14') }[season]
   const cardName = { dic8: t('cardName.dic8'), navidad: t('cardName.navidad'), feb14: t('cardName.feb14') }[season]
   const steps = [treatments ? t('step1Treatments') : t('step1Amount'), t('step2'), t('step3')]
-  const report = (button: 'gift' | 'book') => trackEvent('hero_click', { hero: 'gift', season, button })
+  const report = (button: 'gift' | 'book') => reportHeroClick(locale, { hero: 'gift', season, button })
 
   return (
     <>
@@ -46,11 +46,12 @@ export function GiftHero({ season, treatments, image, rating }: GiftHeroProps) {
 
         {/* The entrance is plain CSS: the words are in the page before any script
             runs, and a visitor who asks for reduced motion gets none. */}
-        <div className="relative z-10 container-spa w-full py-12 md:py-20 grid items-center gap-10 md:grid-cols-[minmax(0,1.4fr)_minmax(0,1fr)] text-white motion-safe:animate-slide-up">
-          <div className="text-center md:text-left">
-            {/* On a phone the line stands alone, smaller, so the date stays on one line. */}
-            <div className="flex items-center justify-center md:justify-start gap-4 mb-6">
-              <span className="hidden md:block w-10 h-px bg-gold" />
+        <div className="relative z-10 container-spa w-full py-12 md:py-20 grid items-center gap-10 lg:grid-cols-[minmax(0,1.4fr)_minmax(0,1fr)] text-white motion-safe:animate-slide-up">
+          <div className="text-center lg:text-left">
+            {/* Two columns only from 1024 px: narrower, the buttons' words broke onto two lines.
+                Stacked, the season line stands alone and smaller so its date stays on one line. */}
+            <div className="flex items-center justify-center lg:justify-start gap-4 mb-6">
+              <span className="hidden lg:block w-10 h-px bg-gold" />
               <span className="text-gold text-xs sm:text-sm tracking-[0.12em] sm:tracking-[0.2em] uppercase font-medium drop-shadow-lg text-balance">
                 {seasonLine}
               </span>
@@ -64,13 +65,13 @@ export function GiftHero({ season, treatments, image, rating }: GiftHeroProps) {
             </h1>
 
             <p
-              className="text-base md:text-xl text-white/90 mb-8 font-light max-w-xl mx-auto md:mx-0"
+              className="text-base md:text-xl text-white/90 mb-8 font-light max-w-xl mx-auto lg:mx-0"
               style={{ textShadow: '1px 1px 4px rgba(0,0,0,0.5)' }}
             >
               {treatments ? t('subtitleTreatments') : t('subtitleAmount')}
             </p>
 
-            <div className="flex flex-col sm:flex-row items-center justify-center md:justify-start gap-4">
+            <div className="flex flex-col sm:flex-row items-center justify-center lg:justify-start gap-4">
               <Link href={`/${locale}${GIFT_SHOP_PATH}`} className={giftButton} onClick={() => report('gift')}>
                 <Gift className="h-5 w-5 flex-shrink-0" />
                 {t('cta')}
@@ -81,12 +82,12 @@ export function GiftHero({ season, treatments, image, rating }: GiftHeroProps) {
               </HomeBookingButton>
             </div>
 
-            {rating && <div className="mt-6 flex justify-center md:justify-start">{rating}</div>}
+            {rating && <div className="mt-6 flex justify-center lg:justify-start">{rating}</div>}
           </div>
 
           {/* What the recipient gets, in the look of the card's own page. Decoration only.
               It lists treatments only where treatment cards are on sale. */}
-          <div aria-hidden className="mx-auto w-full max-w-[260px] md:max-w-xs md:rotate-2 rounded-2xl overflow-hidden bg-cream shadow-2xl">
+          <div aria-hidden className="mx-auto w-full max-w-[260px] lg:max-w-xs lg:rotate-2 rounded-2xl overflow-hidden bg-cream shadow-2xl">
             <div className="bg-dark text-cream text-center py-3">
               <p className="font-display text-xl leading-none">Mimosa</p>
               <p className="text-[10px] uppercase tracking-[0.3em] text-cream/70 mt-1.5">Spa Retreat</p>

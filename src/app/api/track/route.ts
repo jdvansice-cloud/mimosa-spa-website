@@ -1,33 +1,12 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { createClient } from '@supabase/supabase-js'
 import { PANAMA_TZ } from '@/lib/kpis/constants'
+import { ALLOWED_EVENTS } from '@/lib/track-events'
 
 // Public first-party analytics collector → web_events (Supabase).
 // Strict allowlist + size caps; always returns 204 so the client never retries.
 
 export const dynamic = 'force-dynamic'
-
-const ALLOWED_EVENTS = new Set([
-  'page_view',
-  'booking_start',
-  'booking_step_auth',
-  'booking_step_location',
-  'booking_step_services',
-  'booking_step_addons',
-  'booking_step_staff',
-  'booking_step_datetime',
-  'booking_step_confirm',
-  'booking_completed',
-  'whatsapp_click',
-  'lead_submit',
-  'giftshop_view',
-  'giftshop_checkout',
-  'giftshop_paid',
-  'giftshop_add_to_bag',
-  'bag_open',
-  'checkout_start',
-  'checkout_paid',
-])
 
 const str = (v: unknown, max: number): string | null =>
   typeof v === 'string' && v.length > 0 ? v.slice(0, max) : null

@@ -6,7 +6,7 @@ import { Calendar, ChevronDown } from 'lucide-react'
 import { motion } from 'framer-motion'
 import { Button } from '@/components/ui'
 import { HomeBookingButton } from '@/components/shared/HomeBookingButton'
-import { trackEvent } from '@/lib/analytics'
+import { reportHeroClick } from '@/lib/home/heroClick'
 
 // Button styles for HomeBookingButton (matches Button component's lg primary variant)
 const bookingButtonStyles = "inline-flex items-center justify-center font-semibold rounded-lg transition-all duration-200 focus:outline-none focus:ring-2 focus:ring-offset-2 bg-gold text-dark hover:bg-gold-600 active:bg-gold-700 focus:ring-gold-500 shadow-sm hover:shadow-md px-8 py-4 text-lg gap-2.5 w-full sm:w-auto"
@@ -84,14 +84,14 @@ export function HeroSection({ heroImage }: HeroSectionProps) {
             <HomeBookingButton
               locale={locale}
               className={bookingButtonStyles}
-              onClick={() => trackEvent('hero_click', { hero: 'booking', button: 'book' })}
+              onClick={() => reportHeroClick(locale, { hero: 'booking', button: 'book' })}
             >
               <Calendar className="h-5 w-5 flex-shrink-0" />
               {t('cta')}
             </HomeBookingButton>
             <Link
               href={`/${locale}/menu`}
-              onClick={() => trackEvent('hero_click', { hero: 'booking', button: 'menu' })}
+              onClick={() => reportHeroClick(locale, { hero: 'booking', button: 'menu' })}
             >
               <Button
                 variant="outline"
