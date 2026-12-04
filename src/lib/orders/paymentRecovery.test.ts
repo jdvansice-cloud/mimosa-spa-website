@@ -206,6 +206,40 @@ describe('recoverOrderPayment — an order from the bag', () => {
   })
 })
 
+/** A database that does not answer its next read of this table, and answers every read after it. */
+const notAnswering = (tables: FakeTables, table: string) => {
+  let left = 1
+  return fakeSupabase(tables, { readFails: (asked) => asked === table && left-- > 0 })
+}
+
+// "Skipped" is the answer for an order the database described as not waiting
+// for a card payment. An order it did not answer for is not that: nothing is
+// known about it, and on the last look before it expires "skipped" let it
+// expire with Tilopay never asked.
+describe('recoverOrderPayment — an order the database did not answer for', () => {
+  it('does not take an order whose row was not answered for one that is not waiting for a payment', async () => {
+    const tables = bagTables()
+    const { svc, calls } = services(tables)
+
+    await expect(recoverOrderPayment(notAnswering(tables, 'orders'), 'o1', svc)).rejects.toThrow(
+      'order o1 could not be read: the database did not answer'
+    )
+
+    expect(calls.consult).toEqual([])
+    expect(tables.orders[0].status).toBe('totals_verified')
+  })
+
+  it('finishes the order when it is asked about again', async () => {
+    const tables = bagTables()
+    const db = notAnswering(tables, 'orders')
+    const { svc } = services(tables)
+    await recoverOrderPayment(db, 'o1', svc).catch(() => {})
+
+    expect(await recoverOrderPayment(db, 'o1', svc)).toMatchObject({ result: 'completed' })
+    expect(tables.orders[0].status).toBe('fulfilled')
+  })
+})
+
 const gcTables = (over: Record<string, unknown> = {}): FakeTables => ({
   gc_orders: [{
     id: 'g1', order_number: 'GC261202-AB12CD', status: 'pending', total_cents: 5000,

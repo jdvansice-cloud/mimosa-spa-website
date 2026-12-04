@@ -50,9 +50,15 @@ export interface RecoveryOptions {
   hint?: MethodHint
 }
 
-/** Narrow loader: the pipeline's loadOrder, without importing the pipeline (and Mindbody with it). */
+/**
+ * Narrow loader: the pipeline's loadOrder, without importing the pipeline (and Mindbody with it).
+ * null is "the database says there is no such order". An order it did not
+ * answer for is not that, and throws.
+ */
 async function loadForRecovery(supabase: SupabaseClient, orderId: string): Promise<LoadedOrder | null> {
-  const { data: order } = await supabase.from('orders').select('*').eq('id', orderId).single()
+  // maybeSingle, not single: "no such order" is then an answer with no row and no error.
+  const { data: order, error } = await supabase.from('orders').select('*').eq('id', orderId).maybeSingle()
+  if (error) throw new Error(`order ${orderId} could not be read: ${error.message}`)
   if (!order) return null
   const { data: items } = await supabase.from('order_items').select('*').eq('order_id', orderId).order('sort_order')
   const { data: payments } = await supabase.from('order_payments').select('*').eq('order_id', orderId)
@@ -66,6 +72,11 @@ async function loadForRecovery(supabase: SupabaseClient, orderId: string): Promi
 /**
  * Ask Tilopay about one bag order and act on the answer. Skips (without a
  * call to Tilopay) anything that is not waiting for a card payment.
+ *
+ * Throws when the order could not be read: "skipped" is an answer about an
+ * order the database described, and on the last look before an order expires
+ * it lets the order expire. The caller stops there with the order as it was,
+ * and the next cron run asks again.
  */
 export async function recoverOrderPayment(
   supabase: SupabaseClient,
