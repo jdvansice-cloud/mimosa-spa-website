@@ -124,36 +124,40 @@ export interface LoadedOrder {
 }
 
 /**
- * The order with its items and its payments, or null when there is no such
- * order.
+ * The order with its items and its payments, or null when the database
+ * answers that there is no such order.
  *
- * Throws when the database did not answer for its items or its payments.
- * Supabase answers `{ data, error }` instead of throwing, and a read that was
- * not answered is not an empty answer: an order taken to have no items is one
- * with nothing to book, a card that was charged at once and no gift card to
- * issue; one taken to have no payments has no hold to capture or release, no
- * gift card that paid part of it and no payment method. Every caller stops
- * there with the order as it was, and whatever runs it next (the buyer's page
- * loaded again, the orders cron, the button pressed again) reads it afresh.
+ * Throws when the database did not answer for the order, its items or its
+ * payments. Supabase answers `{ data, error }` instead of throwing, and a read
+ * that was not answered is not an empty answer: an order taken to have no
+ * items is one with nothing to book, a card that was charged at once and no
+ * gift card to issue; one taken to have no payments has no hold to capture or
+ * release, no gift card that paid part of it and no payment method; and a real
+ * order is not one that does not exist. Every caller stops there with the
+ * order as it was, and whatever runs it next (the buyer's page loaded again,
+ * the orders cron, the button pressed again) reads it afresh.
  */
 export async function loadOrder(
   supabase: SupabaseClient,
   orderId: string
 ): Promise<LoadedOrder | null> {
   // The three reads do not depend on each other: asked together, one wait.
-  const [{ data: order }, items, payments] = await Promise.all([
-    supabase.from('orders').select('*').eq('id', orderId).single(),
+  // maybeSingle, not single: "no such order" is then an answer with no row and
+  // no error, which an error can be told from.
+  const [order, items, payments] = await Promise.all([
+    supabase.from('orders').select('*').eq('id', orderId).maybeSingle(),
     supabase.from('order_items').select('*').eq('order_id', orderId).order('sort_order'),
     supabase.from('order_payments').select('*').eq('order_id', orderId),
   ])
+  if (order.error) throw orderNotRead(orderId, null, order.error)
   if (items.error) throw orderNotRead(orderId, 'items', items.error)
   if (payments.error) throw orderNotRead(orderId, 'payments', payments.error)
-  if (!order) return null
-  return { order, items: items.data ?? [], payments: payments.data ?? [] }
+  if (!order.data) return null
+  return { order: order.data, items: items.data ?? [], payments: payments.data ?? [] }
 }
 
-const orderNotRead = (orderId: string, part: string, error: { message: string }) =>
-  new Error(`order ${orderId} could not be read (its ${part}): ${error.message}`)
+const orderNotRead = (orderId: string, part: 'items' | 'payments' | null, error: { message: string }) =>
+  new Error(`order ${orderId} could not be read${part ? ` (its ${part})` : ''}: ${error.message}`)
 
 const nowIso = () => new Date().toISOString()
 

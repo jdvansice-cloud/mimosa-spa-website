@@ -419,3 +419,26 @@ describe('a paid order whose payments the database did not answer for', () => {
 
   theBuyerLoadsThePageAgain('order_payments')
 })
+
+describe('a paid order the database did not answer for at all', () => {
+  it('is not taken for an order that does not exist', async () => {
+    authorizedTreatment()
+    notAnswered('orders')
+
+    const outcome = await run()
+
+    expect(outcome).not.toEqual({ ok: false, reason: 'not_found' })
+    expect(world.calls).toEqual([])
+    expect(String(outcome)).toMatch(NOT_READ)
+  })
+
+  it('is still "not found" when the database answers that there is no such order', async () => {
+    authorizedTreatment()
+
+    expect(await runPaidOrderPipeline('no-such-order', 'https://mimosa.example')).toEqual({ ok: false, reason: 'not_found' })
+
+    expect(world.calls).toEqual([])
+  })
+
+  readRightAfterTheBooking('orders')
+})
