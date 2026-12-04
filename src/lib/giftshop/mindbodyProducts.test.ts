@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest'
-import { toMbGiftCardProduct, shopValuesFromProduct, divergenceFromProduct, defaultSoldOn, soldOnOf, openValueProducts, treatmentsCardSetting } from './mindbodyProducts'
+import { toMbGiftCardProduct, shopValuesFromProduct, divergenceFromProduct, defaultSoldOn, soldOnOf, openValueProducts, treatmentsCardSetting, treatmentsCardChanged } from './mindbodyProducts'
 
 const regalo = toMbGiftCardProduct({ Id: 11258, Description: 'Gift Card Regalo 20% - 100', CardValue: 120, SalePrice: 100 })
 
@@ -51,6 +51,16 @@ describe('the Mindbody card treatment gift cards are sold as', () => {
   const fixed = { id: 11252, name: 'Gift Card $50', valueCents: 5000, priceCents: 5000 }
   const donated = { id: 10161, name: 'Certificados Donacion Bingos $50', valueCents: 5000, priceCents: 0 }
 
+  it('tells a changed treatments choice from the one already stored', () => {
+    expect(treatmentsCardChanged(10121, 10121)).toBe(false)
+    expect(treatmentsCardChanged('10121', 10121)).toBe(false)
+    expect(treatmentsCardChanged('', null)).toBe(false)
+    expect(treatmentsCardChanged(null, undefined)).toBe(false)
+    expect(treatmentsCardChanged(10122, 10121)).toBe(true)
+    expect(treatmentsCardChanged('', 10121)).toBe(true)
+    expect(treatmentsCardChanged(null, 10121)).toBe(true)
+    expect(treatmentsCardChanged(10121, null)).toBe(true)
+  })
   it('lists only the cards with no fixed value', () => {
     expect(openValueProducts([open, fixed, donated])).toEqual([open])
   })

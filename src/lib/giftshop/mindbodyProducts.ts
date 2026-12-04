@@ -89,6 +89,16 @@ export function openValueProducts(products: MbGiftCardProduct[]): MbGiftCardProd
 }
 
 /**
+ * Is the treatments-card value a save carries a different choice from the one
+ * stored? A choice is checked with Mindbody when it is made, not on every save
+ * of the other settings, so an unchanged one is neither checked nor written.
+ */
+export function treatmentsCardChanged(incoming: unknown, stored: unknown): boolean {
+  const read = (v: unknown) => (v == null || v === '' ? null : Number(v))
+  return read(incoming) !== read(stored)
+}
+
+/**
  * What to store for the treatments-card setting, or why not. `products` is
  * null when Mindbody did not answer: a choice is not saved unconfirmed, but
  * clearing it never needs Mindbody.

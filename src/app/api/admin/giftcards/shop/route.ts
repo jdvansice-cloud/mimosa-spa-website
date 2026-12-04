@@ -9,6 +9,7 @@ import {
   divergenceFromProduct,
   defaultSoldOn,
   treatmentsCardSetting,
+  treatmentsCardChanged,
   type MbGiftCardProduct,
 } from '@/lib/giftshop/mindbodyProducts'
 import { validityMonthsOf } from '@/lib/giftshop/validity'
@@ -123,14 +124,21 @@ export async function PUT(request: NextRequest) {
   if (body.settings) {
     const s = body.settings
     // Only a page that loaded the column sends the key; without it the update
-    // is the same as before and Mindbody is not called.
+    // is the same as before, nothing extra is read and Mindbody is not called.
+    // The page sends the whole settings object on every save, so the choice is
+    // checked only when it differs from the stored one: switching the shop off
+    // must not depend on Mindbody being up or on the stored card still fitting.
+    // The stored row is read with '*' because the column may not exist yet.
     let treatmentsCard: { treatments_mindbody_giftcard_id?: number | null } = {}
     if ('treatments_mindbody_giftcard_id' in s) {
       const raw = s.treatments_mindbody_giftcard_id
-      const empty = raw == null || raw === ''
-      const checked = treatmentsCardSetting(raw, empty ? [] : await loadMindbodyGiftCards())
-      if (!checked.ok) return NextResponse.json({ error: checked.error }, { status: checked.status })
-      treatmentsCard = { treatments_mindbody_giftcard_id: checked.value }
+      const { data: stored } = await supabase.from('gc_shop_settings').select('*').eq('id', 1).single()
+      if (treatmentsCardChanged(raw, stored?.treatments_mindbody_giftcard_id)) {
+        const empty = raw == null || raw === ''
+        const checked = treatmentsCardSetting(raw, empty ? [] : await loadMindbodyGiftCards())
+        if (!checked.ok) return NextResponse.json({ error: checked.error }, { status: checked.status })
+        treatmentsCard = { treatments_mindbody_giftcard_id: checked.value }
+      }
     }
     const { error } = await supabase
       .from('gc_shop_settings')
