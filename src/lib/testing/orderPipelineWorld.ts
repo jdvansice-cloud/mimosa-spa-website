@@ -45,6 +45,8 @@ export const world = {
   emptyPaymentMethodAnswers: 0,
   /** Gift card serials handed out so far. */
   serials: 0,
+  /** The branch each gift card sale was posted at in Mindbody, by the card's number. */
+  giftCardSaleBranches: [] as Array<{ serial: string | undefined; locationId: number | undefined }>,
   /** Tables whose next read the database does not answer, one read per entry. */
   failedReads: [] as string[],
   /** Every gift card Mindbody was asked to sell, with the amount paid for it. */
@@ -80,6 +82,7 @@ export function resetWorld(): void {
   world.clientSearchFailures = 0
   world.emptyPaymentMethodAnswers = 0
   world.serials = 0
+  world.giftCardSaleBranches = []
   world.failedReads = []
   world.giftCardSales = []
   world.giftCardSaleValue = undefined
@@ -155,12 +158,14 @@ export const mindbodyModule = {
   purchaseGiftCard: async (sale: {
     giftCardId: number
     barcodeId?: string
+    locationId?: number
     purchaserClientId: string | number
     recipientEmail?: string
     giftMessage?: string
     paymentInfo: { Metadata?: Record<string, unknown> }
   }) => {
     world.calls.push(`mindbody:giftcard-sale ${sale.barcodeId} to client ${sale.purchaserClientId}`)
+    world.giftCardSaleBranches.push({ serial: sale.barcodeId, locationId: sale.locationId })
     const amount = sale.paymentInfo.Metadata?.Amount as number
     world.giftCardSales.push({
       giftCardId: sale.giftCardId, amount, barcodeId: sale.barcodeId,

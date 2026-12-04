@@ -1,5 +1,5 @@
 import crypto from 'crypto'
-import { giftshopAdminClient, getShopSettings } from './data'
+import { giftshopAdminClient, getShopSettings, requireShopSettings } from './data'
 import { sendEmail, isEmailConfigured } from '@/lib/email/resend'
 import { recipientGiftEmail } from '@/lib/email/templates/giftcard'
 import { orderReceiptEmail } from '@/lib/email/templates/orderReceipt'
@@ -203,7 +203,6 @@ export async function fulfillOrder(
   lookups: PurchaseLookups = purchaseLookups()
 ): Promise<void> {
   const supabase = giftshopAdminClient()
-  const settings = await getShopSettings()
   // Where this card's time goes, logged once it is issued.
   const timer = stepTimer()
 
@@ -215,16 +214,21 @@ export async function fulfillOrder(
   if (error || !order) throw new Error(`Order not found: ${orderId}`)
   if (order.status !== 'paid' && order.status !== 'fulfilled') return
 
-  // A gift card bought alongside a booking registers at the spa delivering the
-  // service (carried on the order); a gift-card-only sale has no location the
-  // customer picked, so it falls back to the shop's configured branch.
-  const locationId: number =
-    order.mindbody_location_id ?? settings.default_mindbody_location_id
-
   let giftCardId: string | null = order.gift_card_id
 
   // --- Step 1: mint serial + gift_cards row (skip if already done) ---------
   if (!giftCardId) giftCardId = await timer.step('card', async () => {
+    // The serial series and the branch come from the shop settings, and a card
+    // cannot be re-issued: when they cannot be read, nothing is issued (not on
+    // the defaults, which are the legacy series and branch 1). The order stays
+    // paid and the cron runs it again.
+    const settings = await requireShopSettings()
+    // A gift card bought alongside a booking registers at the spa delivering the
+    // service (carried on the order); a gift-card-only sale has no location the
+    // customer picked, so it falls back to the shop's configured branch.
+    const locationId: number =
+      order.mindbody_location_id ?? settings.default_mindbody_location_id
+
     // Mint from the admin-managed sequence when one is configured (so the
     // online channel has its own prefix and counter, visible in
     // /admin/giftcards/config); otherwise fall back to the legacy MW- series.
@@ -343,13 +347,9 @@ async function registerInMindbody(
   timer: StepTimer
 ) {
   const supabase = giftshopAdminClient()
-  const settings = await getShopSettings()
 
   const { data: order } = await supabase.from('gc_orders').select('*').eq('id', orderId).single()
   if (!order) return
-
-  const locationId: number =
-    order.mindbody_location_id ?? settings.default_mindbody_location_id
 
   // A treatment card is sold as the open-value card the shop settings name,
   // with no layout, read fresh (checkout read it fresh to sell the card). It
@@ -396,6 +396,12 @@ async function registerInMindbody(
   }
 
   try {
+    // An order that names no branch is sold at the shop's. When the settings
+    // cannot be read there is no sale (not one at branch 1): the throw lands in
+    // the catch below like any other failed attempt, and the cron retries it.
+    const locationId: number =
+      order.mindbody_location_id ?? (await requireShopSettings()).default_mindbody_location_id
+
     // Find-or-create the buyer as a Mindbody client: once per purchase.
     const clientId = await timer.step('client lookup', () =>
       lookups.buyerClientId({ email: order.buyer_email, name: order.buyer_name, phone: order.buyer_phone })
@@ -548,7 +554,6 @@ export async function deliverOrder(
   opts: { receiptOnly?: boolean; forceReceipt?: boolean } = {}
 ): Promise<void> {
   const supabase = giftshopAdminClient()
-  const settings = await getShopSettings()
 
   const { data: order } = await supabase.from('gc_orders').select('*').eq('id', orderId).single()
   if (!order || !order.gift_card_id) return
@@ -570,6 +575,14 @@ export async function deliverOrder(
 
   const bagChild = isBagChildOrderNumber(order.order_number)
   const plan = deliveryPlan(order, { ...opts, orderLevelReceipt: bagChild })
+
+  // The staff notice goes out with the buyer's receipt, once, to an address kept
+  // in the shop settings. A pass that owes the receipt therefore sends nothing
+  // when they cannot be read (the throw is before the first email), and the
+  // next pass sends it all. A pass that owes no receipt only asks whether
+  // WhatsApp delivery is on: "off" is a safe answer there, the cron's WhatsApp
+  // pass sends that copy later.
+  const settings = plan.sendReceipt ? await requireShopSettings() : await getShopSettings()
 
   if (plan.sendGift && isEmailConfigured()) {
     // Recipient email — ALWAYS when we have an address, even if the buyer

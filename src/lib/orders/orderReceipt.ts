@@ -5,7 +5,7 @@
 import type { SupabaseClient } from '@supabase/supabase-js'
 import type { LoadedOrder } from './pipeline'
 import { sendEmail, isEmailConfigured } from '@/lib/email/resend'
-import { getShopSettings } from '@/lib/giftshop/data'
+import { requireShopSettings } from '@/lib/giftshop/data'
 import {
   orderReceiptEmail,
   type OrderReceiptData,
@@ -284,7 +284,8 @@ export type OrderReceiptOutcome =
  * Send the purchase receipt of a bag order to its buyer, once. "Sent" is
  * stamped on the order's gift-card rows (gc_orders.receipt_sent_at), so a
  * re-run — callback replay, cron resume — never sends it twice. Not ready
- * until every card of the order exists; the orders cron retries after that.
+ * until every card of the order exists, nor while the shop settings (the staff
+ * notice's address) cannot be read; the orders cron retries after that.
  */
 export async function sendOrderReceipt(
   supabase: SupabaseClient,
@@ -313,6 +314,16 @@ export async function sendOrderReceipt(
   if (!opts.force && children.every(c => !!c.receipt_sent_at)) {
     return { sent: false, reason: 'already_sent' }
   }
+
+  // The staff notice goes out with the receipt, once, to an address kept in the
+  // shop settings. When they cannot be read nothing is sent and nothing is
+  // marked (the defaults have no address, and the notice would never follow):
+  // the orders cron sends both on its next run.
+  const settings = await requireShopSettings().catch((e: unknown) => {
+    console.error('order receipt: held for', order.order_number, '-', e instanceof Error ? e.message : e)
+    return null
+  })
+  if (!settings) return { sent: false, reason: 'not_ready' }
 
   const cardIds = children.map(c => c.gift_card_id).filter((x): x is string => !!x)
   const { data: cardRows } = await supabase
@@ -354,7 +365,6 @@ export async function sendOrderReceipt(
   }
 
   // Internal notice: one per purchase, listing every card.
-  const settings = await getShopSettings()
   if (settings.notify_email) {
     const list = children
       .map(c => esc(noticeCardLine(c, cards.get(c.gift_card_id ?? ''))))

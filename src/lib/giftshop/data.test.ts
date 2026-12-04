@@ -49,7 +49,7 @@ vi.mock('@supabase/supabase-js', async () => {
 vi.mock('next/cache', async () => (await import('@/lib/testing/keptDataCache')).nextCacheModule)
 
 import { forgetKeptAnswers } from '@/lib/testing/keptDataCache'
-import { getActiveCatalog, getShopSettings } from './data'
+import { getActiveCatalog, getShopSettings, requireShopSettings } from './data'
 
 const settingsRow = () => ({
   id: 1,
@@ -176,6 +176,36 @@ describe('getShopSettings', () => {
     expect(second.notify_email).toBe('recepcion@example.com')
     expect(db.reads).toEqual(['gc_shop_settings'])
     expect(logged).not.toHaveBeenCalled()
+  })
+})
+
+// For work that must not go ahead on the defaults (issuing a card): no fallback.
+describe('requireShopSettings', () => {
+  it.each(failedReads)('rejects when %s, and reads the saved settings on the next call', async (_why, { fail, recover }) => {
+    fail()
+    await expect(requireShopSettings()).rejects.toThrow()
+
+    recover()
+    expect(await requireShopSettings()).toMatchObject({
+      shop_enabled: true,
+      serial_config_id: 'cfg-online',
+      default_mindbody_location_id: 2,
+      notify_email: 'recepcion@example.com',
+    })
+  })
+
+  it('says what the database answered', async () => {
+    db.down = true
+
+    await expect(requireShopSettings()).rejects.toThrow('the database did not answer')
+  })
+
+  it('shares the kept answer with getShopSettings: one read serves both', async () => {
+    const lenient = await getShopSettings()
+    const strict = await requireShopSettings()
+
+    expect(strict).toEqual(lenient)
+    expect(db.reads).toEqual(['gc_shop_settings'])
   })
 })
 

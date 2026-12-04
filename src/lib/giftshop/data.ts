@@ -85,7 +85,26 @@ const readShopSettings = unstable_cache(
   { tags: [GIFTSHOP_TAG], revalidate: 600 }
 )
 
-/** The shop's settings; the closed-shop defaults, for this call only, when they could not be read. */
+/**
+ * The shop's saved settings, or a throw when they could not be read. For work
+ * that must not go ahead on the defaults because it cannot be taken back:
+ * issuing a card (serial series, branch), selling it in Mindbody (branch),
+ * sending the receipt (the staff notice goes with it, once). The caller's own
+ * retry, in the end the cron, runs it again.
+ */
+export async function requireShopSettings(): Promise<GcShopSettings> {
+  try {
+    return await readShopSettings()
+  } catch (e) {
+    throw new Error(`shop settings could not be read: ${e instanceof Error ? e.message : String(e)}`)
+  }
+}
+
+/**
+ * The shop's settings; the closed-shop defaults, for this call only, when they
+ * could not be read. For questions where "closed" is a safe answer (is the shop
+ * open, is WhatsApp delivery on); see requireShopSettings for the rest.
+ */
 export async function getShopSettings(): Promise<GcShopSettings> {
   try {
     return await readShopSettings()

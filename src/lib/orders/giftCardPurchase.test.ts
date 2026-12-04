@@ -26,7 +26,9 @@ vi.mock('next/server', async (original) => ({
   },
 }))
 
-import { runPaidOrderPipeline } from './pipeline'
+import { createClient } from '@supabase/supabase-js'
+import { loadOrder, runPaidOrderPipeline } from './pipeline'
+import { sendOrderReceipt } from './orderReceipt'
 import { GET as checkoutCallback } from '@/app/api/checkout/callback/route'
 
 const run = () => runPaidOrderPipeline('o1', 'https://mimosa.example')
@@ -319,5 +321,46 @@ describe('the buyer of a massage and a gift card coming back from the payment pa
       'purchase to ventas@mimosa.example',
     ])
     expect(order().status).toBe('fulfilled')
+  })
+})
+
+// The staff notice goes out with the receipt, once, to an address kept in the
+// shop settings. A receipt sent while they cannot be read would be marked as
+// sent with no notice ever following it.
+describe('the receipt of a purchase whose cards are issued, when the shop settings cannot be read', () => {
+  // The cards exist and the receipt has not gone out: what the cron finds owed.
+  const owedAReceipt = async () => {
+    seedPaidCardPurchase(2)
+    await run()
+    for (const card of cards()) card.receipt_sent_at = null
+    world.emails = []
+  }
+  const sendReceipt = async () => {
+    const supabase = createClient('https://db.example', 'key')
+    return sendOrderReceipt(supabase, (await loadOrder(supabase, 'o1'))!)
+  }
+
+  beforeEach(() => {
+    vi.spyOn(console, 'error').mockImplementation(() => {})
+  })
+
+  it('is held: nothing is sent and no card is marked, so the cron tries again', async () => {
+    await owedAReceipt()
+    world.failedReads = ['gc_shop_settings']
+
+    expect(await sendReceipt()).toEqual({ sent: false, reason: 'not_ready' })
+
+    expect(world.emails).toEqual([])
+    expect(cards().map((c) => c.receipt_sent_at)).toEqual([null, null])
+  })
+
+  it('goes out with its staff notice on the next try', async () => {
+    await owedAReceipt()
+    world.failedReads = ['gc_shop_settings']
+    await sendReceipt()
+
+    expect(await sendReceipt()).toEqual({ sent: true })
+
+    expect(emails()).toEqual(['purchase to ana@example.com', 'purchase to ventas@mimosa.example'])
   })
 })
