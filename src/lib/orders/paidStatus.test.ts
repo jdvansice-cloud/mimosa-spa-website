@@ -1,7 +1,7 @@
 import { describe, it, expect } from 'vitest'
 import {
   attentionFilter, canRetryOrder, captureUnconfirmed, currentFailure, failureIsOver, holdNotReleased, isPaymentClaimed, needsAttention,
-  posRefundPending,
+  posRefundPending, refundQuestion,
 } from './paidStatus'
 import { attentionFilterFor } from './attentionQuery'
 import { fakeSupabase } from '@/lib/testing/fakeSupabase'
@@ -290,5 +290,30 @@ describe('a card issued in Mindbody for another value', () => {
     expect(attentionFilter(['o1'], ['o9'])).toContain('id.in.(o1,o9)')
     expect(attentionFilter([], [])).toBe(attentionFilter([]))
     expect(attentionFilter([], [])).not.toContain('id.in.')
+  })
+})
+
+describe('refundQuestion', () => {
+  const money = (c: number) => `$${(c / 100).toFixed(2)}`
+  const reminder = '\n\nLuego debes anular la venta en Mindbody y emitir la nota de crédito.'
+  const order = (over: Record<string, unknown> = {}) => ({
+    order_number: 'MO-000123', buyer_name: 'Ana Prueba', buyer_email: 'ana@example.com', total_cents: 15000,
+    payments: [{ kind: 'gift_card', amount_cents: 2160 }, { kind: 'tilopay', amount_cents: 12840 }],
+    ...over,
+  })
+  it('names the amount charged to the card, the buyer and the order', () => {
+    expect(refundQuestion(order(), money)).toBe(`¿Reembolsar $128.40 a Ana Prueba (MO-000123)?${reminder}`)
+  })
+  it('names the buyer by email when there is no name', () => {
+    expect(refundQuestion(order({ buyer_name: null }), money)).toBe(`¿Reembolsar $128.40 a ana@example.com (MO-000123)?${reminder}`)
+    expect(refundQuestion(order({ buyer_name: '  ' }), money)).toBe(`¿Reembolsar $128.40 a ana@example.com (MO-000123)?${reminder}`)
+  })
+  it('names only the order when there is neither name nor email', () => {
+    expect(refundQuestion(order({ buyer_name: null, buyer_email: null }), money)).toBe(`¿Reembolsar $128.40 del pedido MO-000123?${reminder}`)
+  })
+  it('leaves the amount out when the order holds no card payment', () => {
+    expect(refundQuestion(order({ payments: [] }), money)).toBe(`¿Reembolsar el pago de Ana Prueba (MO-000123)?${reminder}`)
+    expect(refundQuestion(order({ payments: [], buyer_name: null, buyer_email: null }), money))
+      .toBe(`¿Reembolsar el pago del pedido MO-000123?${reminder}`)
   })
 })

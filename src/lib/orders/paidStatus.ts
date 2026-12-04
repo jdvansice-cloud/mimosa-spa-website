@@ -173,6 +173,31 @@ export function hasChargeToRefund(o: AttentionOrder): boolean {
   return isOneOf(CHARGED, o.status) && !!row && !MONEY_GONE.includes(row.status)
 }
 
+/**
+ * The question staff answer before a refund. It names the order, the buyer
+ * (name, else email) and the amount the refund sends back, which is the card
+ * payment's amount, not the order total (part may have been paid another
+ * way), so a click on the wrong row is caught. `money` is the list's own
+ * formatter. Without a card payment the amount is left out.
+ */
+export function refundQuestion(
+  o: {
+    order_number: string
+    buyer_name: string | null
+    buyer_email: string | null
+    payments?: ReadonlyArray<{ kind: string; amount_cents: number }> | null
+  },
+  money: (cents: number) => string
+): string {
+  const card = (o.payments ?? []).find((p) => p.kind === 'tilopay')
+  const person = o.buyer_name?.trim() || o.buyer_email?.trim() || null
+  const what = card ? money(card.amount_cents) : 'el pago'
+  const first = person
+    ? `¿Reembolsar ${what} ${card ? 'a' : 'de'} ${person} (${o.order_number})?`
+    : `¿Reembolsar ${what} del pedido ${o.order_number}?`
+  return `${first}\n\nLuego debes anular la venta en Mindbody y emitir la nota de crédito.`
+}
+
 /** Paid, and the paid-order pipeline has something left to do for it. */
 function hasPipelineWorkLeft(o: OrderState): boolean {
   if (isOneOf(IN_FLIGHT, o.status)) return true

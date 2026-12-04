@@ -6,7 +6,7 @@ import { AdminPage } from '@/components/admin/AdminPage'
 import { AdminTable, CardField, StatusPill, type AdminColumn } from '@/components/admin/AdminTable'
 import {
   VALUE_MISMATCH_PREFIX, canRetryOrder, captureUnconfirmed, cardValueMismatch, currentFailure, failureIsOver, holdNotReleased,
-  needsAttention, posRefundPending,
+  needsAttention, posRefundPending, refundQuestion,
 } from '@/lib/orders/paidStatus'
 import type { AdminCardSummary } from '@/lib/orders/giftCardItems'
 
@@ -125,9 +125,13 @@ export default function AdminPedidosPage() {
   useEffect(() => { load() }, [load])
 
   const act = async (id: string, action: string) => {
+    const row = orders.find(o => o.id === id)
     const confirmMsg: Record<string, string> = {
       void: '¿Anular la autorización? El cliente no queda cobrado.',
-      refund: '¿Reembolsar el pago? Luego debes anular la venta en Mindbody y emitir la nota de crédito.',
+      // Names the order, the buyer and the amount, so a click on the wrong row is caught.
+      refund: row
+        ? refundQuestion(row, money)
+        : '¿Reembolsar el pago? Luego debes anular la venta en Mindbody y emitir la nota de crédito.',
       card_value_checked: '¿Ya corregiste el valor de la tarjeta en Mindbody?',
       hold_released: '¿Confirmas que la retención ya no aparece en Tilopay? El pedido dejará de contar como pendiente.',
       charge_confirmed:
