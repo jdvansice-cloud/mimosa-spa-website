@@ -17,6 +17,7 @@ import {
   type CustomPaymentMethod,
 } from '@/lib/booking/mindbody'
 import { stepTimer, type StepTimer } from '@/lib/timing'
+import { readTreatmentsCardId } from '@/lib/giftshop/treatmentOptions'
 import { sendTemplateMessage, isWatiConfigured } from '@/lib/booking/wati'
 import { SITE_URL } from '@/lib/nav'
 
@@ -351,21 +352,28 @@ async function registerInMindbody(
     order.mindbody_location_id ?? settings.default_mindbody_location_id
 
   // A treatment card is sold as the open-value card the shop settings name,
-  // with no layout. Without one it stays app-native, like an unmapped card.
+  // with no layout, read fresh (checkout read it fresh to sell the card). It
+  // was paid for, so without a card it must not end quietly: it is recorded
+  // as a failed sale, which the cron retries and staff can retry, once the
+  // owner fills the setting in.
   let item: { mindbody_giftcard_id: number | string | null; mindbody_layout_id: number | string | null } | null
   if (order.item_kind === 'treatments') {
-    const treatmentsCardId = settings.treatments_mindbody_giftcard_id
-    if (!treatmentsCardId) {
+    const treatmentsCard = await readTreatmentsCardId(supabase)
+    if (!treatmentsCard.ok || treatmentsCard.cardId === null) {
+      const msg = treatmentsCard.ok
+        ? 'No hay tarjeta de Mindbody elegida para gift cards de tratamientos'
+        : `No se pudo leer la tarjeta de Mindbody elegida para gift cards de tratamientos: ${treatmentsCard.error}`
       await supabase
         .from('gc_orders')
         .update({
-          mindbody_status: 'skipped',
-          mindbody_error: 'No hay tarjeta de Mindbody elegida para gift cards de tratamientos',
+          mindbody_status: 'failed',
+          mindbody_error: msg.slice(0, 500),
+          mindbody_attempts: (order.mindbody_attempts ?? 0) + 1,
         })
         .eq('id', orderId)
       return
     }
-    item = { mindbody_giftcard_id: treatmentsCardId, mindbody_layout_id: null }
+    item = { mindbody_giftcard_id: treatmentsCard.cardId, mindbody_layout_id: null }
   } else {
     // Catalog item must be mapped to a Mindbody GC product; otherwise the card
     // stays app-native and front desk sells our serial at first redemption.
@@ -409,6 +417,7 @@ async function registerInMindbody(
       .eq('id', giftCardId)
       .single()
 
+    const isTreatmentCard = order.item_kind === 'treatments'
     const result = await timer.step('Mindbody sale', () => purchaseGiftCard({
       test: process.env.GIFTCARD_TEST_MODE === '1',
       locationId,
@@ -417,8 +426,11 @@ async function registerInMindbody(
       barcodeId: cardRow?.serial || undefined,
       purchaserClientId: clientId,
       recipientName: order.recipient_name,
-      recipientEmail: order.recipient_email || undefined,
-      giftMessage: order.gift_message || undefined,
+      // A treatment card carries neither to Mindbody: whatever Mindbody might
+      // send the recipient could show the card's value, and the site sends its
+      // own gift email, which shows none.
+      recipientEmail: isTreatmentCard ? undefined : order.recipient_email || undefined,
+      giftMessage: isTreatmentCard ? undefined : order.gift_message || undefined,
       title: order.item_name || undefined,
       paymentInfo,
     }))

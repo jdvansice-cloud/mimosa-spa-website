@@ -14,7 +14,7 @@ import {
   TREATMENT_CARD_PRICE_CHANGED, TREATMENT_CARD_UNAVAILABLE,
   type BagGiftCardInput, type CatalogItemLite, type GiftCardLine,
 } from '@/lib/orders/giftCardItems'
-import { loadTreatmentCardOptions, panamaToday, treatmentCardsEnabled } from '@/lib/giftshop/treatmentOptions'
+import { loadTreatmentCardOptions, panamaToday, readTreatmentsCardId } from '@/lib/giftshop/treatmentOptions'
 import type { TreatmentCardOptions } from '@/lib/giftshop/treatmentCard'
 
 /**
@@ -222,8 +222,9 @@ export async function POST(request: NextRequest) {
       if (isTreatmentCard(g)) {
         if (!treatmentOptions) {
           // Sold only once the owner has filled in the Mindbody card they are sold as.
-          const { data: shop } = await supabase.from('gc_shop_settings').select('*').eq('id', 1).maybeSingle()
-          if (!treatmentCardsEnabled(shop)) {
+          // An unreadable setting counts as not filled in: nothing is charged.
+          const shopCard = await readTreatmentsCardId(supabase)
+          if (!shopCard.ok || shopCard.cardId === null) {
             return NextResponse.json({ error: 'Gift card no disponible' }, { status: 409 })
           }
           try {

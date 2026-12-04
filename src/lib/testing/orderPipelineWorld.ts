@@ -48,12 +48,19 @@ export const world = {
   /** Tables whose next read the database does not answer, one read per entry. */
   failedReads: [] as string[],
   /** Every gift card Mindbody was asked to sell, with the amount paid for it. */
-  giftCardSales: [] as Array<{ giftCardId: number; amount: number; barcodeId?: string }>,
+  giftCardSales: [] as Array<{
+    giftCardId: number; amount: number; barcodeId?: string; recipientEmail?: string; giftMessage?: string
+  }>,
   /**
    * What Mindbody answers as the sold card's `Value`: the amount paid (as its
    * open-value card does), a fixed figure, or nothing at all (undefined).
    */
   giftCardSaleValue: undefined as 'paid' | number | undefined,
+  /**
+   * What a cached reader answers instead of reading, by its cache key (e.g.
+   * 'gc-shop-settings'): the copy Next's data cache would still be holding.
+   */
+  cached: {} as Record<string, unknown>,
 }
 
 type MindbodySale = { Id: number; SaleDateTime: string; ClientId: string; Payments: Array<{ Amount: number }> }
@@ -74,6 +81,7 @@ export function resetWorld(): void {
   world.failedReads = []
   world.giftCardSales = []
   world.giftCardSaleValue = undefined
+  world.cached = {}
 }
 
 const serviceTotalCents = () =>
@@ -145,11 +153,17 @@ export const mindbodyModule = {
     giftCardId: number
     barcodeId?: string
     purchaserClientId: string | number
+    recipientEmail?: string
+    giftMessage?: string
     paymentInfo: { Metadata?: Record<string, unknown> }
   }) => {
     world.calls.push(`mindbody:giftcard-sale ${sale.barcodeId} to client ${sale.purchaserClientId}`)
     const amount = sale.paymentInfo.Metadata?.Amount as number
-    world.giftCardSales.push({ giftCardId: sale.giftCardId, amount, barcodeId: sale.barcodeId })
+    world.giftCardSales.push({
+      giftCardId: sale.giftCardId, amount, barcodeId: sale.barcodeId,
+      ...(sale.recipientEmail !== undefined ? { recipientEmail: sale.recipientEmail } : {}),
+      ...(sale.giftMessage !== undefined ? { giftMessage: sale.giftMessage } : {}),
+    })
     const value = world.giftCardSaleValue === 'paid' ? amount : world.giftCardSaleValue
     return value === undefined ? { BarcodeId: sale.barcodeId } : { BarcodeId: sale.barcodeId, Value: value }
   },
@@ -169,9 +183,14 @@ export const watiModule = {
   sendTemplateMessage: async () => ({ result: false, error: 'not configured' }),
 }
 
-// Outside Next there is no data cache: the cached readers simply read.
+// Outside Next there is no data cache: the cached readers simply read, unless
+// a test pins what the cache holds under the reader's key (world.cached).
 export const nextCacheModule = {
-  unstable_cache: <T>(read: T) => read,
+  unstable_cache: <A extends unknown[], R>(read: (...args: A) => Promise<R>, keyParts?: string[]) =>
+    async (...args: A): Promise<R> => {
+      const key = (keyParts ?? []).join('/')
+      return key in world.cached ? (world.cached[key] as R) : read(...args)
+    },
   revalidateTag: () => {},
 }
 

@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
-import { bookRoute, resetWorld, seedTreatmentCardPurchase, world } from '@/lib/testing/orderPipelineWorld'
+import { bookRoute, resetWorld, seedPaidCardPurchase, seedTreatmentCardPurchase, world } from '@/lib/testing/orderPipelineWorld'
 
 // A paid treatment gift card from the pipeline to the last email, with the real
 // gift card engine and the real receipt. Only what leaves the process is
@@ -15,12 +15,21 @@ vi.mock('next/cache', async () => (await import('@/lib/testing/orderPipelineWorl
 vi.mock('@/lib/nav', () => ({ SITE_URL: 'https://mimosa.example' }))
 
 import { runPaidOrderPipeline } from './pipeline'
+import { fulfillOrder } from '@/lib/giftshop/fulfillment'
 
 const run = () => runPaidOrderPipeline('o1', 'https://mimosa.example')
 const emails = () => world.emails.map((e) => `${e.kind} to ${e.to}`)
 const cards = () => world.tables.gc_orders
 
 const names = ['Masaje Relajante', 'Masaje Relajante', 'Facial Hidratante']
+const noCardChosen = 'No hay tarjeta de Mindbody elegida para gift cards de tratamientos'
+// What the cron's Mindbody retry (and staff "Reintentar") does: only a failed
+// card is set back to pending and run through the pipeline again.
+const retryMindbody = async () => {
+  if (cards()[0].mindbody_status !== 'failed') return
+  cards()[0].mindbody_status = 'pending'
+  await fulfillOrder(cards()[0].id as string)
+}
 
 beforeEach(() => {
   resetWorld()
@@ -65,14 +74,59 @@ describe('a paid treatment gift card', () => {
     expect(emails().filter((e) => e.startsWith('gift'))).toHaveLength(1)
   })
   it('sells and sends nothing twice when the finished purchase is run again', async () => {
-    seedTreatmentCardPurchase(); await run(); await run()
+    seedTreatmentCardPurchase(); await run()
+    const afterFirst = emails()
+    await run()
+    expect(afterFirst).toEqual(['gift to luis@example.com', 'purchase to ana@example.com', 'purchase to ventas@mimosa.example'])
+    expect(emails()).toEqual(afterFirst)
     expect(world.giftCardSales).toHaveLength(1)
-    expect(emails().filter((e) => e.startsWith('gift'))).toHaveLength(1)
   })
-  it('is issued and emailed, not registered, when no Mindbody card is chosen', async () => {
+  it('is issued and emailed, and left failed for a retry, when no Mindbody card is chosen', async () => {
     seedTreatmentCardPurchase(); world.tables.gc_shop_settings[0].treatments_mindbody_giftcard_id = null; await run()
-    expect(cards()[0]).toMatchObject({ mindbody_status: 'skipped', mindbody_error: 'No hay tarjeta de Mindbody elegida para gift cards de tratamientos' })
+    expect(cards()[0]).toMatchObject({ status: 'fulfilled', mindbody_status: 'failed', mindbody_attempts: 1, mindbody_error: noCardChosen })
+    expect(world.tables.gift_cards).toHaveLength(1)
+    expect(emails()).toEqual(['gift to luis@example.com', 'purchase to ana@example.com', 'purchase to ventas@mimosa.example'])
     expect(world.giftCardSales).toEqual([])
+  })
+  it('is left failed, saying so, when the setting cannot be read', async () => {
+    seedTreatmentCardPurchase()
+    // The cached copy holds the defaults; the fresh read is not answered.
+    world.cached['gc-shop-settings'] = { ...world.tables.gc_shop_settings[0], treatments_mindbody_giftcard_id: null }
+    world.failedReads = ['gc_shop_settings']
+    await run()
+    expect(cards()[0]).toMatchObject({ status: 'fulfilled', mindbody_status: 'failed', mindbody_attempts: 1 })
+    expect(String(cards()[0].mindbody_error)).toMatch(/^No se pudo leer la tarjeta de Mindbody elegida para gift cards de tratamientos/)
+    expect(world.giftCardSales).toEqual([])
+  })
+  it('is sold with the card the setting holds now, even when the cached settings still say none', async () => {
+    seedTreatmentCardPurchase()
+    world.cached['gc-shop-settings'] = { ...world.tables.gc_shop_settings[0], treatments_mindbody_giftcard_id: null }
+    await run()
+    expect(cards()[0]).toMatchObject({ mindbody_status: 'registered', mindbody_error: null })
+    expect(world.giftCardSales).toEqual([{ giftCardId: 10121, amount: 230.05, barcodeId: world.tables.gift_cards[0].serial }])
+  })
+  it('is registered exactly once, and nothing is sent again, when the card is chosen after it failed', async () => {
+    seedTreatmentCardPurchase(); world.tables.gc_shop_settings[0].treatments_mindbody_giftcard_id = null; await run()
+    const afterFirst = emails()
+    world.tables.gc_shop_settings[0].treatments_mindbody_giftcard_id = 10121
+    await retryMindbody()
+    await retryMindbody()
+    await run()
+    expect(cards()[0]).toMatchObject({ mindbody_status: 'registered', mindbody_error: null })
+    expect(world.giftCardSales).toHaveLength(1)
+    expect(world.giftCardSales[0]).toMatchObject({ giftCardId: 10121, amount: 230.05 })
+    expect(emails()).toEqual(afterFirst)
+  })
+  it('is sold in Mindbody with no recipient email and no message; a dollar card still carries both', async () => {
+    seedTreatmentCardPurchase({ gc_message: 'Feliz cumpleaños' }); await run()
+    expect(world.giftCardSales).toHaveLength(1)
+    expect(world.giftCardSales[0]).not.toHaveProperty('recipientEmail')
+    expect(world.giftCardSales[0]).not.toHaveProperty('giftMessage')
+
+    resetWorld(); seedPaidCardPurchase(1); world.tables.order_items[0].gc_message = 'Feliz cumpleaños'; await run()
+    expect(world.giftCardSales).toEqual([
+      expect.objectContaining({ giftCardId: 555, recipientEmail: 'luis@example.com', giftMessage: 'Feliz cumpleaños' }),
+    ])
   })
   it('records it when Mindbody gives the card another value', async () => {
     // The mismatch is also raised as an alarm on the console; the test reads the order.

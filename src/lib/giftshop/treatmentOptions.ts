@@ -99,3 +99,24 @@ export function treatmentCardsEnabled(
   const id = settings?.treatments_mindbody_giftcard_id
   return typeof id === 'number' && Number.isInteger(id) && id > 0
 }
+
+export type TreatmentsCardRead = { ok: true; cardId: number | null } | { ok: false; error: string }
+
+/**
+ * The Mindbody card treatment gift cards are sold as, read now from the shop
+ * settings. Checkout and the Mindbody registration both ask this, never the
+ * cached settings: that copy lives ten minutes and keeps the defaults (no card)
+ * after one failed read, so it could refuse a sale the owner has switched on,
+ * or skip a card that was just paid for. select('*') reads the row whether or
+ * not the migration has added the column yet.
+ */
+export async function readTreatmentsCardId(supabase: SupabaseClient): Promise<TreatmentsCardRead> {
+  try {
+    const { data, error } = await supabase.from('gc_shop_settings').select('*').eq('id', 1).maybeSingle()
+    if (error) return { ok: false, error: error.message }
+    const row = data as { treatments_mindbody_giftcard_id?: number | null } | null
+    return { ok: true, cardId: treatmentCardsEnabled(row) ? (row!.treatments_mindbody_giftcard_id as number) : null }
+  } catch (e) {
+    return { ok: false, error: e instanceof Error ? e.message : String(e) }
+  }
+}
