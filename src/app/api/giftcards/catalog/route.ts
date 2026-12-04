@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { getActiveCatalog, getShopSettings, itbmsCentsFor } from '@/lib/giftshop/data'
 import { isTilopayConfigured } from '@/lib/payments/tilopay'
+import { treatmentCardsEnabled } from '@/lib/giftshop/treatmentOptions'
 import { soldOnOf, type SoldOn } from '@/lib/giftshop/mindbodyProducts'
 
 // Public: active catalog + shop state. `?page=privilege` returns the cards
@@ -12,6 +13,7 @@ export async function GET(request: NextRequest) {
     shopEnabled: settings.shop_enabled && isTilopayConfigured(),
     whatsappDeliveryEnabled: settings.whatsapp_delivery_enabled,
     occasion: settings.occasion_slug,
+    treatmentCards: page === 'giftcards' && treatmentCardsEnabled(settings),
     items: catalog
       .filter((i) => soldOnOf(i.sold_on) === page)
       .map((i) => {
