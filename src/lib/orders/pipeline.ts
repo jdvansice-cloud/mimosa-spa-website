@@ -167,16 +167,20 @@ const orderNotRead = (orderId: string, part: 'items' | 'payments' | null, error:
 
 const nowIso = () => new Date().toISOString()
 
+/**
+ * Writes to the order, and answers whether the database took the write.
+ * Supabase answers `{ error }` instead of throwing, and a write that was not
+ * answered saved nothing that can be counted on. It is logged here; what it
+ * means for the step that made it is the caller's to say.
+ */
 async function setOrder(
   supabase: SupabaseClient,
   orderId: string,
-  patch: Record<string, unknown>,
-  guardStatus?: string
+  patch: Record<string, unknown>
 ): Promise<boolean> {
-  let q = supabase.from('orders').update({ ...patch, updated_at: nowIso() }).eq('id', orderId)
-  if (guardStatus) q = q.eq('status', guardStatus)
-  const { data } = await q.select('id')
-  return !!data && data.length > 0
+  const { error } = await supabase.from('orders').update({ ...patch, updated_at: nowIso() }).eq('id', orderId)
+  if (error) console.error(`order ${orderId}: a write was not taken (${Object.keys(patch).join(', ')}):`, error.message)
+  return !error
 }
 
 async function fail(
@@ -516,14 +520,40 @@ async function bookOrderServices(
     .filter((id: unknown): id is number => typeof id === 'number')
   // The book call chains all services consecutively under one visit — store
   // the full id list on the first service line.
-  await supabase.from('order_items')
+  const { error: lineError } = await supabase.from('order_items')
     .update({ mindbody_appointment_ids: appointmentIds })
     .eq('id', serviceItems(loaded)[0].id)
-  await setOrder(supabase, order.id, {
+  const marked = await setOrder(supabase, order.id, {
     status: 'booked',
     booked_at: nowIso(),
     notes: [loaded.order.notes, `Reserva ${json.confirmationNumber}`].filter(Boolean).join(' | '),
   })
+  // The appointment exists now, whatever the database took. One of the two
+  // writes is enough for the next run to know the order is booked (see step 1
+  // of the run); the ids come back from the booking only this once.
+  if (lineError) {
+    const booked =
+      `order ${order.order_number} was booked in Mindbody ` +
+      `(${json.confirmationNumber}, appointment ${appointmentIds.join(', ')})`
+    if (!marked) {
+      // Nothing says the order is booked, so the next run books it again: a
+      // second appointment, or the time found taken by this one and the order
+      // cancelled as "slot lost". Not with the card charged: the run stops
+      // here, before the capture.
+      console.error(
+        `ALARM: ${booked} and that could not be written on the order or on its line. ` +
+        'Its hold was not captured. The next run will book it again: ' +
+        `check the client's appointments in Mindbody and the order in ${origin}/admin/pedidos:`,
+        lineError.message
+      )
+      throw new Error(`order ${order.order_number} was booked and that could not be written: ${lineError.message}`)
+    }
+    console.error(
+      `ALARM: ${booked} and the appointment could not be written on its line. ` +
+      'Its Mindbody sale will be posted without the appointment: attach it there by hand:',
+      lineError.message
+    )
+  }
   return { ok: true }
 }
 

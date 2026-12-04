@@ -205,13 +205,15 @@ export async function GET(request: NextRequest) {
       try {
         outcome = await runPaidOrderPipeline(order.id, origin, { stopOnceCharged: true })
       } catch (e) {
-        // The run stopped on a read the database did not answer (it throws for
-        // that), somewhere between here and the charge. The payment is verified
-        // and on record, and the order is one the orders cron runs again. The
-        // thank-you page shows what is true of it when it is opened: "we are
-        // confirming your payment" until it is charged, the order after that.
+        // The run stopped somewhere between here and an order marked as
+        // charged: on a read the database did not answer, or on a booking it
+        // could write nowhere (it throws for those, and the second it raises
+        // itself). The payment is verified and on record, and the order is
+        // one the orders cron runs again. The thank-you page shows what is
+        // true of it when it is opened: "we are confirming your payment" until
+        // it is charged, the order after that.
         console.error(
-          `Checkout callback: ${order.order_number} stopped before it was booked and charged (the cron runs it again):`,
+          `Checkout callback: ${order.order_number} stopped before it was marked as charged (the cron runs it again):`,
           e instanceof Error ? e.message : e
         )
         return NextResponse.redirect(graciasUrl, 303)

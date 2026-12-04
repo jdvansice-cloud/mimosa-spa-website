@@ -73,6 +73,7 @@ vi.mock('next/server', async (original) => ({
   },
 }))
 
+import { runPaidOrderPipeline } from './pipeline'
 import { GET as checkoutCallback } from '@/app/api/checkout/callback/route'
 
 type Table = 'orders' | 'order_items' | 'order_payments'
@@ -93,12 +94,18 @@ const bookingRoute = async () => {
   return Response.json({ success: true, appointments: [{ Id: id }], confirmationNumber: `MB-${id}` })
 }
 
+/** The run, answered with what it returned or with what it threw. */
+const run = () => runPaidOrderPipeline('o1', 'https://mimosa.example').then((outcome) => outcome, (e: unknown) => e)
 const order = () => world.tables.orders[0]
+const line = () => world.tables.order_items[0]
 const cardPayment = () => world.tables.order_payments[0]
 const asked = (what: string) => world.calls.filter((c) => c === what).length
 
 /** A $100 massage; the buyer is still on the payment page. */
 const treatmentBeingPaid = () => seedServiceOrder()
+/** The same once its card was authorized: the hold is on the card, nothing is booked or charged yet. */
+const authorizedTreatment = () =>
+  seedServiceOrder({ status: 'authorized' }, { status: 'authorized', tilopay_tpt: '6590905', tilopay_method: '||Visa|4242' })
 
 /** Tilopay sends the buyer back approved. Answers the response, or what the route threw. */
 const comeBack = (redirect: Record<string, string> = {}) => {
@@ -113,6 +120,10 @@ const comeBack = (redirect: Record<string, string> = {}) => {
 const afterTheResponse = async () => {
   for (const task of afterTasks.splice(0)) await task()
 }
+/** The page the route sent the buyer to, when it answered at all. */
+const sentTo = (answer: unknown) => (answer instanceof Response ? answer.headers.get('location') : null)
+/** For an order that is not charged yet it says "we are confirming your payment". */
+const THANK_YOU_PAGE = /\/es\/checkout\/gracias\?o=MO-0004AB/
 
 // Which write is which. A buyer back from paying for a treatment: the callback
 // claims the order and records the payment, then the run books and captures.
@@ -122,6 +133,7 @@ const CALLBACK = {
 
 let errors: ReturnType<typeof vi.spyOn>
 let log: ReturnType<typeof vi.spyOn>
+const logged = () => errors.mock.calls.map((line: unknown[]) => line.join(' ')).join('\n')
 
 beforeEach(() => {
   resetWorld()
@@ -188,5 +200,57 @@ describe('a treatment that was booked, when the order could not be marked as boo
 
     expect(calendar.appointments).toBe(1)
     expect(order().status).toBe('fulfilled')
+  })
+})
+
+describe('a treatment that was booked, when neither the line nor the order could be written', () => {
+  const bookedAndNotWritten = async () => {
+    treatmentBeingPaid()
+    lost('order_items', 1)
+    lost('orders', CALLBACK.orders.BOOKED)
+    const answer = await comeBack()
+    await afterTheResponse()
+    return answer
+  }
+
+  // Nothing says it is booked, so the next run books it again. Charged first,
+  // that run then cancels a paid order, or leaves the buyer two appointments.
+  it('is not charged: the hold stays on the card', async () => {
+    await bookedAndNotWritten()
+
+    expect(asked('tilopay:capture')).toBe(0)
+    expect(cardPayment().status).toBe('authorized')
+    expect(order()).toMatchObject({ status: 'authorized', captured_at: null })
+  })
+
+  // What the callback does for any run that stops before the charge.
+  it('leaves the buyer on the thank-you page, which says the payment is being confirmed', async () => {
+    const answer = await bookedAndNotWritten()
+
+    expect(sentTo(answer)).toMatch(THANK_YOU_PAGE)
+    expect(logged()).toMatch(/MO-0004AB was booked and that could not be written/)
+  })
+
+  it('raises an alarm that names the order and the appointment', async () => {
+    await bookedAndNotWritten()
+
+    expect(logged()).toMatch(/ALARM: .*MO-0004AB.*501/)
+  })
+})
+
+// The appointment's ids are what attaches the Mindbody sale to the appointment.
+// They come back from the booking once, so a line that could not be given them
+// never has them. Not closed: nothing in the order can be stopped to bring
+// them back. It is raised, so that staff can attach the sale by hand.
+describe('a treatment that was booked, when only its line could not be given the appointment', () => {
+  it('has its sale posted without the appointment, and raises an alarm that names both', async () => {
+    authorizedTreatment()
+    lost('order_items', 1)
+
+    expect(await run()).toEqual({ ok: true })
+
+    expect(line().mindbody_appointment_ids).toBeNull()
+    expect(mindbody.sold.map((sale) => sale.items[0].appointmentIds)).toEqual([[]])
+    expect(logged()).toMatch(/ALARM: .*MO-0004AB.*501/)
   })
 })
