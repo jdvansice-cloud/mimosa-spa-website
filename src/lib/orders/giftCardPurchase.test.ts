@@ -412,3 +412,74 @@ describe('the receipt of a purchase whose cards are issued, when the cards canno
     expect(cards().map((c) => c.receipt_sent_at)).toEqual([null, null])
   })
 })
+
+// A card that meets an active bonus rule earns its buyer a bonus card, and the
+// purchase receipt is the only place the buyer is told about it (a card bought
+// through the bag sends no receipt of its own). Sent while the bonus cards
+// could not be read, it went out with no word of them, and it goes once.
+describe('the receipt of a purchase whose cards earned bonus cards, when the bonus cards cannot be read', () => {
+  // Each $100 card of the purchase earns a $25 bonus card.
+  const owedAReceiptThatNamesBonusCards = async () => {
+    seedPaidCardPurchase(2)
+    world.tables.bonus_rules = [{
+      id: 'rule1', name: 'Compra $100+ → Bonus $25', is_active: true, min_total_cents: 10000,
+      bonus_cents: 2500, validity_days: 90, starts_at: null, ends_at: null,
+    }]
+    await run()
+    for (const card of cards()) card.receipt_sent_at = null
+    world.emails = []
+  }
+  const bonusCards = () => world.tables.bonus_cards ?? []
+
+  beforeEach(() => {
+    vi.spyOn(console, 'error').mockImplementation(() => {})
+  })
+
+  it('is held: nothing is sent and no card is marked, so the cron tries again', async () => {
+    await owedAReceiptThatNamesBonusCards()
+    world.failedReads = ['bonus_cards']
+
+    expect(await sendReceipt()).toEqual({ sent: false, reason: 'not_ready' })
+
+    expect(world.emails).toEqual([])
+    expect(cards().map((c) => c.receipt_sent_at)).toEqual([null, null])
+  })
+
+  it('goes out once on the next try, with its staff notice, and names both bonus cards', async () => {
+    await owedAReceiptThatNamesBonusCards()
+    world.failedReads = ['bonus_cards']
+    await sendReceipt()
+
+    expect(await sendReceipt()).toEqual({ sent: true })
+    expect(await sendReceipt()).toEqual({ sent: false, reason: 'already_sent' })
+
+    expect(emails()).toEqual(['purchase to ana@example.com', 'purchase to ventas@mimosa.example'])
+    expect(bonusCards()).toHaveLength(2)
+    for (const bonus of bonusCards()) {
+      expect(world.emails[0].html).toContain(`bonus card de $25 (${bonus.serial})`)
+    }
+  })
+
+  // An answer that leaves out a bonus card the purchase names is not an answer either.
+  it('is held too when the answer has fewer bonus cards than the purchase names', async () => {
+    await owedAReceiptThatNamesBonusCards()
+    bonusCards().pop()
+
+    expect(await sendReceipt()).toEqual({ sent: false, reason: 'not_ready' })
+
+    expect(world.emails).toEqual([])
+    expect(cards().map((c) => c.receipt_sent_at)).toEqual([null, null])
+  })
+
+  // "No card of this purchase earned a bonus" is an answer, and the bonus cards
+  // are not asked for: the receipt does not wait on a table it has no use for.
+  it('goes out at once for a purchase none of whose cards earned one, whatever the bonus cards table does', async () => {
+    await owedAReceipt()
+    world.failedReads = ['bonus_cards']
+
+    expect(await sendReceipt()).toEqual({ sent: true })
+
+    expect(emails()).toEqual(['purchase to ana@example.com', 'purchase to ventas@mimosa.example'])
+    expect(world.emails[0].html).not.toContain('bonus card')
+  })
+})

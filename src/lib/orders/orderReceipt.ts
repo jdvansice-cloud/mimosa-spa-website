@@ -346,11 +346,24 @@ export async function sendOrderReceipt(
   const locale: Locale = order.locale === 'en' ? 'en' : 'es'
   const bonusIds = children.map(c => c.bonus_card_id).filter((x): x is string => !!x)
   const bonusLabels: string[] = []
+  // The receipt is the only place the buyer is told about the bonus cards the
+  // purchase earned (a card bought through the bag sends no receipt of its
+  // own). "None of its cards earned one" is an answer, and nothing is asked. A
+  // read the database did not answer, or one that leaves out a bonus card the
+  // purchase names, is not: the receipt is held like the reads above.
   if (bonusIds.length > 0) {
-    const { data: bonuses } = await supabase
+    const { data: bonuses, error: bonusError } = await supabase
       .from('bonus_cards')
-      .select('amount_cents, expires_at, serial')
+      .select('id, amount_cents, expires_at, serial')
       .in('id', bonusIds)
+    const answered = new Set((bonuses ?? []).map(b => b.id as string))
+    if (bonusError || bonusIds.some(id => !answered.has(id))) {
+      console.error(
+        'order receipt: held for', order.order_number, '- its bonus cards could not be read:',
+        bonusError?.message ?? 'a bonus card is missing from the answer'
+      )
+      return { sent: false, reason: 'not_ready' }
+    }
     for (const b of bonuses ?? []) {
       bonusLabels.push(
         locale === 'en'
