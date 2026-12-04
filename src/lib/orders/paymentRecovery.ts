@@ -12,7 +12,7 @@
 // migration.
 
 import type { SupabaseClient } from '@supabase/supabase-js'
-import type { LoadedOrder, OrderItemRow, OrderPaymentRow, OrderRow } from './pipeline'
+import { loadOrder } from './pipeline'
 import { isImmediateCapture } from './giftCardItems'
 import {
   reconcilePendingPayment,
@@ -51,28 +51,6 @@ export interface RecoveryOptions {
 }
 
 /**
- * Narrow loader: the pipeline's loadOrder, without importing the pipeline (and Mindbody with it).
- * null is "the database says there is no such order". An order it did not
- * answer for is not that, and throws.
- */
-async function loadForRecovery(supabase: SupabaseClient, orderId: string): Promise<LoadedOrder | null> {
-  // maybeSingle, not single: "no such order" is then an answer with no row and no error.
-  const { data: order, error } = await supabase.from('orders').select('*').eq('id', orderId).maybeSingle()
-  if (error) throw new Error(`order ${orderId} could not be read: ${error.message}`)
-  if (!order) return null
-  // Items that were not answered are not "no items": none reads as gift cards only, charged at once.
-  const { data: items, error: itemsError } = await supabase.from('order_items').select('*').eq('order_id', orderId).order('sort_order')
-  if (itemsError) throw new Error(`order ${orderId} could not be read (its items): ${itemsError.message}`)
-  const { data: payments, error: paymentsError } = await supabase.from('order_payments').select('*').eq('order_id', orderId)
-  if (paymentsError) throw new Error(`order ${orderId} could not be read (its payments): ${paymentsError.message}`)
-  return {
-    order: order as OrderRow,
-    items: (items ?? []) as OrderItemRow[],
-    payments: (payments ?? []) as OrderPaymentRow[],
-  }
-}
-
-/**
  * Ask Tilopay about one bag order and act on the answer. Skips (without a
  * call to Tilopay) anything that is not waiting for a card payment.
  *
@@ -87,7 +65,8 @@ export async function recoverOrderPayment(
   svc: RecoveryServices,
   opts: RecoveryOptions = {}
 ): Promise<RecoveryOutcome> {
-  const loaded = await loadForRecovery(supabase, orderId)
+  // The pipeline's own loader: it throws when the order, its items or its payments were not answered.
+  const loaded = await loadOrder(supabase, orderId)
   const tp = loaded?.payments.find((p) => p.kind === 'tilopay')
   if (!loaded || !tp || loaded.order.status !== 'totals_verified' || tp.status !== 'pending') {
     return { result: 'skipped' }
