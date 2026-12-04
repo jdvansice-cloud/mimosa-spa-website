@@ -40,7 +40,17 @@ function isTaxIdRejection(msg: string | undefined): boolean {
 export type EmitOutcome =
   | { ok: true; skipped: true; reason: string }
   | { ok: true; skipped?: false; invoiceId: string; cufe: string }
-  | { ok: false; invoiceId?: string; error: string }
+  | {
+      ok: false
+      invoiceId?: string
+      error: string
+      /**
+       * The database did not answer inside this step, so the provider was asked
+       * for nothing: the order's documents are as they were, and nothing here
+       * says whether it has its invoice. Not a document that failed.
+       */
+      unanswered?: true
+    }
 
 export async function emitInvoiceForOrder(
   orderId: string,
@@ -61,7 +71,7 @@ export async function emitInvoiceForOrder(
   try {
     loaded = opts.loaded ?? (await loadOrder(supabase, orderId))
   } catch (e) {
-    return { ok: false, error: e instanceof Error ? e.message : 'order could not be read' }
+    return { ok: false, unanswered: true, error: e instanceof Error ? e.message : 'order could not be read' }
   }
   if (!loaded) return { ok: false, error: 'Order not found' }
 

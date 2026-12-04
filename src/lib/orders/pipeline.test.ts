@@ -311,6 +311,44 @@ describe('runPaidOrderPipeline and a failure left by an earlier attempt', () => 
   })
 })
 
+// An invoice that FAILED never holds the sale back: the provider said no, the
+// order carries that, and the sale is posted without the invoice's number. A
+// database that did not answer inside the invoice step is something else:
+// nothing was asked of the provider and nothing is known about the order's
+// documents. Counted as a failed invoice, the order was sold and finished
+// without one, and nothing runs a finished order again.
+describe('runPaidOrderPipeline when the database does not answer inside the invoice step', () => {
+  const charged = () => seedServiceOrder(
+    { status: 'captured', booked_at: '2026-12-02T20:31:00.000Z', captured_at: '2026-12-02T20:31:05.000Z' },
+    { status: 'captured', tilopay_tpt: '6590905' }
+  )
+  /** The run, answered with what it returned or with what it threw. */
+  const stopped = () => run().then((outcome) => outcome, (e: unknown) => e)
+
+  it('stops before the sale, with the order as it was', async () => {
+    charged()
+    world.invoiceUnanswered = true
+
+    const outcome = await stopped()
+
+    expect(world.calls).toEqual(['mindbody:preflight', 'invoice'])
+    expect(order()).toMatchObject({ status: 'captured', mindbody_sale_id: null, failure_code: null })
+    expect(String(outcome)).toMatch(/could not be read/)
+  })
+
+  it('is invoiced and sold by the next run', async () => {
+    charged()
+    world.invoiceUnanswered = true
+    await stopped()
+    world.invoiceUnanswered = false
+
+    expect(await run()).toEqual({ ok: true })
+
+    expect(world.calls.filter((c) => c === 'mindbody:sale')).toHaveLength(1)
+    expect(order()).toMatchObject({ status: 'fulfilled', mindbody_sale_id: 9001, failure_code: null })
+  })
+})
+
 describe('runPaidOrderPipeline and the money on the card', () => {
   const card = () => world.tables.order_payments[0]
   // Booked, and the capture of the hold did not go through.

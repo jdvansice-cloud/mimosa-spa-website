@@ -28,6 +28,8 @@ export const world = {
   tilopayUnanswered: null as null | 'not_sent' | 'no_answer',
   /** The invoice cannot be issued (it still records the call). */
   invoiceFails: false,
+  /** The database does not answer inside the invoice step, which asks the provider for nothing (it still records the call). */
+  invoiceUnanswered: false,
   /**
    * Sales already in Mindbody. `SaleDateTime` is the spa's local time with no
    * zone, the way Mindbody keeps it: '2026-12-02T19:30:07' is 7:30 pm in Panama.
@@ -99,6 +101,7 @@ export function resetWorld(): void {
   world.tilopayRefuses = false
   world.tilopayUnanswered = null
   world.invoiceFails = false
+  world.invoiceUnanswered = false
   world.mindbodySales = []
   world.salesLookups = []
   world.emails = []
@@ -277,6 +280,9 @@ export const orderReceiptModule = {
 export const efacturaModule = {
   emitInvoiceForOrder: async () => {
     world.calls.push('invoice')
+    if (world.invoiceUnanswered) {
+      return { ok: false, unanswered: true, error: 'the invoice of order o1 could not be read: the database did not answer' }
+    }
     if (world.invoiceFails) return { ok: false, error: 'el PAC no responde' }
     return { ok: true, skipped: true, reason: 'efactura no configurada' }
   },

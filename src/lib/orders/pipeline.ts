@@ -22,6 +22,7 @@ import { sendOrderReceipt } from './orderReceipt'
 import { centsToDollars } from './totals'
 import { PANAMA_TIMEZONE } from '@/lib/booking/constants'
 import { stepTimer } from '@/lib/timing'
+import type { EmitOutcome } from '@/lib/efactura/emit'
 
 /**
  * Paid-order pipeline: authorized → booked → captured → posted → fulfilled.
@@ -399,16 +400,21 @@ export async function runPaidOrderPipeline(
     // Invoicing never blocks the customer: on failure the order stays paid and
     // booked, and the efactura cron drains the queue (the sale still posts,
     // just without the CUFE in its note).
+    let inv: EmitOutcome
     try {
       const { emitInvoiceForOrder } = await import('@/lib/efactura/emit')
-      const inv = await emitInvoiceForOrder(orderId, { supabase, loaded: toInvoice ?? undefined })
-      if (!inv.ok) {
-        invoiceFailed = true
-        await fail(supabase, orderId, 'invoice_failed', inv.error)
-      }
+      inv = await emitInvoiceForOrder(orderId, { supabase, loaded: toInvoice ?? undefined })
     } catch (e) {
+      inv = { ok: false, error: e instanceof Error ? e.message : 'unknown' }
+    }
+    // The database did not answer inside the invoice step. That is not an
+    // invoice that failed: the provider was asked for nothing, and nothing is
+    // known about the order's documents. The run stops here like it does for
+    // an order it could not read, and the next run invoices and sells.
+    if (!inv.ok && inv.unanswered) throw new Error(inv.error)
+    if (!inv.ok) {
       invoiceFailed = true
-      await fail(supabase, orderId, 'invoice_failed', e instanceof Error ? e.message : 'unknown')
+      await fail(supabase, orderId, 'invoice_failed', inv.error)
     }
     return commitServiceSale(supabase, orderId, lookups)
   })
