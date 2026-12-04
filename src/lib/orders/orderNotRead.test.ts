@@ -48,7 +48,7 @@ vi.mock('next/server', async (original) => ({
   },
 }))
 
-import { createClient } from '@supabase/supabase-js'
+import { createClient, type SupabaseClient } from '@supabase/supabase-js'
 import { loadOrder, runPaidOrderPipeline } from './pipeline'
 import { sendOrderReceipt } from './orderReceipt'
 import { GET as checkoutCallback } from '@/app/api/checkout/callback/route'
@@ -441,4 +441,27 @@ describe('a paid order the database did not answer for at all', () => {
   })
 
   readRightAfterTheBooking('orders')
+})
+
+// The id in a link can arrive mangled (the callback takes it from the address
+// the buyer comes back on, and then looks the order up by its number). The
+// database answers such a read with an error: what it was asked for is not an
+// id at all. That is an answer, and it says no order has it.
+describe('an order asked for by something that is not an id', () => {
+  /** What PostgREST answers every read of `id = <not a uuid>`. */
+  const notAnId = { data: null, error: { code: '22P02', message: 'invalid input syntax for type uuid: "MO-0004AB"' } }
+  const databaseAnswering = (answer: unknown) => {
+    const query = {
+      select: () => query,
+      eq: () => query,
+      order: () => query,
+      maybeSingle: async () => answer,
+      then: (resolve: (a: unknown) => unknown) => Promise.resolve(answer).then(resolve),
+    }
+    return { from: () => query } as unknown as SupabaseClient
+  }
+
+  it('is answered as "no such order", not as an order that could not be read', async () => {
+    expect(await loadOrder(databaseAnswering(notAnId), 'MO-0004AB')).toBeNull()
+  })
 })

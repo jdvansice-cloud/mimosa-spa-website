@@ -149,12 +149,18 @@ export async function loadOrder(
     supabase.from('order_items').select('*').eq('order_id', orderId).order('sort_order'),
     supabase.from('order_payments').select('*').eq('order_id', orderId),
   ])
+  // Asked for by something that is not an id at all (a mangled link): the
+  // database says so with an error, and that is an answer. No order has it.
+  if (order.error?.code === NOT_A_UUID) return null
   if (order.error) throw orderNotRead(orderId, null, order.error)
   if (items.error) throw orderNotRead(orderId, 'items', items.error)
   if (payments.error) throw orderNotRead(orderId, 'payments', payments.error)
   if (!order.data) return null
   return { order: order.data, items: items.data ?? [], payments: payments.data ?? [] }
 }
+
+/** Postgres: "invalid input syntax for type uuid". */
+const NOT_A_UUID = '22P02'
 
 const orderNotRead = (orderId: string, part: 'items' | 'payments' | null, error: { message: string }) =>
   new Error(`order ${orderId} could not be read${part ? ` (its ${part})` : ''}: ${error.message}`)
