@@ -16,7 +16,6 @@ function flatten(tree: Tree | undefined, prefix = ''): Record<string, string> {
 const KEYS = [
   'season.dic8', 'season.navidad', 'season.feb14',
   'title', 'subtitleTreatments', 'subtitleAmount', 'cta', 'bookCta',
-  'cardFor', 'cardName.dic8', 'cardName.navidad', 'cardName.feb14', 'cardLine1', 'cardLine2', 'cardNote1', 'cardNote2', 'cardFrom',
   'step1Treatments', 'step1Amount', 'step2', 'step3',
 ].sort()
 
@@ -27,6 +26,16 @@ describe('the gift hero wording', () => {
   it('has every text in Spanish and in English, and nothing else', () => {
     expect(Object.keys(esCopy).sort()).toEqual(KEYS)
     expect(Object.keys(enCopy).sort()).toEqual(KEYS)
+  })
+  // The owner had the example card ("Un regalo para Mamá… Con cariño, Sofía")
+  // taken out on 4 Dec 2026: his banner photo shows the real gift bag and card.
+  it('has no example gift card', () => {
+    for (const key of [...Object.keys(esCopy), ...Object.keys(enCopy)]) {
+      expect(key).not.toMatch(/^card/)
+    }
+    for (const text of [...Object.values(esCopy), ...Object.values(enCopy)]) {
+      expect(text).not.toMatch(/Sof[ií]a/)
+    }
   })
   it('never shows a dollar figure or a percentage', () => {
     for (const text of [...Object.values(esCopy), ...Object.values(enCopy)]) {
@@ -48,11 +57,6 @@ describe('the gift hero wording', () => {
     for (const copy of [esCopy, enCopy]) {
       expect(copy.subtitleAmount).not.toMatch(/tratamiento|treatment/i)
       expect(copy.step1Amount).not.toMatch(/tratamiento|treatment/i)
-      // The card preview's two lines, where only amount cards are sold.
-      for (const line of [copy.cardNote1, copy.cardNote2]) {
-        expect(line).toBeTruthy()
-        expect(line).not.toMatch(/tratamiento|treatment|masaje|massage|facial/i)
-      }
     }
   })
 })
