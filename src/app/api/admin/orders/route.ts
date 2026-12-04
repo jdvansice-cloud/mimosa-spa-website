@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from 'next/server'
 import { getGiftCardAdminContext } from '@/lib/giftcards/auth'
 import { ordersAdminClient } from '@/lib/orders/pipeline'
 import { attentionFilterFor } from '@/lib/orders/attentionQuery'
+import { adminCardSummary, type AdminCardSummary } from '@/lib/orders/giftCardItems'
 
 // GET /api/admin/orders — unified checkout orders (services + gift cards).
 export async function GET(request: NextRequest) {
@@ -43,13 +44,16 @@ export async function GET(request: NextRequest) {
       .select('order_id, kind, amount_cents, status, tilopay_tpt, mindbody_tender, gc_barcode')
       .in('order_id', ids),
     // Online gift cards become gc_orders children named <order_number>-G<n>.
+    // The whole row, so a column whose migration is still to be run cannot
+    // break the list; adminCardSummary keeps what the list shows.
     supabase
       .from('gc_orders')
-      .select('id, order_number, status')
+      .select('*')
       .or(orders.map(o => `order_number.like.${o.order_number}-G%`).join(',')),
   ])
   if (childrenRes.error) console.error('[admin/orders] gc_orders children query failed', childrenRes.error)
-  const children = (childrenRes.error ? [] : childrenRes.data ?? []) as Array<{ id: string; order_number: string; status: string }>
+  const children: AdminCardSummary[] = (childrenRes.error ? [] : childrenRes.data ?? [])
+    .map(row => adminCardSummary(row as Parameters<typeof adminCardSummary>[0]))
   const items = itemsRes.data ?? []
   const payments = paymentsRes.data ?? []
 

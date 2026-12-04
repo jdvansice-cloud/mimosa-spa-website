@@ -1,6 +1,6 @@
 import { describe, it, expect } from 'vitest'
 import {
-  buildGiftCardLine, buildTreatmentCardLine, giftCardChildRow, isBagChildOrderNumber, parentOrderNumber, giftCardItemExtras, isImmediateCapture,
+  buildGiftCardLine, buildTreatmentCardLine, giftCardChildRow, isBagChildOrderNumber, parentOrderNumber, giftCardItemExtras, isImmediateCapture, adminCardSummary,
   TREATMENT_CARD_INVALID, TREATMENT_CARD_NO_WHATSAPP, TREATMENT_CARD_PRICE_CHANGED, TREATMENT_CARD_UNAVAILABLE, type BagGiftCardInput,
 } from './giftCardItems'
 import type { TreatmentCardOptions, TreatmentSelection } from '@/lib/giftshop/treatmentCard'
@@ -276,5 +276,17 @@ describe('buildTreatmentCardLine', () => {
       expect(build({ selection: selection as TreatmentSelection }), JSON.stringify(selection))
         .toEqual({ ok: false, error: TREATMENT_CARD_INVALID })
     }
+  })
+})
+
+describe('adminCardSummary', () => {
+  it('keeps what the admin list shows of a card and drops the rest of the row', () => {
+    expect(adminCardSummary({ id: 'g1', order_number: 'MO-001234-G1', status: 'fulfilled', mindbody_error: null,
+      treatment_names: ['Masaje Relajante', 'Masaje Relajante'], promotion_name: 'Promo Navidad', buyer_email: 'juan@x.co' } as never))
+      .toEqual({ id: 'g1', order_number: 'MO-001234-G1', status: 'fulfilled', mindbody_error: null, treatments: '2× Masaje Relajante', promotion_name: 'Promo Navidad' })
+  })
+  it('summarises a card from before the new columns', () => {
+    expect(adminCardSummary({ id: 'g2', order_number: 'MO-001234-G2', status: 'paid' }))
+      .toEqual({ id: 'g2', order_number: 'MO-001234-G2', status: 'paid', mindbody_error: null, treatments: null, promotion_name: null })
   })
 })

@@ -7,6 +7,7 @@
 //    order into a gc_orders insert (used by the orders pipeline hand-off).
 import { lineDelivery, resolveDelivery } from '@/lib/giftshop/delivery'
 import { itbmsCentsFor } from '@/lib/giftshop/data'
+import { formatTreatmentNames } from '@/lib/giftcards/treatments'
 import {
   priceTreatmentCard, treatmentCardName, type TreatmentCardOptions, type TreatmentSelection,
 } from '@/lib/giftshop/treatmentCard'
@@ -368,4 +369,36 @@ export function giftCardChildRow(args: {
     if (item.gc_promotion_name) row.promotion_name = item.gc_promotion_name
   }
   return row
+}
+
+export interface AdminCardSummary {
+  id: string
+  order_number: string
+  status: string
+  mindbody_error: string | null
+  treatments: string | null
+  promotion_name: string | null
+}
+
+/**
+ * What the admin order list shows of a card's own row (gc_orders), whatever
+ * other columns the row carries. The list reads the whole row, so a column
+ * whose migration is still to be run is simply absent here.
+ */
+export function adminCardSummary(row: {
+  id: string
+  order_number: string
+  status: string
+  mindbody_error?: string | null
+  treatment_names?: string[] | null
+  promotion_name?: string | null
+}): AdminCardSummary {
+  return {
+    id: row.id,
+    order_number: row.order_number,
+    status: row.status,
+    mindbody_error: row.mindbody_error ?? null,
+    treatments: row.treatment_names?.length ? formatTreatmentNames(row.treatment_names) : null,
+    promotion_name: row.promotion_name ?? null,
+  }
 }

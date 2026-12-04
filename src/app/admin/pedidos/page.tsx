@@ -5,8 +5,10 @@ import { AlertTriangle, Loader2, RefreshCw, ShoppingBag } from 'lucide-react'
 import { AdminPage } from '@/components/admin/AdminPage'
 import { AdminTable, CardField, StatusPill, type AdminColumn } from '@/components/admin/AdminTable'
 import {
-  canRetryOrder, captureUnconfirmed, currentFailure, failureIsOver, holdNotReleased, needsAttention, posRefundPending,
+  VALUE_MISMATCH_PREFIX, canRetryOrder, captureUnconfirmed, cardValueMismatch, currentFailure, failureIsOver, holdNotReleased,
+  needsAttention, posRefundPending,
 } from '@/lib/orders/paidStatus'
+import type { AdminCardSummary } from '@/lib/orders/giftCardItems'
 
 interface OrderItem {
   item_type: string
@@ -52,7 +54,7 @@ interface OrderRow {
   notes: string | null
   created_at: string
   items: OrderItem[]
-  gift_card_children?: Array<{ id: string; order_number: string; status: string }>
+  gift_card_children?: AdminCardSummary[]
   payments: OrderPayment[]
 }
 
@@ -126,6 +128,7 @@ export default function AdminPedidosPage() {
     const confirmMsg: Record<string, string> = {
       void: '¿Anular la autorización? El cliente no queda cobrado.',
       refund: '¿Reembolsar el pago? Luego debes anular la venta en Mindbody y emitir la nota de crédito.',
+      card_value_checked: '¿Ya corregiste el valor de la tarjeta en Mindbody?',
       hold_released: '¿Confirmas que la retención ya no aparece en Tilopay? El pedido dejará de contar como pendiente.',
       charge_confirmed:
         '¿Confirmas que en el portal de Tilopay este pedido aparece como cobrado (capturado)?\n\n' +
@@ -209,10 +212,17 @@ export default function AdminPedidosPage() {
         </p>
       ))}
       {(o.gift_card_children ?? []).map(c => (
-        <a key={c.id} href={`/admin/giftcards/orders?q=${encodeURIComponent(c.order_number)}`}
-          className={`${tall ? 'flex min-h-[44px] items-center' : 'block'} text-[11px] text-gold-700 underline`}>
-          {c.order_number} · {c.status}
-        </a>
+        <div key={c.id}>
+          <a href={`/admin/giftcards/orders?q=${encodeURIComponent(c.order_number)}`}
+            className={`${tall ? 'flex min-h-[44px] items-center' : 'block'} text-[11px] text-gold-700 underline`}>
+            {c.order_number} · {c.status}
+          </a>
+          {c.treatments && <p className="text-[11px] text-warm-gray-500">{c.treatments}</p>}
+          {c.promotion_name && <p className="text-[11px] text-warm-gray-500">Promoción: {c.promotion_name}</p>}
+          {(c.mindbody_error ?? '').startsWith(VALUE_MISMATCH_PREFIX) && (
+            <p className="text-[11px] text-amber-700">{c.mindbody_error}</p>
+          )}
+        </div>
       ))}
       {o.promo_code && <p className="text-[11px] text-green-700">Código {o.promo_code}</p>}
     </>
@@ -312,6 +322,12 @@ export default function AdminPedidosPage() {
             Ya está liberada
           </button>
         </>
+      )}
+      {cardValueMismatch(o) && (
+        <button onClick={() => act(o.id, 'card_value_checked')} disabled={busyId === o.id}
+          className="min-h-[44px] rounded-lg border border-beige-400 px-3 text-xs disabled:opacity-50">
+          Valor corregido en Mindbody
+        </button>
       )}
       {['captured', 'posted', 'invoiced', 'fulfilled'].includes(o.status) && (
         <button onClick={() => act(o.id, 'refund')} disabled={busyId === o.id}

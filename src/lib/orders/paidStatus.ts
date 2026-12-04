@@ -68,6 +68,21 @@ type AttentionOrder = OrderState & {
   pos_refund_required?: boolean | null
   pos_refund_done_at?: string | null
   payments?: ReadonlyArray<{ kind: string; status: string }>
+  /** The cards of the order (gc_orders), as the admin list returns them. */
+  gift_card_children?: ReadonlyArray<{ mindbody_error?: string | null }>
+}
+
+/** How registerInMindbody (lib/giftshop/fulfillment.ts) starts the note of a card issued for another value. */
+export const VALUE_MISMATCH_PREFIX = 'Valor distinto'
+
+/**
+ * A card of this order was issued in Mindbody for another value than it shows.
+ * The card stays issued, but it says one value and Mindbody another, so staff
+ * correct it there and then say so (`card_value_checked` in
+ * api/admin/orders/[id]).
+ */
+export function cardValueMismatch(o: { gift_card_children?: ReadonlyArray<{ mindbody_error?: string | null }> }): boolean {
+  return (o.gift_card_children ?? []).some((c) => (c.mindbody_error ?? '').startsWith(VALUE_MISMATCH_PREFIX))
 }
 
 /**
@@ -169,7 +184,8 @@ function hasPipelineWorkLeft(o: OrderState): boolean {
  * behind it and something left to do.
  *  - paid and not finished, or finished with its invoice failed;
  *  - refunded on the card, with the refund still to record in Mindbody;
- *  - a lost slot whose hold on the card was not released.
+ *  - a lost slot whose hold on the card was not released;
+ *  - a gift card issued in Mindbody for another value than it shows.
  *
  * An order with no money behind it never counts, whatever it recorded: a
  * declined card, an abandoned checkout, a slot that was lost and its hold
@@ -177,21 +193,23 @@ function hasPipelineWorkLeft(o: OrderState): boolean {
  * about those, and counting them would bury the orders that do need someone.
  */
 export function needsAttention(o: AttentionOrder): boolean {
-  return hasPipelineWorkLeft(o) || posRefundPending(o) || holdNotReleased(o)
+  return hasPipelineWorkLeft(o) || posRefundPending(o) || holdNotReleased(o) || cardValueMismatch(o)
 }
 
 /**
  * The same rule as a PostgREST `or` filter. Whether a hold was released is
  * written on the card row, in another table, so the caller looks those orders
  * up first: use attentionFilterFor (lib/orders/attentionQuery.ts), which does.
+ * The same goes for a card issued for another value: its note is on gc_orders.
  */
-export function attentionFilter(openHoldOrderIds: readonly string[]): string {
+export function attentionFilter(openHoldOrderIds: readonly string[], valueMismatchOrderIds: readonly string[] = []): string {
+  const ids = [...openHoldOrderIds, ...valueMismatchOrderIds]
   return [
     `status.in.(${IN_FLIGHT.join(',')})`,
     `and(status.eq.fulfilled,failure_code.in.(${OPEN_ON_A_FINISHED_ORDER.join(',')}))`,
     'and(pos_refund_required.eq.true,pos_refund_done_at.is.null)',
     // PostgREST rejects an empty `in.()`.
-    ...(openHoldOrderIds.length > 0 ? [`id.in.(${openHoldOrderIds.join(',')})`] : []),
+    ...(ids.length > 0 ? [`id.in.(${ids.join(',')})`] : []),
   ].join(',')
 }
 

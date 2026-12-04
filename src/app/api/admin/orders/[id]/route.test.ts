@@ -658,3 +658,26 @@ describe('POST /api/admin/orders/[id]: closing an order whose capture failed, wi
     expect(order()).toMatchObject({ status: 'cancelled', captured_at: null, mindbody_sale_id: null })
   })
 })
+
+describe('POST /api/admin/orders/[id] with action "card_value_checked"', () => {
+  const note = 'Valor distinto: la tarjeta MO000012 dice 230.05 y Mindbody la emitió por 200.00 (gift card 10121)'
+  const notes = () => world.tables.gc_orders.map((c) => c.mindbody_error)
+  it('clears the value note of this order’s cards, of no other, and records who said so', async () => {
+    seedGiftCardOrder({ status: 'fulfilled' }, { status: 'captured' })
+    world.tables.gc_orders = [
+      { id: 'g1', order_number: 'MO-0004AB-G1', mindbody_error: note },
+      { id: 'g2', order_number: 'MO-0004AB-G2', mindbody_error: 'No Mindbody GC product mapped' },
+      { id: 'g3', order_number: 'MO-0004AC-G1', mindbody_error: note },           // another purchase
+    ]
+    const res = await act('card_value_checked')
+    expect(res.status).toBe(200)
+    expect(notes()).toEqual([null, 'No Mindbody GC product mapped', note])
+    expect(order().notes).toContain('Valor de la gift card dado por corregido por recepcion@example.com')
+    expect(world.calls).toEqual([])
+  })
+  it('refuses an order none of whose cards carries the note', async () => {
+    seedGiftCardOrder({ status: 'fulfilled' }, { status: 'captured' })
+    const res = await act('card_value_checked')
+    expect(res.status).toBe(409)
+  })
+})

@@ -2,7 +2,7 @@ import { NextRequest, NextResponse } from 'next/server'
 import { getGiftCardAdminContext } from '@/lib/giftcards/auth'
 import { loadOrder, ordersAdminClient, runPaidOrderPipeline } from '@/lib/orders/pipeline'
 import {
-  captureUnconfirmed, hasChargeToRefund, hasHoldToRelease, hasPaymentToCapture, holdNotReleased,
+  captureUnconfirmed, hasChargeToRefund, hasHoldToRelease, hasPaymentToCapture, holdNotReleased, VALUE_MISMATCH_PREFIX,
 } from '@/lib/orders/paidStatus'
 import { isImmediateCapture } from '@/lib/orders/giftCardItems'
 import {
@@ -48,6 +48,8 @@ function notDone(res: TilopayModificationResult, rejected: string) {
  *  charge_confirmed staff confirming the charge is in Tilopay after a capture
  *                   that did not come back approved, when `capture` only gets
  *                   refused again; then the pipeline
+ *  card_value_checked  staff confirming they corrected, in Mindbody, a card
+ *                   that was issued there for another value than it shows
  *  close_uncharged  give up an order whose capture failed for good: release
  *                   the hold and cancel the order. The Mindbody appointment is
  *                   not touched; the answer tells staff it is still booked
@@ -204,6 +206,29 @@ export async function POST(
     await supabase.from('orders')
       .update({
         notes: [loaded.order.notes, `Retención dada por liberada por ${ctx.email ?? 'admin'}`].filter(Boolean).join(' | '),
+        updated_at: now,
+      })
+      .eq('id', id)
+    return NextResponse.json({ ok: true })
+  }
+
+  if (action === 'card_value_checked') {
+    // A card was issued in Mindbody for another value than it shows, and staff
+    // corrected it there. Only this purchase's cards that carry the note are
+    // cleared; nothing is asked of Tilopay or Mindbody.
+    const withNote = await supabase
+      .from('gc_orders')
+      .select('id')
+      .like('order_number', `${loaded.order.order_number}-G%`)
+      .like('mindbody_error', `${VALUE_MISMATCH_PREFIX}%`)
+    const cardIds = (withNote.data ?? []).map(c => c.id as string)
+    if (cardIds.length === 0) {
+      return NextResponse.json({ error: 'Este pedido no tiene una gift card con valor distinto.' }, { status: 409 })
+    }
+    await supabase.from('gc_orders').update({ mindbody_error: null }).in('id', cardIds)
+    await supabase.from('orders')
+      .update({
+        notes: [loaded.order.notes, `Valor de la gift card dado por corregido por ${ctx.email ?? 'admin'}`].filter(Boolean).join(' | '),
         updated_at: now,
       })
       .eq('id', id)

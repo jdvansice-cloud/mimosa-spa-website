@@ -1,6 +1,6 @@
 import { describe, it, expect } from 'vitest'
 import {
-  canRetryOrder, captureUnconfirmed, currentFailure, failureIsOver, holdNotReleased, isPaymentClaimed, needsAttention,
+  attentionFilter, canRetryOrder, captureUnconfirmed, currentFailure, failureIsOver, holdNotReleased, isPaymentClaimed, needsAttention,
   posRefundPending,
 } from './paidStatus'
 import { attentionFilterFor } from './attentionQuery'
@@ -272,5 +272,23 @@ describe('needsAttention: what the admin list counts and filters as "necesitan a
 
     expect((data ?? []).map((o) => o.id)).toEqual(expected)
     expect(orders.filter(needsAttention).map((o) => o.id)).toEqual(expected)
+  })
+})
+
+describe('a card issued in Mindbody for another value', () => {
+  const note = 'Valor distinto: la tarjeta MO000012 dice 230.05 y Mindbody la emitió por 200.00 (gift card 10121)'
+  const finished = { status: 'fulfilled', failure_code: null }
+  it('makes a finished order need attention', () => {
+    expect(needsAttention({ ...finished, gift_card_children: [{ mindbody_error: null }, { mindbody_error: note }] })).toBe(true)
+  })
+  it('is not any other card note, and is not an order with no cards', () => {
+    expect(needsAttention({ ...finished, gift_card_children: [{ mindbody_error: 'No Mindbody GC product mapped' }, { mindbody_error: null }] })).toBe(false)
+    expect(needsAttention(finished)).toBe(false)
+  })
+  it('adds those orders to the database filter, with no empty id list', () => {
+    expect(attentionFilter([], ['o9'])).toContain('id.in.(o9)')
+    expect(attentionFilter(['o1'], ['o9'])).toContain('id.in.(o1,o9)')
+    expect(attentionFilter([], [])).toBe(attentionFilter([]))
+    expect(attentionFilter([], [])).not.toContain('id.in.')
   })
 })
