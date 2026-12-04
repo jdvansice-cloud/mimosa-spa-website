@@ -1,0 +1,41 @@
+import { describe, it, expect } from 'vitest'
+import { giftHeroSeason } from './giftHero'
+
+// Noon in Panama on the given day.
+const day = (iso: string) => new Date(`${iso}T17:00:00.000Z`)
+const on = (occasion: string | null, iso: string, shopOpen = true) => giftHeroSeason({ shopOpen, occasion, now: day(iso) })
+
+describe('which gift hero the homepage shows', () => {
+  it('shows a campaign inside its season', () => {
+    expect(on('dic8', '2026-12-04')).toBe('dic8')
+    expect(on('navidad', '2026-12-04')).toBe('navidad')
+    expect(on('feb14', '2027-02-01')).toBe('feb14')
+  })
+  it('turns Día de la Madre into Navidad the day after', () => {
+    expect(on('dic8', '2026-12-08')).toBe('dic8')
+    expect(on('dic8', '2026-12-09')).toBe('navidad')
+    expect(on('dic8', '2026-12-25')).toBe('navidad')
+    expect(on('dic8', '2026-12-26')).toBeNull()
+  })
+  it('shows nothing outside the season, even with the campaign still chosen', () => {
+    expect(on('navidad', '2026-10-14')).toBeNull()
+    expect(on('navidad', '2026-10-15')).toBe('navidad')
+    expect(on('navidad', '2026-12-26')).toBeNull()
+    expect(on('navidad', '2027-06-01')).toBeNull()
+    expect(on('feb14', '2027-01-01')).toBeNull()
+    expect(on('feb14', '2027-01-02')).toBe('feb14')
+    expect(on('feb14', '2027-02-14')).toBe('feb14')
+    expect(on('feb14', '2027-02-15')).toBeNull()
+  })
+  it('counts the day in Panama, not in UTC', () => {
+    // 11:30 pm on 8 Dec in Panama is 04:30 UTC on 9 Dec.
+    expect(giftHeroSeason({ shopOpen: true, occasion: 'dic8', now: new Date('2026-12-09T04:30:00.000Z') })).toBe('dic8')
+    expect(giftHeroSeason({ shopOpen: true, occasion: 'dic8', now: new Date('2026-12-09T05:00:00.000Z') })).toBe('navidad')
+  })
+  it('shows nothing with the shop closed, no campaign, or a campaign it does not know', () => {
+    expect(on('dic8', '2026-12-04', false)).toBeNull()
+    expect(on(null, '2026-12-04')).toBeNull()
+    expect(on('', '2026-12-04')).toBeNull()
+    expect(on('halloween', '2026-12-04')).toBeNull()
+  })
+})
