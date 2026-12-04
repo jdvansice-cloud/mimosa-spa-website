@@ -1,0 +1,109 @@
+/**
+ * Pricing for a gift card made of treatments. Pure on purpose: the shop screen
+ * and the checkout server both call it, so the browser and the server can never
+ * disagree about a total. Only the server's answer is ever charged.
+ */
+
+export type TreatmentGroup = 'body' | 'facial' | 'addon'
+export interface TreatmentOption { id: number; name: string; priceCents: number; durationMinutes: number | null; group: TreatmentGroup }
+export interface PromotionOption { id: string; titleEs: string; titleEn: string | null; services: string[]; priceCents: number }
+export interface TreatmentCardOptions { treatments: TreatmentOption[]; promotions: PromotionOption[] }
+export interface TreatmentSelection { treatments: Array<{ id: number; qty: number }>; promotionId?: string | null }
+export interface TreatmentCardPrice {
+  names: string[] // promotion's services first, then chosen treatments, quantity as repetition
+  subtotalCents: number
+  itbmsCents: number
+  totalCents: number
+  promotionId: string | null
+  promotionName: string | null // titleEs
+  promotionNameEn: string | null // titleEn ?? titleEs
+  promotionOnly: boolean // a promotion and no chosen treatment
+}
+export type TreatmentCardError = 'empty' | 'unavailable' | 'addon_only' | 'bad_quantity' | 'too_many'
+
+export const MAX_QTY_PER_TREATMENT = 10
+export const MAX_TREATMENTS_PER_CARD = 20
+export const TREATMENT_CARD_NAME = { es: 'Gift Card de tratamientos', en: 'Treatments gift card' } as const
+export const TREATMENT_CARD_SUBJECT = { es: 'Tratamientos de spa', en: 'Spa treatments' } as const
+export const TREATMENT_CARD_NOTE = {
+  es: 'Esta gift card equivale al valor de estos tratamientos el día de la compra. Si un precio cambia o la promoción termina, la diferencia se paga en el spa.',
+  en: 'This gift card is worth the value of these treatments on the day it was bought. If a price changes or the promotion ends, the difference is paid at the spa.',
+} as const
+
+export function priceTreatmentCard(
+  selection: TreatmentSelection,
+  options: TreatmentCardOptions
+): { ok: true; price: TreatmentCardPrice } | { ok: false; error: TreatmentCardError } {
+  // The same treatment sent twice counts once, with its quantities added, in the order first chosen.
+  const qtyById = new Map<number, number>()
+  for (const { id, qty } of selection.treatments) qtyById.set(id, (qtyById.get(id) ?? 0) + qty)
+
+  for (const qty of qtyById.values()) {
+    if (!Number.isInteger(qty) || qty < 1 || qty > MAX_QTY_PER_TREATMENT) return { ok: false, error: 'bad_quantity' }
+  }
+
+  const chosen: Array<{ option: TreatmentOption; qty: number }> = []
+  for (const [id, qty] of qtyById) {
+    const option = options.treatments.find((t) => t.id === id)
+    if (!option) return { ok: false, error: 'unavailable' }
+    chosen.push({ option, qty })
+  }
+
+  let promotion: PromotionOption | null = null
+  if (selection.promotionId) {
+    promotion = options.promotions.find((p) => p.id === selection.promotionId) ?? null
+    if (!promotion) return { ok: false, error: 'unavailable' }
+  }
+
+  if (chosen.length === 0 && !promotion) return { ok: false, error: 'empty' }
+  if (!promotion && chosen.every((c) => c.option.group === 'addon')) return { ok: false, error: 'addon_only' }
+  if (chosen.reduce((sum, c) => sum + c.qty, 0) > MAX_TREATMENTS_PER_CARD) return { ok: false, error: 'too_many' }
+
+  const names = [...(promotion?.services ?? [])]
+  let subtotalCents = promotion?.priceCents ?? 0
+  for (const { option, qty } of chosen) {
+    for (let i = 0; i < qty; i++) names.push(option.name)
+    subtotalCents += option.priceCents * qty
+  }
+
+  // ITBMS is rounded once on the whole subtotal, never per treatment.
+  const rate = Number(process.env.NEXT_PUBLIC_ITBM_RATE || '0.07')
+  const itbmsCents = Math.round(subtotalCents * rate)
+
+  return {
+    ok: true,
+    price: {
+      names,
+      subtotalCents,
+      itbmsCents,
+      totalCents: subtotalCents + itbmsCents,
+      promotionId: promotion?.id ?? null,
+      promotionName: promotion?.titleEs ?? null,
+      promotionNameEn: promotion ? promotion.titleEn ?? promotion.titleEs : null,
+      promotionOnly: promotion !== null && chosen.length === 0,
+    },
+  }
+}
+
+/** The card's name: the promotion's title when promotionOnly, otherwise TREATMENT_CARD_NAME. */
+export function treatmentCardName(price: TreatmentCardPrice, locale: 'es' | 'en'): string {
+  if (price.promotionOnly) {
+    return (locale === 'en' ? price.promotionNameEn : price.promotionName) ?? TREATMENT_CARD_NAME[locale]
+  }
+  return TREATMENT_CARD_NAME[locale]
+}
+
+/** qty 0 removes the treatment; other values replace its quantity. Never mutates. */
+export function setTreatmentQty(selection: TreatmentSelection, id: number, qty: number): TreatmentSelection {
+  const rest = selection.treatments.filter((t) => t.id !== id)
+  if (qty === 0) return { ...selection, treatments: rest }
+  const exists = rest.length !== selection.treatments.length
+  const treatments = exists
+    ? selection.treatments.map((t) => (t.id === id ? { id, qty } : { ...t }))
+    : [...selection.treatments.map((t) => ({ ...t })), { id, qty }]
+  return { ...selection, treatments }
+}
+
+export function setPromotion(selection: TreatmentSelection, promotionId: string | null): TreatmentSelection {
+  return { ...selection, treatments: selection.treatments.map((t) => ({ ...t })), promotionId }
+}
