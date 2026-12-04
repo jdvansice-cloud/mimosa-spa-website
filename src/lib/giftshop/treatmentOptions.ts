@@ -109,10 +109,12 @@ export type TreatmentsCardRead = { ok: true; cardId: number | null } | { ok: fal
 /**
  * The Mindbody card treatment gift cards are sold as, read now from the shop
  * settings. Checkout and the Mindbody registration both ask this, never the
- * cached settings: that copy lives ten minutes and keeps the defaults (no card)
- * after one failed read, so it could refuse a sale the owner has switched on,
- * or skip a card that was just paid for. select('*') reads the row whether or
- * not the migration has added the column yet.
+ * cached settings: that copy can be ten minutes old, and getShopSettings
+ * answers with the defaults (no card) for a call whose read failed, so it could
+ * refuse a sale the owner has switched on, or skip a card that was just paid
+ * for. Here a failed read is said out loud ({ ok: false }) and the caller
+ * refuses or retries. select('*') reads the row whether or not the migration
+ * has added the column yet.
  */
 export async function readTreatmentsCardId(supabase: SupabaseClient): Promise<TreatmentsCardRead> {
   try {
