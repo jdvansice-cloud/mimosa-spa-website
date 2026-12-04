@@ -67,6 +67,22 @@ describe('retrying the Mindbody sale of a gift card order from the admin list', 
     expect(order()).toMatchObject({ mindbody_status: 'registered' })
   })
 
+  // Nor does the list show a sale that another run took since and is posting
+  // now, or one whose run stopped before it could write the outcome: the order
+  // says "waiting", and Mindbody may have the sale already.
+  it('posts nothing for a finished order whose sale is waiting, and leaves it for staff to settle', async () => {
+    seedShop(
+      finishedOrder({ mindbody_status: 'pending', mindbody_attempts: 1, mindbody_registered_at: null }),
+      [issuedCard()]
+    )
+
+    const answer = await retryTheSale()
+
+    expect(answer.status).toBe(200)
+    expect(world.giftCardSaleBranches).toEqual([])
+    expect(order()).toMatchObject({ status: 'fulfilled', mindbody_status: 'pending', mindbody_attempts: 1 })
+  })
+
   it('answers with the error, and leaves the sale as failed, when the engine cannot read the order', async () => {
     seedShop(failedSale(), [issuedCard()])
     // The route's own look at the order is answered; the engine's is not.

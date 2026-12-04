@@ -35,6 +35,14 @@ const settingsCanBeRead = () => {
 const order = () => world.tables.gc_orders[0]
 const emails = () => world.emails.map((e) => `${e.kind} to ${e.to}`)
 
+// A paid order that has its card and still waits for its sale: what the cron's
+// run of a paid order finds after a run that stopped before the sale. The run
+// posts the sale and finishes the order. Its emails are marked as sent, so the
+// tests that use it see the sale step alone. (The same waiting sale on an order
+// that is already finished is not posted: see further down.)
+const paidAndWaitingForItsSale = (over: Record<string, unknown> = {}) =>
+  finishedOrder({ status: 'paid', fulfilled_at: null, mindbody_status: 'pending', mindbody_registered_at: null, ...over })
+
 beforeEach(() => {
   resetWorld()
   vi.spyOn(console, 'log').mockImplementation(() => {})
@@ -445,7 +453,7 @@ describe('a paid order that earns a bonus card', () => {
 
 describe('a card already issued that is waiting for its Mindbody sale, when the shop settings cannot be read', () => {
   it('is not sold at branch 1: the sale is marked failed, which the cron retries', async () => {
-    seed(finishedOrder({ mindbody_status: 'pending', mindbody_registered_at: null }), [issuedCard()])
+    seed(paidAndWaitingForItsSale(), [issuedCard()])
     settingsCannotBeRead()
 
     await fulfillOrder('gc1')
@@ -456,7 +464,7 @@ describe('a card already issued that is waiting for its Mindbody sale, when the 
   })
 
   it('is sold at the shop’s branch when the cron retries it', async () => {
-    seed(finishedOrder({ mindbody_status: 'pending', mindbody_registered_at: null }), [issuedCard()])
+    seed(paidAndWaitingForItsSale(), [issuedCard()])
     settingsCannotBeRead()
     await fulfillOrder('gc1')
     settingsCanBeRead()
@@ -469,7 +477,7 @@ describe('a card already issued that is waiting for its Mindbody sale, when the 
   })
 
   it('is sold at once at the branch its order names: that takes no setting', async () => {
-    seed(finishedOrder({ mindbody_status: 'pending', mindbody_registered_at: null, mindbody_location_id: 3 }), [issuedCard()])
+    seed(paidAndWaitingForItsSale({ mindbody_location_id: 3 }), [issuedCard()])
     settingsCannotBeRead()
 
     await fulfillOrder('gc1')
@@ -483,7 +491,7 @@ describe('a card already issued that is waiting for its Mindbody sale, when the 
 // stays the spa's own and the sale is skipped for good. A read the database did
 // not answer says nothing about the mapping.
 describe('a card already issued that is waiting for its Mindbody sale, when the catalogue cannot be read', () => {
-  const waitingForItsSale = () => finishedOrder({ mindbody_status: 'pending', mindbody_registered_at: null })
+  const waitingForItsSale = () => paidAndWaitingForItsSale()
 
   it('is not taken for a card with no Mindbody product: the sale is marked failed, which the cron retries', async () => {
     seed(waitingForItsSale(), [issuedCard()])
@@ -522,7 +530,7 @@ describe('a card already issued that is waiting for its Mindbody sale, when the 
 
 describe('a card already issued whose catalogue item was read and has no Mindbody product', () => {
   it('is not sold in Mindbody, and the order says why', async () => {
-    seed(finishedOrder({ mindbody_status: 'pending', mindbody_registered_at: null }), [issuedCard()])
+    seed(paidAndWaitingForItsSale(), [issuedCard()])
     world.tables.gc_catalog_items = [{ id: 'cat1', kind: 'monetary', mindbody_giftcard_id: null, mindbody_layout_id: null }]
 
     await fulfillOrder('gc1')
@@ -536,7 +544,7 @@ describe('a card already issued whose catalogue item was read and has no Mindbod
 // card and the one the front desk scans. A sale posted without it gets a number
 // of Mindbody's own, and the customer holds a card Mindbody does not know.
 describe('a card waiting for its Mindbody sale, when the card cannot be read for the sale', () => {
-  const waitingForItsSale = () => finishedOrder({ mindbody_status: 'pending', mindbody_registered_at: null })
+  const waitingForItsSale = () => paidAndWaitingForItsSale()
 
   it('is not sold without its serial: nothing is posted, and the sale is marked failed, which the cron retries', async () => {
     seed(waitingForItsSale(), [issuedCard()])
@@ -642,6 +650,45 @@ describe('a paid order, when the database answers the first read of the order an
 
     expect(emails()).toEqual(['purchase to ana@example.com', 'purchase to ventas@mimosa.example'])
     expect(order()).toMatchObject({ status: 'fulfilled', email_sent_at: null })
+  })
+})
+
+// A waiting sale is posted by the run that finishes its order. On a finished
+// order "waiting" no longer means "not posted yet": a run began the sale and
+// never wrote how it ended (it was killed, or the write was lost), or another
+// run took a failed sale a moment ago and is posting it right now. Mindbody may
+// have the sale either way, and there is no proven way to ask it. The cron
+// reports such an order and posts nothing; neither does any run of the engine,
+// whoever starts it (the admin list may still show the sale as failed).
+describe('a finished order whose Mindbody sale is still waiting', () => {
+  const saleOutcomeUnknown = () =>
+    finishedOrder({ mindbody_status: 'pending', mindbody_attempts: 1, mindbody_registered_at: null })
+
+  it('is not posted by a retry of the sale', async () => {
+    seed(saleOutcomeUnknown(), [issuedCard()])
+
+    await fulfillOrder('gc1', undefined, { retryFailedSale: true })
+
+    expect(world.giftCardSaleBranches).toEqual([])
+    expect(order()).toMatchObject({ status: 'fulfilled', mindbody_status: 'pending', mindbody_attempts: 1 })
+  })
+
+  it('is not posted by a plain run of the order either', async () => {
+    seed(saleOutcomeUnknown(), [issuedCard()])
+
+    await fulfillOrder('gc1')
+
+    expect(world.giftCardSaleBranches).toEqual([])
+    expect(order()).toMatchObject({ status: 'fulfilled', mindbody_status: 'pending', mindbody_attempts: 1 })
+  })
+
+  // Nothing is asked of Mindbody at all: not the buyer's client, not the payment methods.
+  it('asks Mindbody for nothing', async () => {
+    seed(saleOutcomeUnknown(), [issuedCard()])
+
+    await fulfillOrder('gc1', undefined, { retryFailedSale: true })
+
+    expect(world.calls.filter((call) => call.startsWith('mindbody:'))).toEqual([])
   })
 })
 

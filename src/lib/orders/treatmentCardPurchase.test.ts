@@ -24,11 +24,11 @@ const cards = () => world.tables.gc_orders
 const names = ['Masaje Relajante', 'Masaje Relajante', 'Facial Hidratante']
 const noCardChosen = 'No hay tarjeta de Mindbody elegida para gift cards de tratamientos'
 // What the cron's Mindbody retry (and staff "Reintentar") does: only a failed
-// card is set back to pending and run through the pipeline again.
+// card is run through the engine again, which is asked to post its sale once
+// more. The engine takes the sale itself; nothing marks it as waiting first.
 const retryMindbody = async () => {
   if (cards()[0].mindbody_status !== 'failed') return
-  cards()[0].mindbody_status = 'pending'
-  await fulfillOrder(cards()[0].id as string)
+  await fulfillOrder(cards()[0].id as string, undefined, { retryFailedSale: true })
 }
 
 beforeEach(() => {

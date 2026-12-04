@@ -369,8 +369,15 @@ export async function fulfillOrder(
   })
 
   // --- Step 2: Mindbody registration (async, retryable, never blocks) ------
+  // A waiting sale is posted by the run that finishes the order, and by no
+  // other. On a finished order "waiting" no longer means "not posted yet": a
+  // run began the sale and never wrote how it ended (it was killed, or the
+  // write was lost), or another run took a failed sale a moment ago and is
+  // posting it now. Mindbody may have the sale either way, so no run posts it,
+  // whoever starts it: the cron reports the order until staff settle it
+  // (pass (h)).
   const saleIsDue =
-    order.mindbody_status === 'pending' ||
+    (order.mindbody_status === 'pending' && order.status === 'paid') ||
     (order.mindbody_status === 'failed' && opts.retryFailedSale === true)
   // False only when Mindbody took the sale in this run and that could not be
   // written on the order (see registerInMindbody and step 4).
@@ -450,8 +457,9 @@ interface OrderToSell {
  *
  * Waiting ('pending') on a finished order therefore means one thing: a run
  * began this sale and its outcome was never written (the run was killed, or the
- * write failed). Mindbody may or may not have that sale, so nothing retries it
- * by itself: the cron reports it instead (pass (h)).
+ * write failed). Mindbody may or may not have that sale, so nothing retries it:
+ * the cron reports it instead (pass (h)), and fulfillOrder does not come here
+ * for it, whoever started the run (see saleIsDue).
  *
  * Answers `false` in one case: Mindbody took the sale, and that could not be
  * written on the order. The order still says 'pending' then, so the caller must
