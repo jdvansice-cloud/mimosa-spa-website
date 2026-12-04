@@ -75,6 +75,13 @@ export const world = {
    */
   rowReadsAnswered: {} as Record<string, boolean[]>,
   /**
+   * The same for the next reads of a LIST of rows, per table and in order. An
+   * order's items and its payments are read as lists, once each time a step of
+   * the pipeline reads the order: `{ order_items: [true, false] }` is a run
+   * whose second read of the items is not answered.
+   */
+  listReadsAnswered: {} as Record<string, boolean[]>,
+  /**
    * The next writes (insert, upsert, update), per table and in order: `false`
    * is a write the database does not take (nothing is stored or changed, and
    * the answer is an error), `true` one it takes. Past the end of the list
@@ -106,6 +113,7 @@ export function resetWorld(): void {
   world.cached = {}
   world.watiConfigured = false
   world.rowReadsAnswered = {}
+  world.listReadsAnswered = {}
   world.writesTaken = {}
 }
 
@@ -132,7 +140,7 @@ const database: FakeOptions = {
       world.failedReads.splice(at, 1)
       return true
     }
-    return read.oneRow && world.rowReadsAnswered[table]?.shift() === false
+    return (read.oneRow ? world.rowReadsAnswered : world.listReadsAnswered)[table]?.shift() === false
   },
   writeFails: (table) => world.writesTaken[table]?.shift() === false,
 }

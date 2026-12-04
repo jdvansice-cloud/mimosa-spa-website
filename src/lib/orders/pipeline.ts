@@ -123,19 +123,35 @@ export interface LoadedOrder {
   payments: OrderPaymentRow[]
 }
 
+/**
+ * The order with its items and its payments, or null when there is no such
+ * order.
+ *
+ * Throws when the database did not answer for its items. Supabase answers
+ * `{ data, error }` instead of throwing, and a read that was not answered is
+ * not an empty answer: an order taken to have no items is one with nothing to
+ * book, a card that was charged at once and no gift card to issue. Every
+ * caller stops there with the order as it was, and whatever runs it next (the
+ * buyer's page loaded again, the orders cron, the button pressed again) reads
+ * it afresh.
+ */
 export async function loadOrder(
   supabase: SupabaseClient,
   orderId: string
 ): Promise<LoadedOrder | null> {
   // The three reads do not depend on each other: asked together, one wait.
-  const [{ data: order }, { data: items }, { data: payments }] = await Promise.all([
+  const [{ data: order }, items, { data: payments }] = await Promise.all([
     supabase.from('orders').select('*').eq('id', orderId).single(),
     supabase.from('order_items').select('*').eq('order_id', orderId).order('sort_order'),
     supabase.from('order_payments').select('*').eq('order_id', orderId),
   ])
+  if (items.error) throw orderNotRead(orderId, 'items', items.error)
   if (!order) return null
-  return { order, items: items ?? [], payments: payments ?? [] }
+  return { order, items: items.data ?? [], payments: payments ?? [] }
 }
+
+const orderNotRead = (orderId: string, part: string, error: { message: string }) =>
+  new Error(`order ${orderId} could not be read (its ${part}): ${error.message}`)
 
 const nowIso = () => new Date().toISOString()
 
