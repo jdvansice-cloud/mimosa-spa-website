@@ -121,6 +121,7 @@
     "validUntil": "Promotion valid until",
     "priceNote": "Price does not include ITBM",
     "bookNow": "Book Now",
+    "giftThis": "Gift this promotion",
     "whatsappMessage": "Hi, I'd like to book the {title} promotion.",
     "noPromotions": "No promotions available at this time.",
     "loading": "Loading promotions...",

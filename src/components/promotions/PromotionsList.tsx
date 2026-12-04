@@ -4,12 +4,23 @@ import { useState, useEffect } from 'react'
 import { useTranslations } from 'next-intl'
 import { Loader2 } from 'lucide-react'
 import { PromotionCard } from './PromotionCard'
+import { FEATURES, GIFT_CARDS_PATH } from '@/lib/nav'
 import type { Promotion } from '@/types'
 
 export function PromotionsList() {
   const t = useTranslations('promotions')
   const [promotions, setPromotions] = useState<Promotion[]>([])
   const [isLoading, setIsLoading] = useState(true)
+  // Gifting a promotion needs the shop, the bag and treatment cards all on.
+  const [canGift, setCanGift] = useState(false)
+
+  useEffect(() => {
+    if (!FEATURES.giftShop || !FEATURES.bag) return
+    fetch('/api/giftcards/catalog')
+      .then((r) => r.json())
+      .then((data) => setCanGift(data?.shopEnabled === true && data?.treatmentCards === true))
+      .catch(() => setCanGift(false))
+  }, [])
 
   useEffect(() => {
     async function fetchPromotions() {
@@ -53,6 +64,7 @@ export function PromotionsList() {
             key={promotion.id}
             promotion={promotion}
             defaultOpen
+            giftHref={canGift && promotion.price > 0 ? `${GIFT_CARDS_PATH}?regalar=${promotion.id}` : null}
           />
         ))}
       </div>

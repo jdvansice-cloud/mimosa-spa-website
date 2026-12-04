@@ -125,6 +125,14 @@ export function builderMessageKey(error: TreatmentCardError): 'builderEmpty' | '
   return 'builderEmpty'
 }
 
+const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
+
+/** The promotion a "Regalar esta promoción" link names: the `regalar` value when it is a UUID, otherwise null. */
+export function promotionIdFromSearch(search: string): string | null {
+  const value = new URLSearchParams(search).get('regalar')
+  return value && UUID_RE.test(value) ? value : null
+}
+
 /** Where the builder starts: the promotion a link names when it is still offered, otherwise nothing chosen. */
 export function startingSelection(options: TreatmentCardOptions, promotionId?: string | null): TreatmentSelection {
   const offered = !!promotionId && options.promotions.some((p) => p.id === promotionId)

@@ -12,7 +12,7 @@ import { ShopStepHeader } from './ShopStepHeader'
 import { ShopBottomBar } from './ShopBottomBar'
 import { TreatmentCardBuilder, type BuiltTreatmentCard } from './TreatmentCardBuilder'
 import { recapLine } from '@/lib/giftshop/recap'
-import { treatmentCardName, type TreatmentCardOptions } from '@/lib/giftshop/treatmentCard'
+import { treatmentCardName, promotionIdFromSearch, type TreatmentCardOptions } from '@/lib/giftshop/treatmentCard'
 import { formatTreatmentNames } from '@/lib/giftcards/treatments'
 import { usd, usdWhole } from '@/lib/money'
 
@@ -110,9 +110,9 @@ export function GiftShopClient({ locale }: { locale: string }) {
   const [error, setError] = useState<string | null>(null)
   const [fieldErrors, setFieldErrors] = useState<FieldErrors>({})
   const [justAdded, setJustAdded] = useState(false)
-  // Gifts of treatments. initialPromotionId stays null until a link can name a
-  // promotion; when it does, the shop opens on the treatments builder.
-  const [initialPromotionId] = useState<string | null>(null)
+  // Gifts of treatments. A "Regalar esta promoción" link names a promotion; the
+  // shop then opens on the treatments builder with it chosen.
+  const [initialPromotionId, setInitialPromotionId] = useState<string | null>(null)
   const [modeChoice, setModeChoice] = useState<PickMode | null>(null)
   const [treatmentOptions, setTreatmentOptions] = useState<TreatmentCardOptions | null>(null)
   const [treatmentOptionsFailed, setTreatmentOptionsFailed] = useState(false)
@@ -127,6 +127,13 @@ export function GiftShopClient({ locale }: { locale: string }) {
     setForm({ ...form, [key]: value })
     if (key in fieldErrors) setFieldErrors(({ [key as keyof FieldErrors]: _omit, ...rest }) => rest)
   }
+
+  // The link is read after the first render so it matches the server's. The
+  // catalog and the treatments arrive later, so the id is already set when the
+  // tab opens and when the builder mounts.
+  useEffect(() => {
+    setInitialPromotionId(promotionIdFromSearch(window.location.search))
+  }, [])
 
   useEffect(() => {
     fetch('/api/giftcards/catalog')
@@ -202,6 +209,8 @@ export function GiftShopClient({ locale }: { locale: string }) {
       setCustom(null)
       setBuilt(null)
       setBuilderKey((k) => k + 1)
+      // The next gift starts empty, not with the linked promotion again.
+      setInitialPromotionId(null)
       setForm({ ...form, recipientName: '', recipientEmail: '', recipientPhone: '', message: '', scheduledDate: '' })
       setStep('pick')
       setJustAdded(true)
