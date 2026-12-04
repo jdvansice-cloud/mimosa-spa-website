@@ -191,6 +191,36 @@ describe('emitCreditNoteForOrder', () => {
     expect(outcome).toMatchObject({ ok: false, error: expect.stringMatching(NOT_READ) })
     expect(provider.documents).toEqual([])
   })
+
+  /** What the provider was sent, as text: enough to tell whether a document names another. */
+  const sent = (n: number) => JSON.stringify(provider.documents[n])
+
+  it('names the invoice it credits', async () => {
+    chargedTreatment()
+    await emitInvoiceForOrder('o1', { supabase: database() })
+
+    expect(await emitCreditNoteForOrder('o1', database())).toMatchObject({ ok: true })
+
+    expect(provider.documents).toHaveLength(2)
+    expect(sent(1)).toContain('"cufeReferenciado":"FE0120000000000-CUFE"')
+    expect(invoices().map((i) => [i.doc_type, i.referenced_cufe])).toEqual([['01', null], ['04', 'FE0120000000000-CUFE']])
+  })
+
+  // Not answered, the look-up of the invoice read as "this order was never
+  // invoiced", and the note went out naming no invoice. A credit note cannot
+  // be taken back either, and every retry of it carries the same empty
+  // reference forward.
+  it('asks for no credit note when the invoice it credits could not be looked up', async () => {
+    chargedTreatment()
+    await emitInvoiceForOrder('o1', { supabase: database() })
+    world.rowReadsAnswered.electronic_invoices = [false]
+
+    const outcome = await emitCreditNoteForOrder('o1', database())
+
+    expect(provider.documents).toHaveLength(1)
+    expect(invoices().map((i) => i.doc_type)).toEqual(['01'])
+    expect(outcome).toMatchObject({ ok: false, unanswered: true, error: expect.stringMatching(NOT_READ) })
+  })
 })
 
 // The run reads the order for its invoice like it does for every other step.

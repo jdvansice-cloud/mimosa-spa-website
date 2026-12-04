@@ -311,13 +311,16 @@ export async function emitCreditNoteForOrder(
   supabase?: SupabaseClient
 ): Promise<EmitOutcome> {
   const db = supabase ?? ordersAdminClient()
-  const { data: original } = await db
+  const { data: original, error: originalNotRead } = await db
     .from('electronic_invoices')
     .select('cufe')
     .eq('order_id', orderId)
     .eq('doc_type', DOC_TYPE_FACTURA)
     .eq('status', 'authorized')
     .maybeSingle()
+  // Not answered is not "never invoiced": the note would go out naming no
+  // invoice, and a credit note cannot be taken back either.
+  if (originalNotRead) return notAnswered(`the invoice of order ${orderId} could not be read`, originalNotRead)
 
   return emitInvoiceForOrder(orderId, {
     docType: DOC_TYPE_NOTA_CREDITO_REF,
