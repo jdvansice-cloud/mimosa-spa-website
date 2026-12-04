@@ -5,7 +5,6 @@ import Link from 'next/link'
 import type { ReactNode } from 'react'
 import { useTranslations, useLocale } from 'next-intl'
 import { Calendar, Gift } from 'lucide-react'
-import { motion, useReducedMotion } from 'framer-motion'
 import { HomeBookingButton } from '@/components/shared/HomeBookingButton'
 import { trackEvent } from '@/lib/analytics'
 import { GIFT_SHOP_PATH } from '@/lib/nav'
@@ -33,7 +32,6 @@ interface GiftHeroProps {
 export function GiftHero({ season, treatments, image, rating }: GiftHeroProps) {
   const t = useTranslations('home.giftHero')
   const locale = useLocale()
-  const still = useReducedMotion()
 
   const seasonLine = { dic8: t('season.dic8'), navidad: t('season.navidad'), feb14: t('season.feb14') }[season]
   const cardName = { dic8: t('cardName.dic8'), navidad: t('cardName.navidad'), feb14: t('cardName.feb14') }[season]
@@ -46,19 +44,16 @@ export function GiftHero({ season, treatments, image, rating }: GiftHeroProps) {
         {image && <Image src={image} alt="" fill priority className="object-cover" sizes="100vw" />}
         <div className="absolute inset-0 bg-gradient-to-b from-dark/70 via-dark/55 to-dark/75" />
 
-        <motion.div
-          initial={still ? false : { opacity: 0, y: 30 }}
-          animate={{ opacity: 1, y: 0 }}
-          transition={{ duration: 0.8, ease: 'easeOut' }}
-          className="relative z-10 container-spa w-full py-12 md:py-20 grid items-center gap-10 md:grid-cols-[minmax(0,1.4fr)_minmax(0,1fr)] text-white"
-        >
+        {/* The entrance is plain CSS: the words are in the page before any script
+            runs, and a visitor who asks for reduced motion gets none. */}
+        <div className="relative z-10 container-spa w-full py-12 md:py-20 grid items-center gap-10 md:grid-cols-[minmax(0,1.4fr)_minmax(0,1fr)] text-white motion-safe:animate-slide-up">
           <div className="text-center md:text-left">
+            {/* On a phone the line stands alone, smaller, so the date stays on one line. */}
             <div className="flex items-center justify-center md:justify-start gap-4 mb-6">
-              <span className="w-10 h-px bg-gold" />
-              <span className="text-gold text-sm tracking-[0.2em] uppercase font-medium drop-shadow-lg">
+              <span className="hidden md:block w-10 h-px bg-gold" />
+              <span className="text-gold text-xs sm:text-sm tracking-[0.12em] sm:tracking-[0.2em] uppercase font-medium drop-shadow-lg text-balance">
                 {seasonLine}
               </span>
-              <span className="w-10 h-px bg-gold md:hidden" />
             </div>
 
             <h1
@@ -89,7 +84,8 @@ export function GiftHero({ season, treatments, image, rating }: GiftHeroProps) {
             {rating && <div className="mt-6 flex justify-center md:justify-start">{rating}</div>}
           </div>
 
-          {/* What the recipient gets, in the look of the card's own page. Decoration only. */}
+          {/* What the recipient gets, in the look of the card's own page. Decoration only.
+              It lists treatments only where treatment cards are on sale. */}
           <div aria-hidden className="mx-auto w-full max-w-[260px] md:max-w-xs md:rotate-2 rounded-2xl overflow-hidden bg-cream shadow-2xl">
             <div className="bg-dark text-cream text-center py-3">
               <p className="font-display text-xl leading-none">Mimosa</p>
@@ -99,13 +95,13 @@ export function GiftHero({ season, treatments, image, rating }: GiftHeroProps) {
               <p className="text-xs text-dark/60">{t('cardFor')}</p>
               <p className="font-display text-2xl text-dark mb-3">{cardName}</p>
               <div className="border border-gold rounded-xl px-3 py-3 text-sm text-dark/80 leading-relaxed">
-                <p>{t('cardLine1')}</p>
-                <p>{t('cardLine2')}</p>
+                <p>{treatments ? t('cardLine1') : t('cardNote1')}</p>
+                <p>{treatments ? t('cardLine2') : t('cardNote2')}</p>
               </div>
               <p className="text-xs text-dark/60 mt-3">{t('cardFrom')}</p>
             </div>
           </div>
-        </motion.div>
+        </div>
       </section>
 
       <div className="bg-cream border-b border-beige-300">
