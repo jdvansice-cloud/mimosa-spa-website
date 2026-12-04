@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { ordersAdminClient } from '@/lib/orders/pipeline'
-import { emitInvoiceForOrder } from '@/lib/efactura/emit'
+import { emitInvoiceForOrder, reissueDocument } from '@/lib/efactura/emit'
 
 export const maxDuration = 300
 
@@ -52,26 +52,38 @@ export async function GET(request: NextRequest) {
     .limit(BATCH_SIZE)
 
   for (const row of retryable ?? []) {
-    // Free the one-active-factura slot, then re-emit from scratch: the payload
-    // is rebuilt from current order data, so a data fix is picked up.
-    await supabase
-      .from('electronic_invoices')
-      .update({ status: 'cancelled', updated_at: new Date().toISOString() })
-      .eq('id', row.id)
+    // A document whose issuing stopped midway holds the order's one active
+    // invoice, so nothing can be issued beside it. Marked rejected it frees
+    // that, and it is still a document to retry if this attempt stops short.
+    if (row.status === 'emitting') {
+      await supabase
+        .from('electronic_invoices')
+        .update({
+          status: 'rejected',
+          error: 'Emisión interrumpida: no se registró la respuesta del PAC',
+          updated_at: new Date().toISOString(),
+        })
+        .eq('id', row.id)
+        .eq('status', 'emitting')
+    }
 
-    const outcome = await emitInvoiceForOrder(row.order_id as string, {
-      supabase,
-      docType: row.doc_type,
-      referencedCufe: row.referenced_cufe ?? undefined,
-    })
+    // Issued again from scratch: the payload is rebuilt from current order
+    // data, so a data fix is picked up. The old document is retired once a
+    // new one has taken its place, not before (see reissueDocument).
+    const outcome = await reissueDocument(supabase, { ...row, order_id: row.order_id as string })
     results.retried++
     if (!outcome.ok) {
       results.failed++
-      // Carry the attempt count forward onto the new row.
-      await supabase
-        .from('electronic_invoices')
-        .update({ attempts: (row.attempts ?? 0) + 1 })
-        .eq('id', outcome.invoiceId ?? '')
+      // Carry the attempt count forward onto the new row. With no new row the
+      // old document is still the one to retry and takes the count, unless
+      // the database did not answer: the provider was asked for nothing, and
+      // that is not one of the attempts the document gets.
+      if (outcome.invoiceId || !outcome.unanswered) {
+        await supabase
+          .from('electronic_invoices')
+          .update({ attempts: (row.attempts ?? 0) + 1 })
+          .eq('id', outcome.invoiceId ?? row.id)
+      }
     }
   }
 
