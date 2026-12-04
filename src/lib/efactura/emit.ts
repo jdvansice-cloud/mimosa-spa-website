@@ -186,7 +186,7 @@ export async function emitInvoiceForOrder(
     let usingTaxId = !!tax.ruc
     let payload = buildPayload(usingTaxId)
 
-    const { data: created } = await supabase
+    const { data: created, error: rowNotWritten } = await supabase
       .from('electronic_invoices')
       .insert({
         order_id: orderId,
@@ -201,6 +201,17 @@ export async function emitInvoiceForOrder(
       })
       .select('id')
       .single()
+    // The provider is asked only once there is a row to record its answer on.
+    // Without one, a document it authorizes exists at the DGI with nothing
+    // here that says so, and the next run asks for another. The database also
+    // refuses the row when the order already has a document being issued (one
+    // active invoice per order), which is the same answer: not now.
+    if (rowNotWritten || !created) {
+      return notAnswered(
+        `the document row of order ${orderId} could not be written`,
+        rowNotWritten ?? { message: 'no row came back' }
+      )
+    }
     invoiceRow = created
 
     let result = await emitInvoice(config, payload)

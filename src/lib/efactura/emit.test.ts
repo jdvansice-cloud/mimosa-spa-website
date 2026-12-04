@@ -146,6 +146,21 @@ describe('emitInvoiceForOrder', () => {
     expect(outcome).toMatchObject({ ok: false, unanswered: true })
   })
 
+  // The row is what the provider's answer is recorded on. With no row, a
+  // document it authorized exists at the DGI and nothing here says so. The
+  // database also refuses the row when the order already has a document being
+  // issued (one active invoice per order).
+  it('asks the provider for nothing when the document\'s row could not be written', async () => {
+    chargedTreatment()
+    world.writesTaken.electronic_invoices = [false]
+
+    const outcome = await emitInvoiceForOrder('o1', { supabase: database() })
+
+    expect(provider.documents).toEqual([])
+    expect(invoices()).toEqual([])
+    expect(outcome).toMatchObject({ ok: false, unanswered: true, error: expect.stringMatching(/could not be written/) })
+  })
+
   // The step is reached again for an order that already has its invoice: by the
   // run, when the cron resumes an order or staff press "Reintentar", and by the
   // invoicing cron for an order whose own row was not marked. Its look-up of
@@ -253,12 +268,16 @@ describe('an invoiced treatment run again when the look-up of its invoice is not
   })
 })
 
-// On its first run the invoice step reads the invoicing set-up before it asks
-// the provider. Not answered, that read passed for "invoicing is not set up",
-// which is an order with nothing left to invoice: it was sold and finished
-// without its invoice, with no document row and no failure on it.
+// On its first run the invoice step reads the invoicing set-up and writes the
+// document's row before it asks the provider. Not answered, the read passed
+// for "invoicing is not set up", which is an order with nothing left to
+// invoice: it was sold and finished without its invoice, with no document row
+// and no failure on it. A row that was not written did not stop the step: the
+// provider was asked, its document was recorded nowhere, and the order was
+// sold and finished as one whose invoice had failed.
 describe.each<[string, () => void]>([
   ['the invoicing set-up is not read', () => { world.rowReadsAnswered.efactura_config = [false] }],
+  ['the document\'s row is not written', () => { world.writesTaken.electronic_invoices = [false] }],
 ])('a paid treatment when %s', (_what, lose) => {
   const run = () => runPaidOrderPipeline('o1', 'https://mimosa.example').then((outcome) => outcome, (e: unknown) => e)
 
@@ -271,7 +290,7 @@ describe.each<[string, () => void]>([
     expect(provider.documents).toEqual([])
     expect(world.calls).not.toContain('mindbody:sale')
     expect(order()).toMatchObject({ status: 'captured', mindbody_sale_id: null, failure_code: null })
-    expect(String(outcome)).toMatch(NOT_READ)
+    expect(String(outcome)).toMatch(/could not be (read|written)/)
   })
 
   it('is invoiced and sold by the next run, once each', async () => {
