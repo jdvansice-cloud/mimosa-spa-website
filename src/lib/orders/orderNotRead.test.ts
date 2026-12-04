@@ -145,6 +145,8 @@ const afterTheResponse = async () => {
 }
 /** The page the route sent the buyer to, when it answered at all. */
 const sentTo = (answer: unknown) => (answer instanceof Response ? answer.headers.get('location') : null)
+/** Where the callback sends a buyer whose order it could not read (fixed text, nothing about the order). */
+const VERIFYING_PAGE = 'https://mimosa.example/es/checkout/error?reason=verifying'
 /** A $100 massage; the buyer is still on the payment page. */
 const treatmentBeingPaid = () => seedServiceOrder()
 
@@ -268,7 +270,8 @@ describe('a paid order whose items the database did not answer for', () => {
     expect(world.calls).toEqual([])
     expect(order()).toMatchObject({ status: 'totals_verified', captured_at: null })
     expect(cardPayment().status).toBe('pending')
-    expect(String(answer)).toMatch(NOT_READ)
+    // The buyer is told their payment is being verified, not left on a bare error.
+    expect(sentTo(answer)).toBe(VERIFYING_PAGE)
   })
 
   theBuyerLoadsThePageAgain('order_items')
@@ -413,9 +416,9 @@ describe('a paid order whose payments the database did not answer for', () => {
 
     const answer = await comeBack()
 
-    expect(sentTo(answer)).toBeNull()
+    // "We are verifying your payment, do not pay again", with nothing done to the order.
+    expect(sentTo(answer)).toBe(VERIFYING_PAGE)
     expect(order().status).toBe('totals_verified')
-    expect(String(answer)).toMatch(NOT_READ)
   })
 
   theBuyerLoadsThePageAgain('order_payments')

@@ -402,12 +402,33 @@ export async function POST(request: NextRequest) {
 
   // ---- Full gift-card cover: no gateway, run the pipeline right now ----
   if (cardCents <= 0) {
-    await supabase.from('orders')
+    const { data: claimed } = await supabase.from('orders')
       .update({ status: 'authorized', authorized_at: new Date().toISOString() })
       .eq('id', order.id).eq('status', 'totals_verified')
+      .select('id')
     await supabase.from('order_payments')
       .update({ status: 'authorized' }).eq('order_id', order.id).eq('kind', 'gift_card')
-    const outcome = await runPaidOrderPipeline(order.id, request.nextUrl.origin)
+    let outcome: Awaited<ReturnType<typeof runPaidOrderPipeline>>
+    try {
+      outcome = await runPaidOrderPipeline(order.id, request.nextUrl.origin)
+    } catch (e) {
+      // The run stopped on a read the database did not answer (it throws for
+      // that). An error with nothing in it left the buyer on this page with
+      // their bag, free to order again, while the first order went on.
+      console.error(
+        'Checkout: the run of', order.order_number, 'stopped',
+        claimed?.length ? '(the cron runs it again):' : '(and the order was not taken as paid):',
+        e instanceof Error ? e.message : e
+      )
+      // Taken as paid: the orders cron runs it again, and the thank-you page
+      // says "we are confirming your payment, do not pay again" until then.
+      if (claimed?.length) {
+        return NextResponse.json({ paid: true, redirect: graciasUrl, orderNumber: order.order_number })
+      }
+      // Not taken: no run is coming for it, so the buyer is not told to wait.
+      // Nothing was booked and no gift card was redeemed.
+      return NextResponse.json({ error: 'No pudimos completar el pedido. Intenta de nuevo.' }, { status: 500 })
+    }
     if (!outcome.ok && outcome.reason === 'not_paid') {
       // The claim above did not take (a database error): nothing was booked
       // and no gift card was redeemed, so the buyer is not told it is paid.

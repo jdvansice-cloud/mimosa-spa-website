@@ -17,6 +17,10 @@ const state = vi.hoisted(() => ({
   reads: [] as string[],
   /** Tables whose reads the database does not answer. */
   failReads: [] as string[],
+  /** The next writes, per table and in order: `false` is a write the database does not take. */
+  writesTaken: {} as Record<string, boolean[]>,
+  /** The paid-order pipeline stops on a read the database did not answer (it throws, as the real one does). */
+  pipelineStops: false,
 }))
 
 vi.mock('@/lib/nav', () => ({ SITE_URL: 'https://mimosa.example' }))
@@ -39,9 +43,11 @@ vi.mock('@/lib/orders/pipeline', async () => {
       fakeSupabase(state.tables, {
         defaults: { orders: () => ({ order_number: 'MO-0007AB' }) },
         readFails: (table) => { state.reads.push(table); return state.failReads.includes(table) },
+        writeFails: (table) => state.writesTaken[table]?.shift() === false,
       }),
     runPaidOrderPipeline: async (orderId: string) => {
       state.paidWithoutCard.push(orderId)
+      if (state.pipelineStops) throw new Error(`order ${orderId} could not be read (its items): the database did not answer`)
       return { ok: true }
     },
   }
@@ -112,6 +118,8 @@ beforeEach(() => {
   state.paidWithoutCard = []
   state.reads = []
   state.failReads = []
+  state.writesTaken = {}
+  state.pipelineStops = false
   vi.stubGlobal('fetch', servicesRoute)
 })
 afterEach(() => vi.unstubAllGlobals())
@@ -160,6 +168,52 @@ describe('POST /api/checkout and the site-wide online discount', () => {
     expect(state.cardAsks).toEqual([])
     expect(state.paidWithoutCard).toEqual([order().id])
     expect(await res.json()).toMatchObject({ paid: true })
+  })
+})
+
+// An order with nothing left for the card (a gift card covers it, or it costs
+// nothing) is run right here, with no bank page in between. The run reads the
+// order, and stops (it throws) when the database does not answer. An error
+// with nothing in it left the buyer on the checkout page with their bag, free
+// to order again, while the orders cron went on to finish the first order.
+describe('POST /api/checkout for an order with nothing left for the card, when its run stops on a read', () => {
+  let logged: ReturnType<typeof vi.spyOn>
+  beforeEach(() => {
+    withStoredDiscount({ online_discount_active: true, online_discount_percent: 100 })
+    state.pipelineStops = true
+    logged = vi.spyOn(console, 'error').mockImplementation(() => {})
+  })
+  afterEach(() => vi.restoreAllMocks())
+
+  it('sends the buyer to the thank-you page, which says "confirming" until the order is finished', async () => {
+    const res = await payForOneTreatment()
+
+    expect(res.status).toBe(200)
+    const answer = await res.json()
+    expect(answer).toMatchObject({ paid: true, orderNumber: 'MO-0007AB' })
+    expect(answer.redirect).toContain('https://mimosa.example/es/checkout/gracias?o=MO-0007AB&k=')
+  })
+
+  it('leaves the order authorized, which the orders cron runs again, and says so in the log', async () => {
+    await payForOneTreatment()
+
+    expect(order().status).toBe('authorized')
+    expect(state.paidWithoutCard).toEqual([order().id])
+    expect(logged).toHaveBeenCalledTimes(1)
+    expect(logged.mock.calls[0].join(' ')).toContain('MO-0007AB')
+    expect(logged.mock.calls[0].join(' ')).toContain('the database did not answer')
+  })
+
+  // No run is coming for an order that was never taken as paid: nothing would
+  // finish it, so the buyer is not told to wait for it.
+  it('asks the buyer to try again when the order could not be taken as paid either', async () => {
+    state.writesTaken = { orders: [true, false] } // the order is created; its claim is not taken
+
+    const res = await payForOneTreatment()
+
+    expect(res.status).toBe(500)
+    expect(await res.json()).toEqual({ error: 'No pudimos completar el pedido. Intenta de nuevo.' })
+    expect(order().status).toBe('totals_verified')
   })
 })
 
