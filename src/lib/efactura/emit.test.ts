@@ -115,6 +115,37 @@ describe('emitInvoiceForOrder', () => {
     }
   )
 
+  // "Not set up" is an answer, and an order invoiced under no set-up is done.
+  // A read that was not answered used to pass for it.
+  it('answers that the invoicing set-up could not be read, instead of "not set up"', async () => {
+    chargedTreatment()
+    world.rowReadsAnswered.efactura_config = [false]
+
+    const outcome = await emitInvoiceForOrder('o1', { supabase: database() })
+
+    expect(outcome).toMatchObject({ ok: false, unanswered: true, error: expect.stringMatching(NOT_READ) })
+    expect(provider.documents).toEqual([])
+    expect(invoices()).toEqual([])
+  })
+
+  // Web orders are invoiced under "Mimosa Online", and under the spa's own
+  // branch only when the online one does not exist. The spa's branch invoices
+  // its counter sales, so it is set up too.
+  it('does not invoice under the spa\'s own branch when the online one could not be read', async () => {
+    chargedTreatment()
+    world.tables.efactura_config.push({
+      location_id: 1, api_key: 'test-key-cde', environment: 'test', punto_facturacion: '001', codigo_sucursal: '0000',
+      label: 'Costa del Este', default_cpbs_code_short: null, enabled: true,
+    })
+    world.rowReadsAnswered.efactura_config = [false]
+
+    const outcome = await emitInvoiceForOrder('o1', { supabase: database() })
+
+    expect(provider.documents).toEqual([])
+    expect(invoices()).toEqual([])
+    expect(outcome).toMatchObject({ ok: false, unanswered: true })
+  })
+
   // The step is reached again for an order that already has its invoice: by the
   // run, when the cron resumes an order or staff press "Reintentar", and by the
   // invoicing cron for an order whose own row was not marked. Its look-up of
@@ -217,6 +248,41 @@ describe('an invoiced treatment run again when the look-up of its invoice is not
     expect(await run()).toEqual({ ok: true })
 
     expect(provider.documents).toHaveLength(1)
+    expect(world.calls.filter((c) => c === 'mindbody:sale')).toHaveLength(1)
+    expect(order()).toMatchObject({ status: 'fulfilled', mindbody_sale_id: 9001, failure_code: null })
+  })
+})
+
+// On its first run the invoice step reads the invoicing set-up before it asks
+// the provider. Not answered, that read passed for "invoicing is not set up",
+// which is an order with nothing left to invoice: it was sold and finished
+// without its invoice, with no document row and no failure on it.
+describe.each<[string, () => void]>([
+  ['the invoicing set-up is not read', () => { world.rowReadsAnswered.efactura_config = [false] }],
+])('a paid treatment when %s', (_what, lose) => {
+  const run = () => runPaidOrderPipeline('o1', 'https://mimosa.example').then((outcome) => outcome, (e: unknown) => e)
+
+  it('is not sold or finished without its invoice: the run stops there', async () => {
+    chargedTreatment()
+    lose()
+
+    const outcome = await run()
+
+    expect(provider.documents).toEqual([])
+    expect(world.calls).not.toContain('mindbody:sale')
+    expect(order()).toMatchObject({ status: 'captured', mindbody_sale_id: null, failure_code: null })
+    expect(String(outcome)).toMatch(NOT_READ)
+  })
+
+  it('is invoiced and sold by the next run, once each', async () => {
+    chargedTreatment()
+    lose()
+    await run()
+
+    expect(await run()).toEqual({ ok: true })
+
+    expect(provider.documents).toHaveLength(1)
+    expect(invoices().map((i) => i.status)).toEqual(['authorized'])
     expect(world.calls.filter((c) => c === 'mindbody:sale')).toHaveLength(1)
     expect(order()).toMatchObject({ status: 'fulfilled', mindbody_sale_id: 9001, failure_code: null })
   })

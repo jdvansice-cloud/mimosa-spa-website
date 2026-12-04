@@ -1,7 +1,7 @@
 import type { SupabaseClient } from '@supabase/supabase-js'
 import { buildInvoiceRequest } from './buildInvoice'
 import { DOC_TYPE_FACTURA, DOC_TYPE_NOTA_CREDITO_REF } from './constants'
-import { ONLINE_CHANNEL_ID, emitInvoice, loadEfacturaConfig } from './pac'
+import { ONLINE_CHANNEL_ID, emitInvoice, readEfacturaConfig, type EfacturaConfig } from './pac'
 import type { InvoiceLineInput, InvoicePaymentInput } from './types'
 import { loadOrder, ordersAdminClient, type LoadedOrder } from '@/lib/orders/pipeline'
 import { getClientTaxIds } from '@/lib/booking/mindbody'
@@ -86,9 +86,18 @@ export async function emitInvoiceForOrder(
   // Web orders invoice under the "Mimosa Online" sucursal (0002) regardless of
   // which spa delivers the service, so online revenue is identifiable in DGI
   // reporting. Falls back to the service location if the online row is absent.
-  const config =
-    (await loadEfacturaConfig(supabase, ONLINE_CHANNEL_ID)) ??
-    (await loadEfacturaConfig(supabase, order.location_id))
+  //
+  // A set-up that could not be read is neither "not set up" (the order would
+  // be skipped as done) nor a reason to fall back: the spa's own branch
+  // invoices its counter sales, and a web order would go out under it.
+  let config: EfacturaConfig | null
+  try {
+    config =
+      (await readEfacturaConfig(supabase, ONLINE_CHANNEL_ID)) ??
+      (await readEfacturaConfig(supabase, order.location_id))
+  } catch (e) {
+    return { ok: false, unanswered: true, error: e instanceof Error ? e.message : 'the invoicing set-up could not be read' }
+  }
   if (!config) return { ok: true, skipped: true, reason: 'efactura no configurada' }
 
   // Service lines only — gift cards are stored value, never invoiced at sale.
