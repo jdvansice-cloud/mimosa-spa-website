@@ -45,6 +45,11 @@ interface GiftEmailData {
   position?: CardPosition | null
   /** A treatment card: its treatments are shown in place of the amount. */
   treatments?: string[] | null
+  /**
+   * A treatment card, said by the caller from the card's kind: the amount is
+   * never shown, even if the treatments did not come through.
+   */
+  hideAmount?: boolean
 }
 
 export function recipientGiftEmail(d: GiftEmailData): { subject: string; html: string } {
@@ -61,7 +66,7 @@ export function recipientGiftEmail(d: GiftEmailData): { subject: string; html: s
   const lang = en ? 'en' : 'es'
   // The plain card name is long for a subject line; the promotion's own title stays as it is.
   const itemName =
-    treatments && d.itemName === TREATMENT_CARD_NAME.es ? TREATMENT_CARD_SUBJECT[lang] : d.itemName
+    (treatments || d.hideAmount) && d.itemName === TREATMENT_CARD_NAME.es ? TREATMENT_CARD_SUBJECT[lang] : d.itemName
   const card = itemName.replace(/\s+/g, ' ').trim() + numbered
   const subject = en
     ? `${d.buyerName} sent you a Mimosa Spa gift: ${card} 🎁`
@@ -93,7 +98,9 @@ export function recipientGiftEmail(d: GiftEmailData): { subject: string; html: s
         ${
           treatments
             ? `<div style="font-family:Georgia,serif;font-size:20px;color:#a3701c">${esc(treatments)}</div>`
-            : `<div style="font-family:Georgia,serif;font-size:34px;color:#a3701c">${esc(d.amountLabel)}</div>`
+            : d.hideAmount
+              ? ''
+              : `<div style="font-family:Georgia,serif;font-size:34px;color:#a3701c">${esc(d.amountLabel)}</div>`
         }
       </div>
       ${treatments ? `<p style="font-size:13px;color:#5c6157;margin:-6px 0 20px">${esc(TREATMENT_CARD_NOTE[lang])}</p>` : ''}

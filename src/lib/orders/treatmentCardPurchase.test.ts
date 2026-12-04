@@ -15,7 +15,7 @@ vi.mock('next/cache', async () => (await import('@/lib/testing/orderPipelineWorl
 vi.mock('@/lib/nav', () => ({ SITE_URL: 'https://mimosa.example' }))
 
 import { runPaidOrderPipeline } from './pipeline'
-import { fulfillOrder } from '@/lib/giftshop/fulfillment'
+import { deliverOrder, fulfillOrder } from '@/lib/giftshop/fulfillment'
 
 const run = () => runPaidOrderPipeline('o1', 'https://mimosa.example')
 const emails = () => world.emails.map((e) => `${e.kind} to ${e.to}`)
@@ -127,6 +127,24 @@ describe('a paid treatment gift card', () => {
     expect(world.giftCardSales).toEqual([
       expect.objectContaining({ giftCardId: 555, recipientEmail: 'luis@example.com', giftMessage: 'Feliz cumpleaños' }),
     ])
+  })
+  it('is never sent by WhatsApp, and raises an alarm, if one ever asks for it; a dollar card still is', async () => {
+    const alarm = vi.spyOn(console, 'error').mockImplementation(() => {})
+    const askForWhatsapp = () => {
+      world.watiConfigured = true
+      world.tables.gc_shop_settings[0].whatsapp_delivery_enabled = true
+      Object.assign(cards()[0], { delivery_whatsapp: true, recipient_phone: '50760000000', whatsapp_sent_at: null })
+    }
+    const whatsapps = () => world.calls.filter((c) => c.startsWith('whatsapp:'))
+
+    seedTreatmentCardPurchase(); await run(); askForWhatsapp()
+    await deliverOrder(cards()[0].id as string)
+    expect(whatsapps()).toEqual([])
+    expect(alarm).toHaveBeenCalledWith(expect.stringMatching(/^ALARM: treatment gift card .* asks for WhatsApp delivery/))
+
+    resetWorld(); seedPaidCardPurchase(1); await run(); askForWhatsapp()
+    await deliverOrder(cards()[0].id as string)
+    expect(whatsapps()).toEqual(['whatsapp:giftcard_entrega to 50760000000'])
   })
   it('records it when Mindbody gives the card another value', async () => {
     // The mismatch is also raised as an alarm on the console; the test reads the order.

@@ -61,6 +61,8 @@ export const world = {
    * 'gc-shop-settings'): the copy Next's data cache would still be holding.
    */
   cached: {} as Record<string, unknown>,
+  /** WhatsApp (WATI) is set up; each template sent is recorded in `calls`. */
+  watiConfigured: false,
 }
 
 type MindbodySale = { Id: number; SaleDateTime: string; ClientId: string; Payments: Array<{ Amount: number }> }
@@ -82,6 +84,7 @@ export function resetWorld(): void {
   world.giftCardSales = []
   world.giftCardSaleValue = undefined
   world.cached = {}
+  world.watiConfigured = false
 }
 
 const serviceTotalCents = () =>
@@ -177,10 +180,15 @@ export const emailModule = {
   },
 }
 
-// WhatsApp delivery is off in the shop settings these tests seed.
+// WhatsApp delivery is off in the shop settings these tests seed, and WATI is
+// not set up unless a test says so (world.watiConfigured).
 export const watiModule = {
-  isWatiConfigured: () => false,
-  sendTemplateMessage: async () => ({ result: false, error: 'not configured' }),
+  isWatiConfigured: () => world.watiConfigured,
+  sendTemplateMessage: async (phone: string, template: string) => {
+    if (!world.watiConfigured) return { result: false, error: 'not configured' }
+    world.calls.push(`whatsapp:${template} to ${phone}`)
+    return { result: true }
+  },
 }
 
 // Outside Next there is no data cache: the cached readers simply read, unless

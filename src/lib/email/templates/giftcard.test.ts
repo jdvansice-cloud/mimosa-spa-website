@@ -136,8 +136,16 @@ describe('gift email for a treatment gift card', () => {
   it('escapes a treatment name', () => {
     expect(treatmentGift({ treatments: ['Masaje <b>Relax</b>'] }).html).toContain('Masaje &lt;b&gt;Relax&lt;/b&gt;')
   })
+  it('shows no amount anywhere when the card is a treatment card, even if its treatments are missing', () => {
+    for (const treatments of [[], null]) {
+      const { subject, html } = treatmentGift({ hideAmount: true, treatments })
+      expect(subject + html).not.toMatch(/\$\s?\d/)
+      expect(subject + html).not.toContain('230')
+    }
+  })
   it('changes nothing for a card without treatments', () => {
     expect(gift({ treatments: null })).toEqual(gift())
+    expect(gift({ hideAmount: false })).toEqual(gift())
     expect(gift().html).toContain('$100')
   })
 })

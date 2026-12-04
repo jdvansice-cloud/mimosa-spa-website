@@ -586,6 +586,7 @@ export async function deliverOrder(
         message: order.gift_message,
         giftUrl,
         treatments: order.item_kind === 'treatments' ? order.treatment_names ?? null : null,
+        hideAmount: order.item_kind === 'treatments',
         // "1 de 2" when the same person gets several cards from this purchase.
         position: bagChild ? await recipientPosition(supabase, order.order_number) : null,
       })
@@ -649,8 +650,15 @@ export async function deliverOrder(
   // The gift is not due yet (scheduled): WhatsApp waits with it.
   if (opts.receiptOnly) return
 
+  // A treatment card never goes by WhatsApp: the template states the amount.
+  // Checkout refuses that choice, so reaching here would be a bug.
+  if (order.item_kind === 'treatments' && order.delivery_whatsapp && !order.whatsapp_sent_at) {
+    console.error(`ALARM: treatment gift card ${order.order_number} asks for WhatsApp delivery; not sent`)
+  }
+
   // WhatsApp delivery via approved template (opt-in + flag + template approved)
   if (
+    order.item_kind !== 'treatments' &&
     !order.whatsapp_sent_at &&
     order.delivery_whatsapp &&
     order.recipient_phone &&
