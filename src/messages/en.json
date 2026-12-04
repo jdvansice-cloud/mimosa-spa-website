@@ -23,6 +23,31 @@
       "cta": "Book Now",
       "secondaryCta": "View Treatments"
     },
+    "giftHero": {
+      "season": {
+        "dic8": "Mother's Day · December 8",
+        "navidad": "Christmas",
+        "feb14": "Valentine's Day · February 14"
+      },
+      "title": "Give a spa day",
+      "subtitleTreatments": "Gift cards for an amount or with the treatments you choose. It arrives by email in minutes, or on the day you choose.",
+      "subtitleAmount": "Mimosa gift cards for the amount you choose. It arrives by email in minutes, or on the day you choose.",
+      "cta": "Give a gift card",
+      "bookCta": "Book my appointment",
+      "cardFor": "A gift for",
+      "cardName": {
+        "dic8": "Mom",
+        "navidad": "Ana",
+        "feb14": "My love"
+      },
+      "cardLine1": "Relaxing massage",
+      "cardLine2": "Hydrating facial",
+      "cardFrom": "With love, Sofía",
+      "step1Treatments": "Choose an amount or treatments",
+      "step1Amount": "Choose the amount",
+      "step2": "Write your message",
+      "step3": "It arrives by email"
+    },
     "featured": {
       "title": "Our Services",
       "subtitle": "Explore our variety of treatments"
