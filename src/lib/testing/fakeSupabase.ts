@@ -73,8 +73,11 @@ export interface FakeOptions {
   defaults?: Record<string, FakeRow | (() => FakeRow)>
   /** Database functions, by name: what `.rpc(name, args)` answers. */
   rpc?: Record<string, (args: unknown) => unknown>
-  /** Asked before every read: true makes that read answer with an error and no rows. */
-  readFails?: (table: string) => boolean
+  /**
+   * Asked before every read: true makes that read answer with an error and no
+   * rows. `oneRow` is a read of a single row (`.single()`, `.maybeSingle()`).
+   */
+  readFails?: (table: string, read: { oneRow: boolean }) => boolean
 }
 
 export function fakeSupabase(tables: FakeTables, options: FakeOptions = {}): SupabaseClient {
@@ -122,8 +125,8 @@ export function fakeSupabase(tables: FakeTables, options: FakeOptions = {}): Sup
     }
 
     // A read the database did not answer (inserts and updates always go through).
-    const unanswered = () =>
-      !patch && !inserted && options.readFails?.(table)
+    const unanswered = (oneRow: boolean) =>
+      !patch && !inserted && options.readFails?.(table, { oneRow })
         ? { data: null, error: { message: 'the database did not answer' } }
         : null
 
@@ -188,13 +191,13 @@ export function fakeSupabase(tables: FakeTables, options: FakeOptions = {}): Sup
         return q
       },
       single: async () => {
-        const failed = unanswered()
+        const failed = unanswered(true)
         if (failed) return failed
         const rows = run()
         return rows.length === 1 ? { data: rows[0], error: null } : { data: null, error: { message: 'not a single row' } }
       },
       maybeSingle: async () => {
-        const failed = unanswered()
+        const failed = unanswered(true)
         if (failed) return failed
         const rows = run()
         return { data: rows[0] ?? null, error: null }
@@ -203,7 +206,7 @@ export function fakeSupabase(tables: FakeTables, options: FakeOptions = {}): Sup
         resolve: (v: { data: FakeRow[] | null; error: { message: string } | null; count?: number }) => T,
         reject?: (e: unknown) => T
       ) => {
-        const failed = unanswered()
+        const failed = unanswered(false)
         if (failed) return Promise.resolve(failed).then(resolve, reject)
         const rows = run()
         const answer = { data: (headOnly ? null : rows) as FakeRow[], error: null, ...(counted ? { count: rows.length } : {}) }

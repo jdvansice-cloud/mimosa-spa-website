@@ -65,6 +65,15 @@ export const world = {
   cached: {} as Record<string, unknown>,
   /** WhatsApp (WATI) is set up; each template sent is recorded in `calls`. */
   watiConfigured: false,
+  /**
+   * The next reads of ONE row (`.single()`, `.maybeSingle()`), per table and in
+   * order: `false` is a read the database does not answer, `true` one it
+   * answers. Past the end of the list every read is answered, and a read of a
+   * list uses no entry. The card engine reads its order as one row, while a
+   * cron looks for its work in lists: `{ gc_orders: [false] }` is a run in which
+   * the engine cannot read the order the cron found.
+   */
+  rowReadsAnswered: {} as Record<string, boolean[]>,
 }
 
 type MindbodySale = { Id: number; SaleDateTime: string; ClientId: string; Payments: Array<{ Amount: number }> }
@@ -88,6 +97,7 @@ export function resetWorld(): void {
   world.giftCardSaleValue = undefined
   world.cached = {}
   world.watiConfigured = false
+  world.rowReadsAnswered = {}
 }
 
 const serviceTotalCents = () =>
@@ -107,11 +117,13 @@ const database: FakeOptions = {
     }),
   },
   rpc: { next_online_giftcard_serial: nextSerial, next_giftcard_serial: nextSerial },
-  readFails: (table) => {
+  readFails: (table, read) => {
     const at = world.failedReads.indexOf(table)
-    if (at < 0) return false
-    world.failedReads.splice(at, 1)
-    return true
+    if (at >= 0) {
+      world.failedReads.splice(at, 1)
+      return true
+    }
+    return read.oneRow && world.rowReadsAnswered[table]?.shift() === false
   },
 }
 

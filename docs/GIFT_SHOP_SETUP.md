@@ -22,7 +22,10 @@ existan las credenciales de Tilopay y el admin active `Tienda activa`.
   en la primera visita (el cron de sync detecta `sold_at` solo).
 - **Cron**: `/api/cron/giftcard-orders` cada 10 min — completa pedidos pagados
   atascados, envía entregas programadas, reintenta Mindbody (≤5), expira
-  abandonados (>24 h) y alerta pagados sin fulfillment (>1 h).
+  abandonados (>24 h), alerta pagados sin fulfillment (>1 h) y avisa de pedidos
+  terminados cuya venta en Mindbody quedó a medias (`mindbody_status =
+  'pending'`): no la repite, porque Mindbody puede tenerla ya; hay que mirar la
+  tarjeta en Mindbody y dejar el pedido en `registered` o en `failed`.
 
 ## Checklist de activación (cuando lleguen las credenciales Tilopay, ~1 semana)
 

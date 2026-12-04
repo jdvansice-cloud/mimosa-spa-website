@@ -5,7 +5,7 @@ import { fulfillOrder, deliverOrder } from '@/lib/giftshop/fulfillment'
 
 // POST /api/admin/giftcards/orders/[id] { action }
 //   resend        → re-run delivery (emails/WhatsApp)
-//   retry_mindbody→ reset registration and re-run fulfillment
+//   retry_mindbody→ post a failed Mindbody sale again (re-runs fulfillment)
 //   mark_paid     → operator verified the payment in the Tilopay portal
 //                   (lost-redirect case); requires typing the tpt id
 export async function POST(
@@ -36,8 +36,12 @@ export async function POST(
     }
 
     if (action === 'retry_mindbody') {
-      await supabase.from('gc_orders').update({ mindbody_status: 'pending' }).eq('id', id)
-      await fulfillOrder(id)
+      // The order is not marked as waiting first: the engine takes a failed
+      // sale itself, right before it posts and only while it is still failed.
+      // So an order the cron has sold since the list was loaded is not sold a
+      // second time, and a run that cannot read the order leaves it failed
+      // (the list keeps offering "retry", and the cron keeps trying it).
+      await fulfillOrder(id, undefined, { retryFailedSale: true })
       return NextResponse.json({ ok: true })
     }
 

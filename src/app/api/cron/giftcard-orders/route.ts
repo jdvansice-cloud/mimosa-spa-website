@@ -13,7 +13,8 @@ import { SITE_URL } from '@/lib/nav'
 // Reconciliation cron for the online gift-card shop:
 // (a) complete stuck paid orders, (b) send due scheduled deliveries,
 // (c) retry failed Mindbody registrations, (d) expire abandoned orders,
-// (g) ask Tilopay about pending orders that may have been paid after all.
+// (g) ask Tilopay about pending orders that may have been paid after all,
+// (h) report finished orders whose Mindbody sale has an unknown outcome.
 export async function GET(request: NextRequest) {
   const authHeader = request.headers.get('authorization')
   if (authHeader !== `Bearer ${process.env.CRON_SECRET}`) {
@@ -24,6 +25,7 @@ export async function GET(request: NextRequest) {
   const now = Date.now()
   const summary = {
     refulfilled: 0, scheduledSent: 0, whatsappSent: 0, mindbodyRetried: 0, abandoned: 0, flagged: 0,
+    saleOutcomeUnknown: 0,
     paymentsChecked: 0, paymentsRecovered: 0, paymentsNeedReview: 0, paymentChecksFailed: 0,
   }
 
@@ -107,7 +109,12 @@ export async function GET(request: NextRequest) {
     }
   }
 
-  // (c) retry failed Mindbody registrations (≤5 attempts) via full pipeline
+  // (c) retry failed Mindbody registrations (≤5 attempts) via full pipeline.
+  // The order is NOT marked as waiting here first. That used to strand it: a
+  // run that then could not read the order stopped, the order stayed waiting,
+  // and no pass looks at a finished order that is waiting. The engine takes the
+  // sale itself, once it has read the order and is about to post, so until then
+  // the order stays failed and the next run finds it here again.
   const { data: mbFailed } = await supabase
     .from('gc_orders')
     .select('id')
@@ -117,8 +124,7 @@ export async function GET(request: NextRequest) {
     .limit(10)
   for (const o of mbFailed || []) {
     try {
-      await supabase.from('gc_orders').update({ mindbody_status: 'pending' }).eq('id', o.id)
-      await fulfillOrder(o.id)
+      await fulfillOrder(o.id, undefined, { retryFailedSale: true })
       summary.mindbodyRetried++
     } catch (e) {
       console.error('cron mindbody retry failed', o.id, e)
@@ -157,6 +163,29 @@ export async function GET(request: NextRequest) {
   summary.flagged = count ?? 0
   if (summary.flagged > 0) {
     console.error(`ALERT: ${summary.flagged} paid gift-card orders unfulfilled > 1h`)
+  }
+
+  // (h) finished, and still waiting for its Mindbody sale: the run that was
+  // posting the sale stopped before it could write the outcome (it was killed,
+  // or that write failed). Mindbody may or may not have the sale, and there is
+  // no proven way yet to ask it by card number for a sale posted through the
+  // API, so posting again here could sell the card twice. It is reported on
+  // every run until staff look the card up in Mindbody and settle the order
+  // (sold there: mindbody_status = 'registered'; not sold: 'failed', which
+  // pass (c) then retries).
+  const { data: unknownSales } = await supabase
+    .from('gc_orders')
+    .select('order_number')
+    .eq('status', 'fulfilled')
+    .eq('mindbody_status', 'pending')
+    .limit(25)
+  summary.saleOutcomeUnknown = unknownSales?.length ?? 0
+  if (summary.saleOutcomeUnknown > 0) {
+    console.error(
+      `ALERT: ${summary.saleOutcomeUnknown} gift-card order(s) are finished but the outcome of their Mindbody sale ` +
+        `is unknown; check the card in Mindbody before selling it again: ` +
+        (unknownSales ?? []).map((o) => o.order_number).join(', ')
+    )
   }
 
   return NextResponse.json({ ok: true, ...summary })

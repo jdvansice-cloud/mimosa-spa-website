@@ -1,0 +1,82 @@
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
+import { NextRequest } from 'next/server'
+import { resetWorld, world } from '@/lib/testing/orderPipelineWorld'
+import { finishedOrder, issuedCard, seedShop } from '@/lib/testing/giftShopOrder'
+
+// "Retry" on an order of the admin gift card list, with the real card engine.
+// Only what leaves the process is replaced (database, Mindbody, mail): see
+// lib/testing/orderPipelineWorld.ts. The person asking is a signed-in admin.
+vi.mock('@supabase/supabase-js', async () => (await import('@/lib/testing/orderPipelineWorld')).supabaseModule)
+vi.mock('@/lib/booking/mindbody', async () => (await import('@/lib/testing/orderPipelineWorld')).mindbodyModule)
+vi.mock('@/lib/email/resend', async () => (await import('@/lib/testing/orderPipelineWorld')).emailModule)
+vi.mock('@/lib/booking/wati', async () => (await import('@/lib/testing/orderPipelineWorld')).watiModule)
+vi.mock('next/cache', async () => (await import('@/lib/testing/orderPipelineWorld')).nextCacheModule)
+vi.mock('@/lib/nav', () => ({ SITE_URL: 'https://mimosa.example' }))
+vi.mock('@/lib/giftcards/auth', () => ({
+  getGiftCardAdminContext: async () => ({ userId: 'admin-1', email: null, locationConfigId: null }),
+}))
+
+import { POST } from './route'
+
+const retryTheSale = async () => {
+  const res = await POST(
+    new NextRequest('https://mimosa.example/api/admin/giftcards/orders/gc1', {
+      method: 'POST',
+      body: JSON.stringify({ action: 'retry_mindbody' }),
+    }),
+    { params: Promise.resolve({ id: 'gc1' }) }
+  )
+  return { status: res.status, body: await res.json() }
+}
+
+const order = () => world.tables.gc_orders[0]
+
+beforeEach(() => {
+  resetWorld()
+  vi.spyOn(console, 'log').mockImplementation(() => {})
+  vi.spyOn(console, 'error').mockImplementation(() => {})
+})
+afterEach(() => vi.restoreAllMocks())
+
+describe('retrying the Mindbody sale of a gift card order from the admin list', () => {
+  const failedSale = () =>
+    finishedOrder({
+      mindbody_status: 'failed',
+      mindbody_error: 'Mindbody API error: 500 - Internal Server Error',
+      mindbody_attempts: 5,
+      mindbody_registered_at: null,
+    })
+
+  it('posts the sale of an order whose sale failed, also after the cron gave up on it', async () => {
+    seedShop(failedSale(), [issuedCard()])
+
+    const answer = await retryTheSale()
+
+    expect(answer).toEqual({ status: 200, body: { ok: true } })
+    expect(world.giftCardSaleBranches).toEqual([{ serial: 'MO000042', locationId: 2 }])
+    expect(order()).toMatchObject({ mindbody_status: 'registered', mindbody_error: null })
+  })
+
+  // The list is not live: the cron may have posted the sale since it was loaded.
+  it('posts nothing for an order that is already sold', async () => {
+    seedShop(finishedOrder(), [issuedCard()])
+
+    await retryTheSale()
+
+    expect(world.giftCardSaleBranches).toEqual([])
+    expect(order()).toMatchObject({ mindbody_status: 'registered' })
+  })
+
+  it('answers with the error, and leaves the sale as failed, when the engine cannot read the order', async () => {
+    seedShop(failedSale(), [issuedCard()])
+    // The route's own look at the order is answered; the engine's is not.
+    world.rowReadsAnswered = { gc_orders: [true, false] }
+
+    const answer = await retryTheSale()
+
+    expect(answer.status).toBe(500)
+    expect(world.giftCardSaleBranches).toEqual([])
+    // Still failed: the list still offers "retry", and the cron still sees it.
+    expect(order()).toMatchObject({ mindbody_status: 'failed', mindbody_attempts: 5 })
+  })
+})

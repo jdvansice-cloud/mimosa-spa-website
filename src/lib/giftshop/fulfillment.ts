@@ -194,13 +194,23 @@ export async function resolvePaymentInfo(
   }
 }
 
+export interface FulfillOptions {
+  /**
+   * Post a Mindbody sale that failed once more. Asked for by the cron's retry
+   * pass and by "retry" in the admin list; every other run leaves a failed sale
+   * as it is. The caller does not mark the order first: see registerInMindbody.
+   */
+  retryFailedSale?: boolean
+}
+
 /**
  * `lookups` is shared by the cards of one purchase (see PurchaseLookups); a
  * card issued by itself (the standalone shop, a cron retry) brings its own.
  */
 export async function fulfillOrder(
   orderId: string,
-  lookups: PurchaseLookups = purchaseLookups()
+  lookups: PurchaseLookups = purchaseLookups(),
+  opts: FulfillOptions = {}
 ): Promise<void> {
   const supabase = giftshopAdminClient()
   // Where this card's time goes, logged once it is issued.
@@ -313,9 +323,10 @@ export async function fulfillOrder(
   })
 
   // --- Step 2: Mindbody registration (async, retryable, never blocks) ------
-  if (order.mindbody_status === 'pending') {
-    await registerInMindbody(orderId, giftCardId!, lookups, timer)
-  }
+  const saleIsDue =
+    order.mindbody_status === 'pending' ||
+    (order.mindbody_status === 'failed' && opts.retryFailedSale === true)
+  if (saleIsDue) await registerInMindbody(order, giftCardId!, lookups, timer)
 
   // --- Step 3: bonus card (skip if already issued) --------------------------
   if (!order.bonus_card_id) {
@@ -340,16 +351,65 @@ export async function fulfillOrder(
   console.log(`gift card ${order.order_number} issued in ${timer.elapsed()}: ${timer.summary()}`)
 }
 
+/** What the Mindbody sale reads of a gc_orders row. */
+interface OrderToSell {
+  id: string
+  order_number: string
+  catalog_item_id: string | null
+  /** 'treatments' is sold as the open-value card the shop settings name, not as a catalogue item. */
+  item_kind: string | null
+  item_name: string | null
+  total_cents: number
+  buyer_email: string
+  buyer_name: string | null
+  buyer_phone: string | null
+  recipient_name: string
+  recipient_email: string | null
+  gift_message: string | null
+  tilopay_method: string | null
+  mindbody_location_id: number | null
+  mindbody_status: string
+  mindbody_attempts: number | null
+}
+
+/**
+ * `order` is the row fulfillOrder read. It is not read a second time here: a
+ * second read that failed used to end this step without a word, and the order
+ * went on to "fulfilled" still waiting for a sale that nothing would post.
+ *
+ * Waiting ('pending') on a finished order therefore means one thing: a run
+ * began this sale and its outcome was never written (the run was killed, or the
+ * write failed). Mindbody may or may not have that sale, so nothing retries it
+ * by itself: the cron reports it instead (pass (h)).
+ */
 async function registerInMindbody(
-  orderId: string,
+  order: OrderToSell,
   giftCardId: string,
   lookups: PurchaseLookups,
   timer: StepTimer
 ) {
   const supabase = giftshopAdminClient()
+  const orderId = order.id
 
-  const { data: order } = await supabase.from('gc_orders').select('*').eq('id', orderId).single()
-  if (!order) return
+  // A failed sale is taken by the run that posts it again: failed → pending,
+  // and only while it is still failed. This is the last thing before the sale,
+  // not something the caller does before the run: a run that cannot read the
+  // order leaves it failed, where the next cron run finds it again. The
+  // condition also makes two runs at once post one sale (the cron and "retry"
+  // in the admin list, or "retry" on a list that still shows a sale the cron
+  // has posted since).
+  if (order.mindbody_status === 'failed') {
+    const { data: taken, error: takeError } = await supabase
+      .from('gc_orders')
+      .update({ mindbody_status: 'pending' })
+      .eq('id', orderId)
+      .eq('mindbody_status', 'failed')
+      .select('id')
+    if (takeError) {
+      console.error(`gift card sale of ${order.order_number} not retried: the order could not be taken:`, takeError.message)
+    }
+    if (takeError || !taken?.length) return
+  }
 
   // A treatment card is sold as the open-value card the shop settings name,
   // with no layout, read fresh (checkout read it fresh to sell the card). It

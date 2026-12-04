@@ -1,12 +1,19 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 import { resetWorld, world } from '@/lib/testing/orderPipelineWorld'
+import { finishedOrder, issuedCard, seedShop as seed, shopOrder } from '@/lib/testing/giftShopOrder'
 
-// The real gift card engine on an order of the standalone shop, when the
-// shop's settings cannot be read. Only what leaves the process is replaced
-// (database, Mindbody, mail): see lib/testing/orderPipelineWorld.ts.
-// A step that depends on a setting must not go ahead on the closed-shop
-// defaults: a card issued that way is in the wrong serial series and branch for
-// good, and its staff notice never goes out. It waits for the cron instead.
+// The real gift card engine on an order of the standalone shop. Only what
+// leaves the process is replaced (database, Mindbody, mail): see
+// lib/testing/orderPipelineWorld.ts.
+//
+// When the shop's settings cannot be read, a step that depends on a setting
+// must not go ahead on the closed-shop defaults: a card issued that way is in
+// the wrong serial series and branch for good, and its staff notice never goes
+// out. It waits for the cron instead.
+//
+// When the order itself cannot be read, or a failed Mindbody sale is tried
+// again, the order must not end up finished and waiting for a sale that no
+// run will post, and the sale must not be posted twice.
 vi.mock('@supabase/supabase-js', async () => (await import('@/lib/testing/orderPipelineWorld')).supabaseModule)
 vi.mock('@/lib/booking/mindbody', async () => (await import('@/lib/testing/orderPipelineWorld')).mindbodyModule)
 vi.mock('@/lib/email/resend', async () => (await import('@/lib/testing/orderPipelineWorld')).emailModule)
@@ -16,98 +23,6 @@ vi.mock('next/cache', async () => (await import('@/lib/testing/orderPipelineWorl
 vi.mock('@/lib/nav', () => ({ SITE_URL: 'https://mimosa.example' }))
 
 import { deliverOrder, fulfillOrder } from './fulfillment'
-
-const PAID_AT = '2026-12-04T15:00:00.000Z'
-
-/** A $100 card for Luis bought in the standalone shop with a Visa. It names no branch: the shop's is used. */
-const shopOrder = (over: Record<string, unknown> = {}) => ({
-  id: 'gc1',
-  order_number: 'GC261204-A1B2C3',
-  status: 'paid',
-  catalog_item_id: 'cat1',
-  item_kind: 'monetary',
-  item_name: 'Gift Card $100',
-  base_amount_cents: 10000,
-  itbms_cents: 0,
-  total_cents: 10000,
-  face_value_cents: 10000,
-  currency: 'USD',
-  buyer_name: 'Ana Pérez',
-  buyer_email: 'ana@example.com',
-  buyer_phone: null,
-  buyer_country: 'PA',
-  recipient_name: 'Luis',
-  recipient_email: 'luis@example.com',
-  recipient_phone: null,
-  gift_message: null,
-  delivery_email: true,
-  delivery_whatsapp: false,
-  scheduled_send_at: null,
-  email_sent_at: null,
-  receipt_sent_at: null,
-  whatsapp_sent_at: null,
-  whatsapp_error: null,
-  design_slug: 'general',
-  locale: 'es',
-  tilopay_tpt: '6590904',
-  tilopay_method: '||Visa|4242',
-  paid_at: PAID_AT,
-  gift_card_id: null,
-  bonus_card_id: null,
-  fulfilled_at: null,
-  fulfillment_error: null,
-  mindbody_location_id: null,
-  mindbody_status: 'pending',
-  mindbody_error: null,
-  mindbody_attempts: 0,
-  mindbody_registered_at: null,
-  ...over,
-})
-
-/** The same order with its card issued, sold in Mindbody, and every email sent. */
-const finishedOrder = (over: Record<string, unknown> = {}) =>
-  shopOrder({
-    status: 'fulfilled',
-    gift_card_id: 'card1',
-    fulfilled_at: PAID_AT,
-    mindbody_status: 'registered',
-    mindbody_registered_at: PAID_AT,
-    email_sent_at: PAID_AT,
-    receipt_sent_at: PAID_AT,
-    ...over,
-  })
-
-const issuedCard = () => ({
-  id: 'card1',
-  serial: 'MO000042',
-  amount_cents: 10000,
-  view_token: 'tok-card1',
-  mindbody_barcode_id: null,
-  mindbody_location_id: 2,
-  gift_card_serial_config_id: 'cfg-online',
-})
-
-/** The shop as the owner set it up: its own serial series, branch 2, and an address for staff notices. */
-function seed(order: Record<string, unknown>, cards: Array<Record<string, unknown>> = []): void {
-  world.tables = {
-    gc_orders: [order],
-    gift_cards: cards,
-    gc_catalog_items: [{ id: 'cat1', kind: 'monetary', mindbody_giftcard_id: 555, mindbody_layout_id: null }],
-    gc_shop_settings: [{
-      id: 1,
-      shop_enabled: true,
-      serial_config_id: 'cfg-online',
-      hero_banner_es: null,
-      hero_banner_en: null,
-      occasion_slug: null,
-      default_mindbody_location_id: 2,
-      whatsapp_delivery_enabled: false,
-      notify_email: 'ventas@mimosa.example',
-      updated_at: '2026-12-01T15:00:00.000Z',
-    }],
-    bonus_rules: [],
-  }
-}
 
 // The world fails one read per entry: more entries than any run reads.
 const settingsCannotBeRead = () => {
@@ -178,10 +93,9 @@ describe('a card already issued that is waiting for its Mindbody sale, when the 
     settingsCannotBeRead()
     await fulfillOrder('gc1')
     settingsCanBeRead()
-    // What the cron does before it runs a failed sale again.
-    order().mindbody_status = 'pending'
 
-    await fulfillOrder('gc1')
+    // What the cron asks for on a failed sale.
+    await fulfillOrder('gc1', undefined, { retryFailedSale: true })
 
     expect(world.giftCardSaleBranches).toEqual([{ serial: 'MO000042', locationId: 2 }])
     expect(order()).toMatchObject({ mindbody_status: 'registered', mindbody_attempts: 1 })
@@ -195,6 +109,81 @@ describe('a card already issued that is waiting for its Mindbody sale, when the 
 
     expect(world.giftCardSaleBranches).toEqual([{ serial: 'MO000042', locationId: 3 }])
     expect(order()).toMatchObject({ mindbody_status: 'registered', mindbody_attempts: 0 })
+  })
+})
+
+describe('a paid order, when the database answers the first read of the order and not the next', () => {
+  // The sale step used to read the order a second time, and to end without a
+  // word when that read failed: the order went on to "fulfilled" still waiting
+  // for its sale, which no run would post.
+  it('is sold in Mindbody in that run', async () => {
+    seed(shopOrder())
+    world.rowReadsAnswered = { gc_orders: [true, false] }
+
+    await fulfillOrder('gc1')
+
+    expect(world.giftCardSaleBranches).toEqual([{ serial: 'MW-000001', locationId: 2 }])
+    expect(order()).toMatchObject({ status: 'fulfilled', mindbody_status: 'registered' })
+  })
+})
+
+// The cron tries a failed sale again every ten minutes, and staff can ask for
+// it from the admin list: sometimes both at once, or from a page that still
+// shows a sale as failed after the cron has posted it.
+describe('a card whose Mindbody sale failed, when the sale is tried again', () => {
+  const failedSale = () =>
+    finishedOrder({
+      mindbody_status: 'failed',
+      mindbody_error: 'Mindbody API error: 500 - Internal Server Error',
+      mindbody_attempts: 1,
+      mindbody_registered_at: null,
+    })
+  const tryTheSaleAgain = () => fulfillOrder('gc1', undefined, { retryFailedSale: true })
+
+  it('is posted, and the order says so', async () => {
+    seed(failedSale(), [issuedCard()])
+
+    await tryTheSaleAgain()
+
+    expect(world.giftCardSaleBranches).toEqual([{ serial: 'MO000042', locationId: 2 }])
+    expect(order()).toMatchObject({ mindbody_status: 'registered', mindbody_error: null, mindbody_attempts: 1 })
+  })
+
+  it('is posted once when two runs try it at the same moment', async () => {
+    seed(failedSale(), [issuedCard()])
+
+    await Promise.all([tryTheSaleAgain(), tryTheSaleAgain()])
+
+    expect(world.giftCardSaleBranches).toEqual([{ serial: 'MO000042', locationId: 2 }])
+    expect(order()).toMatchObject({ mindbody_status: 'registered' })
+  })
+
+  it('is not posted again when the order turns out to be sold already', async () => {
+    seed(finishedOrder(), [issuedCard()])
+
+    await tryTheSaleAgain()
+
+    expect(world.giftCardSaleBranches).toEqual([])
+    expect(order()).toMatchObject({ mindbody_status: 'registered' })
+  })
+
+  it('is failed again, with one more attempt counted, when Mindbody still refuses', async () => {
+    seed(failedSale(), [issuedCard()])
+    world.clientSearchFailures = 1
+
+    await tryTheSaleAgain()
+
+    expect(world.giftCardSaleBranches).toEqual([])
+    expect(order()).toMatchObject({ mindbody_status: 'failed', mindbody_attempts: 2 })
+  })
+
+  it('is left as it is by a run that was not asked to try it again', async () => {
+    seed(failedSale(), [issuedCard()])
+
+    await fulfillOrder('gc1')
+
+    expect(world.giftCardSaleBranches).toEqual([])
+    expect(order()).toMatchObject({ mindbody_status: 'failed', mindbody_attempts: 1 })
   })
 })
 
