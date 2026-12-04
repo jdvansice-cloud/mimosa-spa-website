@@ -89,6 +89,15 @@ describe('emitInvoiceForOrder', () => {
     expect(invoices().map((i) => i.status)).toEqual(['authorized'])
   })
 
+  it('leaves a failure that is not the invoice\'s on the order', async () => {
+    chargedTreatment()
+    Object.assign(order(), { status: 'posted', failure_code: 'posting_failed', failure_detail: 'gc child insert failed' })
+
+    await emitInvoiceForOrder('o1', { supabase: database() })
+
+    expect(order()).toMatchObject({ status: 'invoiced', failure_code: 'posting_failed', failure_detail: 'gc child insert failed' })
+  })
+
   it('skips an order that was read and holds gift cards only: they get a receipt, not an invoice', async () => {
     seedGiftCardOrder({ status: 'captured', captured_at: '2026-12-02T20:31:00.000Z' }, { status: 'captured' })
     invoicingIsSetUp()

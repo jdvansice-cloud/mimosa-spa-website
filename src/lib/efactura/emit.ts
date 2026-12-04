@@ -286,6 +286,14 @@ export async function emitInvoiceForOrder(
         })
         .eq('id', orderId)
         .in('status', ['posted', 'captured'])
+      // An order that finished while its invoice could not be issued says so,
+      // and the admin list counts it until the invoice exists. It does now,
+      // whoever issued it (the cron, "Reintentar" on /admin/facturas).
+      await supabase
+        .from('orders')
+        .update({ failure_code: null, failure_detail: null, updated_at: now })
+        .eq('id', orderId)
+        .eq('failure_code', 'invoice_failed')
     }
 
     return { ok: true, invoiceId: invoiceRow!.id, cufe: result.cufe! }

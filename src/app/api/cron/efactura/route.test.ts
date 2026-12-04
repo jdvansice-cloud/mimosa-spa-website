@@ -99,6 +99,20 @@ describe.each([
     expect(invoices().map((i) => i.status)).toEqual(['cancelled', 'authorized'])
   })
 
+  // An order that finished while its invoice could not be issued says so, and
+  // the admin list counts it until its invoice exists. Nothing but another run
+  // of the order used to clear that, so an order the cron had invoiced since
+  // went on asking for attention.
+  it('no longer says "invoice failed" on the order once its invoice is issued', async () => {
+    finishedWithADocument(document)
+    Object.assign(world.tables.orders[0], { failure_code: 'invoice_failed', failure_detail: 'rechazada' })
+
+    await runCron()
+
+    expect(invoices().map((i) => i.status)).toEqual(['cancelled', 'authorized'])
+    expect(world.tables.orders[0]).toMatchObject({ status: 'fulfilled', failure_code: null, failure_detail: null })
+  })
+
   // Five attempts, then the document waits for a person. An order that cannot
   // be invoiced as it is gets no new document row, so the old one takes the count.
   it('keeps the old document and counts the attempt when the order\'s payments do not cover it', async () => {
