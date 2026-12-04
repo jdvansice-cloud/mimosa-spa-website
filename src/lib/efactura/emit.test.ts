@@ -114,6 +114,23 @@ describe('emitInvoiceForOrder', () => {
       expect(invoices()).toEqual([])
     }
   )
+
+  // The step is reached again for an order that already has its invoice: by the
+  // run, when the cron resumes an order or staff press "Reintentar", and by the
+  // invoicing cron for an order whose own row was not marked. Its look-up of
+  // that invoice is all that stands between the order and a second fiscal
+  // document, which cannot be taken back.
+  it('asks for no second document when its look-up of the order\'s invoice is not answered', async () => {
+    chargedTreatment()
+    await emitInvoiceForOrder('o1', { supabase: database() })
+    world.rowReadsAnswered.electronic_invoices = [false]
+
+    const outcome = await emitInvoiceForOrder('o1', { supabase: database() })
+
+    expect(provider.documents).toHaveLength(1)
+    expect(invoices().map((i) => i.status)).toEqual(['authorized'])
+    expect(outcome).toMatchObject({ ok: false, unanswered: true, error: expect.stringMatching(NOT_READ) })
+  })
 })
 
 // The refund action issues the credit note after the money has gone back, and
@@ -169,3 +186,38 @@ describe.each<Part>(['orders', 'order_items', 'order_payments'])(
     })
   }
 )
+
+// The run died between the invoice and the sale, and the cron runs the order
+// again. Counted as "no invoice yet", a look-up that was not answered had the
+// provider asked for a second document for the same order.
+describe('an invoiced treatment run again when the look-up of its invoice is not answered', () => {
+  const run = () => runPaidOrderPipeline('o1', 'https://mimosa.example').then((outcome) => outcome, (e: unknown) => e)
+  const invoicedAndNotSold = async () => {
+    chargedTreatment()
+    await emitInvoiceForOrder('o1', { supabase: database() })
+    world.rowReadsAnswered.electronic_invoices = [false]
+  }
+
+  it('is not invoiced a second time, and is not sold: the run stops there', async () => {
+    await invoicedAndNotSold()
+
+    const outcome = await run()
+
+    expect(provider.documents).toHaveLength(1)
+    expect(invoices().map((i) => i.status)).toEqual(['authorized'])
+    expect(world.calls).not.toContain('mindbody:sale')
+    expect(order()).toMatchObject({ status: 'invoiced', mindbody_sale_id: null, failure_code: null })
+    expect(String(outcome)).toMatch(NOT_READ)
+  })
+
+  it('is sold by the next run under the invoice it has', async () => {
+    await invoicedAndNotSold()
+    await run()
+
+    expect(await run()).toEqual({ ok: true })
+
+    expect(provider.documents).toHaveLength(1)
+    expect(world.calls.filter((c) => c === 'mindbody:sale')).toHaveLength(1)
+    expect(order()).toMatchObject({ status: 'fulfilled', mindbody_sale_id: 9001, failure_code: null })
+  })
+})

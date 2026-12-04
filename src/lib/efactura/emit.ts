@@ -52,6 +52,10 @@ export type EmitOutcome =
       unanswered?: true
     }
 
+/** The database did not answer: the provider is asked for nothing (see EmitOutcome.unanswered). */
+const notAnswered = (what: string, error: { message: string }): EmitOutcome =>
+  ({ ok: false, unanswered: true, error: `${what}: ${error.message}` })
+
 export async function emitInvoiceForOrder(
   orderId: string,
   opts: {
@@ -95,13 +99,16 @@ export async function emitInvoiceForOrder(
 
   // One active factura per order (the DB partial unique index is the backstop).
   if (!isCredit) {
-    const { data: existing } = await supabase
+    const { data: existing, error: existingNotRead } = await supabase
       .from('electronic_invoices')
       .select('id, cufe, status')
       .eq('order_id', orderId)
       .eq('doc_type', DOC_TYPE_FACTURA)
       .in('status', ['authorized', 'emitting'])
       .maybeSingle()
+    // Not answered is not "no invoice yet": the order may have one, and a
+    // second fiscal document for it cannot be taken back.
+    if (existingNotRead) return notAnswered(`the invoice of order ${orderId} could not be read`, existingNotRead)
     if (existing?.status === 'authorized' && existing.cufe) {
       return { ok: true, invoiceId: existing.id, cufe: existing.cufe }
     }
