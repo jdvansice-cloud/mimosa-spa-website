@@ -50,8 +50,19 @@ describe('a paid treatment gift card', () => {
     expect(world.emails[2].subject).toBe('Venta online MO-0004AB: 1 gift card · $230.05')
   })
   it('keeps the promotion on the card', async () => {
-    seedTreatmentCardPurchase({ name_es: 'Promo Navidad', gc_promotion_id: 'p1', gc_promotion_name: 'Promo Navidad' }); await run()
+    seedTreatmentCardPurchase({ name_es: 'Promo Navidad', gc_promotion_id: 'p1', gc_promotion_name: 'Promo Navidad' })
+    world.tables.promotions = [{ id: 'p1' }]
+    await run()
     expect(world.tables.gift_cards[0]).toMatchObject({ promotion_id: 'p1', promotion_name: 'Promo Navidad' })
+  })
+  it('is still issued, with the promotion name, when the promotion was deleted after payment', async () => {
+    seedTreatmentCardPurchase({ name_es: 'Promo Navidad', gc_promotion_id: 'p1', gc_promotion_name: 'Promo Navidad' })
+    world.tables.promotions = []
+    await run()
+    expect(cards()[0].status).toBe('fulfilled')
+    expect(world.tables.gift_cards[0].promotion_name).toBe('Promo Navidad')
+    expect(world.tables.gift_cards[0].promotion_id ?? null).toBeNull()
+    expect(emails().filter((e) => e.startsWith('gift'))).toHaveLength(1)
   })
   it('sells and sends nothing twice when the finished purchase is run again', async () => {
     seedTreatmentCardPurchase(); await run(); await run()

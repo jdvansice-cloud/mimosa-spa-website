@@ -256,6 +256,19 @@ export async function fulfillOrder(
         .maybeSingle()
       validityMonths = (catItem as { validity_months?: number | null } | null)?.validity_months ?? null
     }
+    // gift_cards.promotion_id points at promotions (a foreign key), so a
+    // promotion deleted after payment would refuse the insert on every retry:
+    // a paid card must not wait on it. Linked only while the promotion is still
+    // there (a failed look-up counts as gone); its name is the snapshot and stays.
+    let promotionId: string | null = null
+    if (isTreatments && order.promotion_id) {
+      const { data: promotion, error: promotionError } = await supabase
+        .from('promotions')
+        .select('id')
+        .eq('id', order.promotion_id)
+        .maybeSingle()
+      if (!promotionError && promotion) promotionId = order.promotion_id
+    }
     const { data: card, error: cardError } = await supabase
       .from('gift_cards')
       .insert({
@@ -284,7 +297,7 @@ export async function fulfillOrder(
         gift_card_serial_config_id: settings.serial_config_id ?? null,
         mindbody_location_id: locationId,
         // Only a treatment card can hold a promotion; other cards insert what they always did.
-        ...(isTreatments && order.promotion_id ? { promotion_id: order.promotion_id } : {}),
+        ...(promotionId ? { promotion_id: promotionId } : {}),
         ...(isTreatments && order.promotion_name ? { promotion_name: order.promotion_name } : {}),
       })
       .select('id')
