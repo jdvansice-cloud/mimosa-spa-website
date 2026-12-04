@@ -4,7 +4,7 @@ import { useState, useEffect } from 'react'
 import { useTranslations } from 'next-intl'
 import { Loader2 } from 'lucide-react'
 import { PromotionCard } from './PromotionCard'
-import { FEATURES, GIFT_CARDS_PATH } from '@/lib/nav'
+import { FEATURES, GIFT_SHOP_PATH } from '@/lib/nav'
 import type { Promotion } from '@/types'
 
 export function PromotionsList() {
@@ -64,7 +64,7 @@ export function PromotionsList() {
             key={promotion.id}
             promotion={promotion}
             defaultOpen
-            giftHref={canGift && promotion.price > 0 ? `${GIFT_CARDS_PATH}?regalar=${promotion.id}` : null}
+            giftHref={canGift && promotion.price > 0 ? `${GIFT_SHOP_PATH}?regalar=${promotion.id}` : null}
           />
         ))}
       </div>
