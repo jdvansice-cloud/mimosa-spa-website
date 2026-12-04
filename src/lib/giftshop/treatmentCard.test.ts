@@ -1,7 +1,7 @@
 import { describe, it, expect } from 'vitest'
 import { computeOrderTotals } from '@/lib/orders/totals'
 import {
-  priceTreatmentCard, treatmentCardName, setTreatmentQty, setPromotion, builderGroups, builderMessageKey, startingSelection, promotionIdFromSearch,
+  priceTreatmentCard, treatmentCardName, setTreatmentQty, setPromotion, builderGroups, builderMessageKey, startingSelection, promotionIdFromSearch, shownPickMode,
   type TreatmentCardOptions,
 } from './treatmentCard'
 
@@ -104,5 +104,14 @@ describe('the builder screen', () => {
     expect(promotionIdFromSearch('?regalar=3f2b8c1e-5d47-4a9b-8e21-7c6f0a1b2c3d')).toBe('3f2b8c1e-5d47-4a9b-8e21-7c6f0a1b2c3d')
     expect(promotionIdFromSearch('?utm_source=ig&regalar=3F2B8C1E-5D47-4A9B-8E21-7C6F0A1B2C3D')).toBe('3F2B8C1E-5D47-4A9B-8E21-7C6F0A1B2C3D')
     for (const s of ['', '?regalar=', '?regalar=abc', '?regalar=%3Cscript%3E', '?otro=1']) expect(promotionIdFromSearch(s)).toBeNull()
+  })
+
+  it('shows the tab the buyer chose, else treatments only while a linked promotion is pending', () => {
+    expect(shownPickMode(true, null, true)).toBe('treatments')
+    expect(shownPickMode(true, 'amount', true)).toBe('amount')
+    expect(shownPickMode(true, 'treatments', false)).toBe('treatments')
+    expect(shownPickMode(true, null, false)).toBe('amount')
+    expect(shownPickMode(false, 'treatments', true)).toBe('amount')
+    expect(shownPickMode(false, null, true)).toBe('amount')
   })
 })

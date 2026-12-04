@@ -133,6 +133,14 @@ export function promotionIdFromSearch(search: string): string | null {
   return value && UUID_RE.test(value) ? value : null
 }
 
+export type PickMode = 'amount' | 'treatments'
+
+/** The tab showing on step 1: the buyer's own choice, else treatments while a linked promotion is pending, else dollar cards. */
+export function shownPickMode(treatmentsOffered: boolean, choice: PickMode | null, linkPending: boolean): PickMode {
+  if (!treatmentsOffered) return 'amount'
+  return choice ?? (linkPending ? 'treatments' : 'amount')
+}
+
 /** Where the builder starts: the promotion a link names when it is still offered, otherwise nothing chosen. */
 export function startingSelection(options: TreatmentCardOptions, promotionId?: string | null): TreatmentSelection {
   const offered = !!promotionId && options.promotions.some((p) => p.id === promotionId)

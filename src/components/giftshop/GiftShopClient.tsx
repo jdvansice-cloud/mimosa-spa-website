@@ -12,7 +12,7 @@ import { ShopStepHeader } from './ShopStepHeader'
 import { ShopBottomBar } from './ShopBottomBar'
 import { TreatmentCardBuilder, type BuiltTreatmentCard } from './TreatmentCardBuilder'
 import { recapLine } from '@/lib/giftshop/recap'
-import { treatmentCardName, promotionIdFromSearch, type TreatmentCardOptions } from '@/lib/giftshop/treatmentCard'
+import { treatmentCardName, promotionIdFromSearch, shownPickMode, type PickMode, type TreatmentCardOptions } from '@/lib/giftshop/treatmentCard'
 import { formatTreatmentNames } from '@/lib/giftcards/treatments'
 import { usd, usdWhole } from '@/lib/money'
 
@@ -41,7 +41,6 @@ interface CatalogResponse {
 }
 
 type Step = 'pick' | 'details' | 'pay'
-type PickMode = 'amount' | 'treatments'
 
 type DeliveryMethod = 'email' | 'whatsapp' | 'self'
 type FieldErrors = Partial<Record<'recipientName' | 'recipientEmail' | 'recipientPhone' | 'buyerName' | 'buyerEmail', string>>
@@ -146,7 +145,7 @@ export function GiftShopClient({ locale }: { locale: string }) {
   }, [locale])
 
   const treatmentsOffered = !!catalog?.treatmentCards && FEATURES.bag
-  const mode: PickMode = treatmentsOffered ? modeChoice ?? (initialPromotionId ? 'treatments' : 'amount') : 'amount'
+  const mode = shownPickMode(treatmentsOffered, modeChoice, !!initialPromotionId)
 
   // The treatments are fetched the first time the builder is shown, and again
   // only when the buyer asks to retry after a failure.
@@ -209,7 +208,9 @@ export function GiftShopClient({ locale }: { locale: string }) {
       setCustom(null)
       setBuilt(null)
       setBuilderKey((k) => k + 1)
-      // The next gift starts empty, not with the linked promotion again.
+      // The next gift starts empty, not with the linked promotion again. The tab
+      // is pinned first: it was showing only because the link was pending.
+      setModeChoice((m) => m ?? mode)
       setInitialPromotionId(null)
       setForm({ ...form, recipientName: '', recipientEmail: '', recipientPhone: '', message: '', scheduledDate: '' })
       setStep('pick')
