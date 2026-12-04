@@ -229,6 +229,18 @@ describe('recoverOrderPayment — an order the database did not answer for', () 
     expect(tables.orders[0].status).toBe('totals_verified')
   })
 
+  it('does not take an order whose payments were not answered for one with no card payment open', async () => {
+    const tables = bagTables()
+    const { svc, calls } = services(tables)
+
+    await expect(recoverOrderPayment(notAnswering(tables, 'order_payments'), 'o1', svc)).rejects.toThrow(
+      'order o1 could not be read (its payments): the database did not answer'
+    )
+
+    expect(calls.consult).toEqual([])
+    expect(tables.orders[0].status).toBe('totals_verified')
+  })
+
   it('finishes the order when it is asked about again', async () => {
     const tables = bagTables()
     const db = notAnswering(tables, 'orders')

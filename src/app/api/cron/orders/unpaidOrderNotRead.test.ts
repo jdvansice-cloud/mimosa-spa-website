@@ -184,6 +184,19 @@ describe('an ordinary pass over a ten-minute-old order that could not be read', 
     expect(cron.summary).toMatchObject({ paymentsRecovered: 1 })
   })
 
+  it('does the same for an order whose payments were not answered', async () => {
+    chargedGiftCardOrder(10 * MINUTE)
+    // The first read of the payments is the cron's own: which of these orders reached Tilopay.
+    world.listReadsAnswered = { order_payments: [true, false] }
+
+    const cron = await runCron()
+
+    expect(order().status).toBe('totals_verified')
+    expect(cron.summary).toMatchObject({ paymentsChecked: 1, paymentChecksFailed: 1, paymentsRecovered: 0 })
+    expect(tilopay.asked).toEqual([])
+    expect(logged()).toMatch(/o1.*could not be read \(its payments\)/)
+  })
+
   it('goes on to the other orders of the same pass', async () => {
     chargedGiftCardOrder(30 * MINUTE)
     addSecondOrder(10 * MINUTE)

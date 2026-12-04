@@ -61,7 +61,8 @@ async function loadForRecovery(supabase: SupabaseClient, orderId: string): Promi
   if (error) throw new Error(`order ${orderId} could not be read: ${error.message}`)
   if (!order) return null
   const { data: items } = await supabase.from('order_items').select('*').eq('order_id', orderId).order('sort_order')
-  const { data: payments } = await supabase.from('order_payments').select('*').eq('order_id', orderId)
+  const { data: payments, error: paymentsError } = await supabase.from('order_payments').select('*').eq('order_id', orderId)
+  if (paymentsError) throw new Error(`order ${orderId} could not be read (its payments): ${paymentsError.message}`)
   return {
     order: order as OrderRow,
     items: (items ?? []) as OrderItemRow[],
