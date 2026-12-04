@@ -67,7 +67,19 @@ export async function POST(
   const body = await request.json().catch(() => ({}))
   const action = String(body.action ?? '')
   const supabase = ordersAdminClient()
-  const loaded = await loadOrder(supabase, id)
+  // Nothing has been done yet when the order cannot be read, and staff are
+  // told so in words the page can show (a thrown error reaches it as an empty
+  // answer it cannot read).
+  let loaded: Awaited<ReturnType<typeof loadOrder>>
+  try {
+    loaded = await loadOrder(supabase, id)
+  } catch (e) {
+    console.error(`admin order action "${action}" on ${id} not started:`, e)
+    return NextResponse.json(
+      { error: 'No se pudo leer el pedido. No se hizo ningún cambio: intenta de nuevo en unos segundos.' },
+      { status: 500 }
+    )
+  }
   if (!loaded) return NextResponse.json({ error: 'Order not found' }, { status: 404 })
 
   const tp = loaded.payments.find(p => p.kind === 'tilopay')
@@ -83,7 +95,9 @@ export async function POST(
         { status: 409 }
       )
     }
-    const refreshed = await loadOrder(supabase, id)
+    // Read again only to send the order back as it is now. The run is over:
+    // a read that is not answered here does not turn its answer into an error.
+    const refreshed = await loadOrder(supabase, id).catch(() => null)
     return NextResponse.json({ ok: outcome.ok, outcome, order: refreshed?.order })
   }
 

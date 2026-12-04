@@ -681,3 +681,67 @@ describe('POST /api/admin/orders/[id] with action "card_value_checked"', () => {
     expect(res.status).toBe(409)
   })
 })
+
+// The order is read in three parts (the order, its items, its payments). A
+// part the database did not answer for used to pass for "no such order" or
+// "this order has no card payment", which is what staff were told.
+describe('POST /api/admin/orders/[id] for an order the database did not answer for', () => {
+  const chargedOrder = () =>
+    seedServiceOrder(
+      {
+        status: 'fulfilled', booked_at: '2026-12-02T20:31:00.000Z', captured_at: '2026-12-02T20:31:05.000Z',
+        mindbody_sale_id: 9001,
+      },
+      { status: 'captured', tilopay_tpt: '6590905' }
+    )
+  const notAnswered = (part: 'orders' | 'order_payments', nth = 1) => {
+    const answers = [...Array<boolean>(nth - 1).fill(true), false]
+    if (part === 'orders') world.rowReadsAnswered.orders = answers
+    else world.listReadsAnswered[part] = answers
+  }
+
+  it.each(['orders', 'order_payments'] as const)(
+    'says the order could not be read and that nothing was changed (%s), and asks nothing of Tilopay',
+    async (part) => {
+      chargedOrder()
+      notAnswered(part)
+
+      const res = await act('refund')
+
+      expect(res.status).toBe(500)
+      expect((await res.json()).error).toMatch(/No se pudo leer el pedido.*No se hizo ningún cambio/)
+      expect(world.calls).toEqual([])
+      expect(order().status).toBe('fulfilled')
+    }
+  )
+
+  it('does the refund when the button is pressed again', async () => {
+    chargedOrder()
+    notAnswered('order_payments')
+    await act('refund')
+
+    const res = await act('refund')
+
+    expect(res.status).toBe(200)
+    expect(world.calls).toEqual(['tilopay:refund', 'credit-note'])
+    expect(order().status).toBe('refunded')
+  })
+
+  // "Reintentar" reads the order once more to show it. The run is over by then.
+  it('answers that "Reintentar" worked when only the read after the run was not answered', async () => {
+    seedGiftCardOrder(
+      { status: 'captured', captured_at: '2026-12-02T20:31:00.000Z', failure_code: 'posting_failed' },
+      { status: 'captured', tilopay_tpt: '6590904' }
+    )
+    // The action reads the order, the run reads it seven times (at its start, before the total check,
+    // the invoice, the sale, the gift cards and the receipt, and at its end), and the action reads it again.
+    notAnswered('orders', 9)
+
+    const res = await retry()
+
+    expect(res.status).toBe(200)
+    expect((await res.json()).ok).toBe(true)
+    expect(order().status).toBe('fulfilled')
+    expect(world.rowReadsAnswered.orders).toEqual([])
+  })
+})
