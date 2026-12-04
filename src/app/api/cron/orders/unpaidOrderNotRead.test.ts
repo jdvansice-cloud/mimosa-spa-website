@@ -28,7 +28,7 @@ vi.mock('@/lib/nav', () => ({ SITE_URL: 'https://mimosa.example' }))
 
 // What Tilopay has on record, by our order number, and what it was asked.
 type Transaction = Record<string, unknown>
-const tilopay = vi.hoisted(() => ({ transactions: [] as Transaction[], asked: [] as string[] }))
+const tilopay = vi.hoisted(() => ({ transactions: [] as Transaction[], asked: [] as string[], down: false }))
 vi.mock('@/lib/payments/tilopay', async () => {
   const { tilopayModule } = await import('@/lib/testing/orderPipelineWorld')
   return {
@@ -36,7 +36,7 @@ vi.mock('@/lib/payments/tilopay', async () => {
     tilopayLogin: async () => 'a-token',
     consultTilopayOrder: async (orderNumber: string) => {
       tilopay.asked.push(orderNumber)
-      return { ok: true, transactions: tilopay.transactions }
+      return tilopay.down ? { ok: false, error: 'HTTP 503' } : { ok: true, transactions: tilopay.transactions }
     },
   }
 })
@@ -102,6 +102,7 @@ beforeEach(() => {
   resetWorld()
   tilopay.transactions = []
   tilopay.asked = []
+  tilopay.down = false
   vi.stubEnv('CRON_SECRET', 'the-cron-secret')
   vi.stubGlobal('fetch', bookRoute)
   log = vi.spyOn(console, 'log').mockImplementation(() => {})
@@ -156,6 +157,112 @@ describe('the orders cron and an unpaid order, every read answered', () => {
     expect(cron.sent).toEqual(['Pago aprobado en Tilopay sin pedido completado: MO-0004AB, $100.00, transacción 6590904'])
     expect(world.emails[0].html).toContain('El pedido incluye un tratamiento')
     expect(logged()).toMatch(/ALARM: expiring an order Tilopay approved and nobody finished.*MO-0004AB/)
+  })
+
+  // Tilopay having no answer is not the database having none: that order is
+  // closed with the alarm, as before, for a person to check in Tilopay's portal.
+  it('expires a day-old order Tilopay could not be asked about, and raises the alarm', async () => {
+    chargedGiftCardOrder(25 * HOUR)
+    tilopay.down = true
+
+    const cron = await runCron()
+
+    expect(order().status).toBe('expired')
+    expect(cron.summary).toMatchObject({ expired: 1, expiredWithPayment: 1, paymentChecksFailed: 1 })
+    expect(logged()).toMatch(/ALARM: expiring an order without an answer from Tilopay.*MO-0004AB/)
+  })
+})
+
+describe('the last look before a day-old order expires, when the order could not be read', () => {
+  it('does not expire a charged order whose row was not answered', async () => {
+    chargedGiftCardOrder(25 * HOUR)
+    world.rowReadsAnswered = { orders: [false] }
+
+    const cron = await runCron()
+
+    expect(order().status).toBe('totals_verified')
+    expect(cron.summary).toMatchObject({ expired: 0 })
+    expect(tilopay.asked).toEqual([])
+    expect(logged()).toMatch(/o1.*could not be read/)
+    expect(logged()).toMatch(/not expired.*MO-0004AB/)
+  })
+
+  it('does not expire a charged order whose payments were not answered', async () => {
+    chargedGiftCardOrder(25 * HOUR)
+    // The first read of the payments is the cron's own: which of these orders reached Tilopay.
+    world.listReadsAnswered = { order_payments: [true, false] }
+
+    const cron = await runCron()
+
+    expect(order().status).toBe('totals_verified')
+    expect(cron.summary).toMatchObject({ expired: 0 })
+    expect(logged()).toMatch(/o1.*could not be read \(its payments\)/)
+  })
+
+  it('finishes that order on the next run', async () => {
+    chargedGiftCardOrder(25 * HOUR)
+    world.rowReadsAnswered = { orders: [false] }
+    await runCron()
+    tenMinutesLater()
+
+    const cron = await runCron()
+
+    expect(order().status).toBe('fulfilled')
+    expect(cron.summary).toMatchObject({ paymentsRecovered: 1, expired: 0 })
+    expect(tilopay.asked).toEqual(['MO-0004AB'])
+    expect(world.giftCardSales).toHaveLength(1)
+  })
+
+  it('expires it on the next run when Tilopay has no payment for it', async () => {
+    chargedGiftCardOrder(25 * HOUR)
+    tilopay.transactions = []
+    world.rowReadsAnswered = { orders: [false] }
+    await runCron()
+    expect(order().status).toBe('totals_verified')
+    tenMinutesLater()
+
+    const cron = await runCron()
+
+    expect(order().status).toBe('expired')
+    expect(cron.summary).toMatchObject({ expired: 1, expiredWithPayment: 0 })
+  })
+
+  it('does not tell staff the wrong thing about a treatment order whose items were not answered, and does not expire it', async () => {
+    heldTreatmentOrder(25 * HOUR)
+    world.listReadsAnswered = { order_items: [false] }
+
+    const cron = await runCron()
+
+    expect(cron.sent).toEqual([])
+    expect(order()).toMatchObject({ status: 'totals_verified', failure_detail: null })
+    expect(cron.summary).toMatchObject({ expired: 0, expiredWithPayment: 0 })
+    expect(logged()).toMatch(/o1.*could not be read \(its items\)/)
+  })
+
+  it('tells staff about the treatment and its held amount on the next run, and then expires it', async () => {
+    heldTreatmentOrder(25 * HOUR)
+    world.listReadsAnswered = { order_items: [false] }
+    await runCron()
+    tenMinutesLater()
+
+    const cron = await runCron()
+
+    expect(cron.sent).toEqual(['Pago aprobado en Tilopay sin pedido completado: MO-0004AB, $100.00, transacción 6590904'])
+    expect(world.emails[0].html).toContain('El pedido incluye un tratamiento')
+    expect(order().status).toBe('expired')
+    expect(cron.summary).toMatchObject({ expired: 1, expiredWithPayment: 1 })
+  })
+
+  it('still expires, on the same run, the other day-old orders nobody paid for', async () => {
+    chargedGiftCardOrder(25 * HOUR)
+    addSecondOrder(26 * HOUR)
+    world.rowReadsAnswered = { orders: [false] }
+
+    const cron = await runCron()
+
+    expect(order('o1').status).toBe('totals_verified')
+    expect(order('o2').status).toBe('expired')
+    expect(cron.summary).toMatchObject({ expired: 1, expiredWithPayment: 0 })
   })
 })
 

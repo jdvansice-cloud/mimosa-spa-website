@@ -109,6 +109,10 @@ export async function GET(request: NextRequest) {
       toExpireError.message
     )
   }
+  // An order whose own last look stopped before it learned anything (the
+  // order could not be read) is not closed on this run either: it stays as it
+  // is, and the next run looks again.
+  const notLookedAt = new Set<string>()
   if (toExpire && toExpire.length > 0) {
     // Last look before an unpaid order is closed for good. Only orders that
     // reached Tilopay (a processPayment failure marks its row 'failed'). One
@@ -122,6 +126,14 @@ export async function GET(request: NextRequest) {
       for (const o of toExpire) {
         const id = o.id as string
         if (!open.includes(id)) continue
+        if (lastLook.threw.includes(id)) {
+          notLookedAt.add(id)
+          console.error(
+            'cron orders: not expired on this run, its last payment check could not be made (the next run looks again):',
+            o.order_number
+          )
+          continue
+        }
         const result = lastLook.outcomes[id]?.result
         if (result === 'review' || result === 'unknown' || result === undefined) {
           console.error(
@@ -140,12 +152,17 @@ export async function GET(request: NextRequest) {
       console.error('cron orders: nothing was expired on this run, the last payment check before expiry failed', e)
     }
   }
-  if (lastLookMade) {
+  // By id: the orders listed above and no other, each after its last look.
+  // Still guarded by status, so one that was just finished is not closed.
+  const expiring = lastLookMade
+    ? (toExpire ?? []).map(o => o.id as string).filter(id => !notLookedAt.has(id))
+    : []
+  if (expiring.length > 0) {
     const { data: expired } = await supabase
       .from('orders')
       .update({ status: 'expired', updated_at: new Date().toISOString() })
+      .in('id', expiring)
       .in('status', ['draft', 'totals_verified'])
-      .lt('created_at', dayAgo)
       .select('id')
     results.expired = expired?.length ?? 0
   }

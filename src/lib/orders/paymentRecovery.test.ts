@@ -444,7 +444,7 @@ describe('recoverPendingPayments — one cron pass', () => {
       return outcomes[id]
     })
     expect(asked).toEqual(['a', 'b', 'c', 'd', 'e', 'f'])
-    expect(tally).toEqual({ checked: 6, recovered: 2, needReview: 1, failed: 0, outcomes })
+    expect(tally).toEqual({ checked: 6, recovered: 2, needReview: 1, failed: 0, outcomes, threw: [] })
   })
 
   it('stops after two failures in a row: Tilopay is down, and the next run starts over', async () => {
@@ -467,6 +467,15 @@ describe('recoverPendingPayments — one cron pass', () => {
     })
     expect(asked).toEqual(['a', 'b', 'c', 'd'])
     expect(tally).toMatchObject({ checked: 4, failed: 2 })
+  })
+
+  it('names the orders whose check threw: nothing was learned about them', async () => {
+    const tally = await recoverPendingPayments(['a', 'b', 'c'], async (id) => {
+      if (id === 'b') throw new Error('order b could not be read')
+      return { result: 'not_paid' }
+    })
+    expect(tally.threw).toEqual(['b'])
+    expect(Object.keys(tally.outcomes)).toEqual(['a', 'c'])
   })
 
   it('stops when the time budget is spent', async () => {

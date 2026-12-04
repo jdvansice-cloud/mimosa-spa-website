@@ -319,6 +319,11 @@ export interface RecoveryTally {
   /** Tilopay could not be asked, or the order threw. */
   failed: number
   outcomes: Record<string, RecoveryOutcome>
+  /**
+   * Orders whose check threw (the order could not be read, for one). Nothing
+   * was learned about them: not "not paid", and not "Tilopay has no answer".
+   */
+  threw: string[]
 }
 
 /**
@@ -333,7 +338,7 @@ export async function recoverPendingPayments(
 ): Promise<RecoveryTally> {
   const clock = opts.clock ?? Date.now
   const deadline = clock() + (opts.budgetMs ?? 120_000)
-  const tally: RecoveryTally = { checked: 0, recovered: 0, needReview: 0, failed: 0, outcomes: {} }
+  const tally: RecoveryTally = { checked: 0, recovered: 0, needReview: 0, failed: 0, outcomes: {}, threw: [] }
   let failuresInARow = 0
 
   for (const id of ids) {
@@ -345,6 +350,7 @@ export async function recoverPendingPayments(
     } catch (e) {
       console.error('payment recovery: order failed', id, e)
       tally.failed++
+      tally.threw.push(id)
       // A broken order is not a sign that Tilopay is down.
       continue
     }
