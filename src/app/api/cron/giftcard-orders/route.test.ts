@@ -1,7 +1,7 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 import { NextRequest } from 'next/server'
 import { resetWorld, world } from '@/lib/testing/orderPipelineWorld'
-import { finishedOrder, issuedCard, seedShop } from '@/lib/testing/giftShopOrder'
+import { finishedOrder, issuedCard, seedShop, shopOrder } from '@/lib/testing/giftShopOrder'
 
 // The gift card cron with the real card engine, on a card that is issued and
 // mailed and only lacks its sale in Mindbody. Only what leaves the process is
@@ -21,6 +21,7 @@ vi.mock('next/cache', async () => (await import('@/lib/testing/orderPipelineWorl
 vi.mock('@/lib/nav', () => ({ SITE_URL: 'https://mimosa.example' }))
 
 import { GET as giftCardCron } from './route'
+import { fulfillOrder } from '@/lib/giftshop/fulfillment'
 
 /** The cron runs; answers its own summary. */
 const runCron = async () => {
@@ -143,5 +144,93 @@ describe('the gift card cron, on a finished order whose sale was being posted wh
     const summary = await runCron()
 
     expect(summary).toMatchObject({ saleOutcomeUnknown: 0 })
+  })
+})
+
+// The buyer's own run (from the payment page) issued and sold the card, and then
+// could not read the order to send its emails. It used to finish the order
+// anyway, and no pass of the cron sends the emails of a finished order that is
+// not scheduled: the gift and the receipt never went out.
+describe('the gift card cron, on a paid order whose first run could not read the order for its emails', () => {
+  const firstRunCannotReadTheOrderForItsEmails = async () => {
+    seedShop(shopOrder())
+    // The engine reads its order twice: at the start, and for the emails.
+    world.rowReadsAnswered = { gc_orders: [true, false] }
+    await fulfillOrder('gc1').catch(() => {})
+  }
+  const emails = () => world.emails.map((e) => `${e.kind} to ${e.to}`)
+
+  it('sends the gift, the receipt and the staff notice, and finishes the order', async () => {
+    await firstRunCannotReadTheOrderForItsEmails()
+    expect(world.emails).toEqual([])
+
+    const summary = await runCron()
+
+    expect(emails()).toEqual(['gift to luis@example.com', 'purchase to ana@example.com', 'purchase to ventas@mimosa.example'])
+    expect(order()).toMatchObject({ status: 'fulfilled', mindbody_status: 'registered' })
+    expect(summary).toMatchObject({ refulfilled: 1 })
+  })
+
+  it('sends them once and posts no second sale, however often it runs', async () => {
+    await firstRunCannotReadTheOrderForItsEmails()
+
+    await runCron()
+    await runCron()
+
+    expect(world.emails).toHaveLength(3)
+    expect(world.giftCardSaleBranches).toEqual([{ serial: 'MW-000001', locationId: 2 }])
+    expect(world.tables.gift_cards).toHaveLength(1)
+  })
+})
+
+// The cron posts the sale of a paid order that is still waiting for it. So a
+// run that asked Mindbody for the sale and could not write the outcome on the
+// order must not leave that order paid, whatever fails after: Mindbody may have
+// the sale already, and the next run would sell the same card a second time.
+describe('the gift card cron, on a paid order whose sale was posted but not recorded, and whose emails then failed', () => {
+  // The run's writes to its order: the card's id, then the outcome of the sale.
+  const theSaleCannotBeRecorded = () => {
+    world.writesTaken = { gc_orders: [true, false] }
+  }
+  const firstRun = () => fulfillOrder('gc1').catch((e: Error) => e.message)
+
+  it('does not post the sale again when the order could not be read for its emails', async () => {
+    seedShop(shopOrder())
+    theSaleCannotBeRecorded()
+    world.rowReadsAnswered = { gc_orders: [true, false] }
+    await firstRun()
+    expect(world.giftCardSaleBranches).toEqual([{ serial: 'MW-000001', locationId: 2 }])
+
+    await runCron()
+    await runCron()
+
+    expect(world.giftCardSaleBranches).toEqual([{ serial: 'MW-000001', locationId: 2 }])
+  })
+
+  it('does not post the sale again when the shop settings could not be read for the receipt', async () => {
+    // The order names its branch, so the run reads the settings twice: to make the card, and for the receipt.
+    seedShop(shopOrder({ mindbody_location_id: 3 }))
+    theSaleCannotBeRecorded()
+    world.rowReadsAnswered = { gc_shop_settings: [true, false] }
+    await firstRun()
+    expect(world.giftCardSaleBranches).toEqual([{ serial: 'MW-000001', locationId: 3 }])
+
+    await runCron()
+    await runCron()
+
+    expect(world.giftCardSaleBranches).toEqual([{ serial: 'MW-000001', locationId: 3 }])
+  })
+
+  it('reports the order as one whose sale has an unknown outcome, and the first run says its emails did not go', async () => {
+    seedShop(shopOrder())
+    theSaleCannotBeRecorded()
+    world.rowReadsAnswered = { gc_orders: [true, false] }
+
+    expect(await firstRun()).toContain('emails were not sent')
+    const summary = await runCron()
+
+    expect(order()).toMatchObject({ status: 'fulfilled', mindbody_status: 'pending' })
+    expect(summary).toMatchObject({ saleOutcomeUnknown: 1, refulfilled: 0 })
+    expect(errors.mock.calls.map((call: unknown[]) => String(call[0])).join('\n')).toContain('GC261204-A1B2C3')
   })
 })

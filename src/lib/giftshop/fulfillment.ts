@@ -360,7 +360,9 @@ export async function fulfillOrder(
   const saleIsDue =
     order.mindbody_status === 'pending' ||
     (order.mindbody_status === 'failed' && opts.retryFailedSale === true)
-  if (saleIsDue) await registerInMindbody(order, giftCardId!, lookups, timer)
+  // False only when Mindbody took the sale in this run and that could not be
+  // written on the order (see registerInMindbody and step 4).
+  const saleOnRecord = saleIsDue ? await registerInMindbody(order, giftCardId!, lookups, timer) : true
 
   // --- Step 3: bonus card (skip if already issued) --------------------------
   if (!order.bonus_card_id) {
@@ -371,7 +373,25 @@ export async function fulfillOrder(
   // The buyer's receipt always goes now; only the gift itself waits for
   // scheduled_send_at (the cron sends it when due).
   const scheduled = !!order.scheduled_send_at && new Date(order.scheduled_send_at) > new Date()
-  await timer.step('emails', () => deliverOrder(orderId, { receiptOnly: scheduled }))
+  // A delivery that could not read what it needs throws, and the run ends here:
+  // a paid order stays paid, the cron runs it again, and the stamps make each
+  // email go once. Finishing it instead would leave it with nothing sent and no
+  // pass of the cron to send it.
+  //
+  // One order must not stay paid, though: the one whose sale Mindbody took in
+  // this run and the run could not record. It still says the sale is waiting,
+  // and the run of a paid order posts a waiting sale, so the cron would sell
+  // the same card a second time. That order is finished whatever its delivery
+  // did: nothing posts the sale of a finished order, and the cron reports it
+  // until staff settle it (pass (h)). Its emails have not gone, and the throw
+  // after the write says so to whoever started this run.
+  let deliveryFailure: unknown = null
+  try {
+    await timer.step('emails', () => deliverOrder(orderId, { receiptOnly: scheduled }))
+  } catch (e) {
+    if (saleOnRecord) throw e
+    deliveryFailure = e
+  }
 
   await supabase
     .from('gc_orders')
@@ -381,6 +401,13 @@ export async function fulfillOrder(
       updated_at: new Date().toISOString(),
     })
     .eq('id', orderId)
+
+  if (deliveryFailure) {
+    const why = deliveryFailure instanceof Error ? deliveryFailure.message : String(deliveryFailure)
+    throw new Error(
+      `gift card ${order.order_number}: its Mindbody sale is not on the order, and its emails were not sent (${why})`
+    )
+  }
 
   console.log(`gift card ${order.order_number} issued in ${timer.elapsed()}: ${timer.summary()}`)
 }
@@ -415,13 +442,18 @@ interface OrderToSell {
  * began this sale and its outcome was never written (the run was killed, or the
  * write failed). Mindbody may or may not have that sale, so nothing retries it
  * by itself: the cron reports it instead (pass (h)).
+ *
+ * Answers `false` in one case: Mindbody took the sale, and that could not be
+ * written on the order. The order still says 'pending' then, so the caller must
+ * not leave it paid: the next run of a paid order would post the sale again.
+ * (A sale that failed is different: trying it again is what the cron does.)
  */
 async function registerInMindbody(
   order: OrderToSell,
   giftCardId: string,
   lookups: PurchaseLookups,
   timer: StepTimer
-) {
+): Promise<boolean> {
   const supabase = giftshopAdminClient()
   const orderId = order.id
 
@@ -442,7 +474,7 @@ async function registerInMindbody(
     if (takeError) {
       console.error(`gift card sale of ${order.order_number} not retried: the order could not be taken:`, takeError.message)
     }
-    if (takeError || !taken?.length) return
+    if (takeError || !taken?.length) return true
   }
 
   // A treatment card is sold as the open-value card the shop settings name,
@@ -465,7 +497,7 @@ async function registerInMindbody(
           mindbody_attempts: (order.mindbody_attempts ?? 0) + 1,
         })
         .eq('id', orderId)
-      return
+      return true
     }
     item = { mindbody_giftcard_id: treatmentsCard.cardId, mindbody_layout_id: null }
   } else {
@@ -491,7 +523,7 @@ async function registerInMindbody(
           mindbody_attempts: (order.mindbody_attempts ?? 0) + 1,
         })
         .eq('id', orderId)
-      return
+      return true
     }
     item = catalogItem
 
@@ -500,7 +532,7 @@ async function registerInMindbody(
         .from('gc_orders')
         .update({ mindbody_status: 'skipped', mindbody_error: 'No Mindbody GC product mapped' })
         .eq('id', orderId)
-      return
+      return true
     }
   }
 
@@ -579,7 +611,7 @@ async function registerInMindbody(
         console.error(`ALARM: gift card value mismatch on ${order.order_number}: ${valueNote}`)
       }
     }
-    await supabase
+    const { error: recordError } = await supabase
       .from('gc_orders')
       .update({
         mindbody_status: 'registered',
@@ -588,6 +620,14 @@ async function registerInMindbody(
         mindbody_error: valueNote,
       })
       .eq('id', orderId)
+    if (recordError) {
+      console.error(
+        `ALERT: gift card sale of ${order.order_number} was posted in Mindbody and could not be recorded on the order:`,
+        recordError.message
+      )
+      return false
+    }
+    return true
   } catch (e) {
     const msg = e instanceof Error ? e.message : 'Mindbody registration failed'
     await supabase
@@ -598,6 +638,7 @@ async function registerInMindbody(
         mindbody_attempts: (order.mindbody_attempts ?? 0) + 1,
       })
       .eq('id', orderId)
+    return true
   }
 }
 
@@ -664,15 +705,34 @@ export async function deliverOrder(
 ): Promise<void> {
   const supabase = giftshopAdminClient()
 
-  const { data: order } = await supabase.from('gc_orders').select('*').eq('id', orderId).single()
-  if (!order || !order.gift_card_id) return
+  // "Nothing to send" is an answer: the order has no card yet. A read the
+  // database did not answer is not that answer. Returning on it told the caller
+  // the delivery was done, and a first run then finished its order with no gift
+  // email and no receipt, which no pass of the cron sends later for an order
+  // that is not scheduled. It throws instead, before the first email: the cron
+  // keeps the order on its list (a first run leaves it paid, see fulfillOrder)
+  // and the stamps make the pass that does read it send each email once.
+  const { data: order, error: orderError } = await supabase
+    .from('gc_orders')
+    .select('*')
+    .eq('id', orderId)
+    .single()
+  if (orderError || !order) {
+    throw new Error(`order ${orderId} could not be read for its emails: ${orderError?.message ?? 'no row'}`)
+  }
+  if (!order.gift_card_id) return
 
-  const { data: card } = await supabase
+  const { data: card, error: cardError } = await supabase
     .from('gift_cards')
     .select('serial, view_token, mindbody_barcode_id')
     .eq('id', order.gift_card_id)
     .single()
-  if (!card?.view_token) return
+  if (cardError || !card) {
+    throw new Error(
+      `the card of order ${order.order_number} could not be read for its emails: ${cardError?.message ?? 'no row'}`
+    )
+  }
+  if (!card.view_token) return
 
   const giftUrl = `${SITE_URL}/gift/${card.view_token}`
   const cardValueCents: number = order.face_value_cents ?? order.total_cents

@@ -247,17 +247,59 @@ describe('a card already issued whose catalogue item was read and has no Mindbod
 })
 
 describe('a paid order, when the database answers the first read of the order and not the next', () => {
+  // The next read is the one for the emails.
+  const runWithTheOrderUnreadableForItsEmails = () => {
+    world.rowReadsAnswered = { gc_orders: [true, false] }
+    return fulfillOrder('gc1')
+  }
+  const THE_EMAILS = ['gift to luis@example.com', 'purchase to ana@example.com', 'purchase to ventas@mimosa.example']
+
   // The sale step used to read the order a second time, and to end without a
   // word when that read failed: the order went on to "fulfilled" still waiting
   // for its sale, which no run would post.
   it('is sold in Mindbody in that run', async () => {
     seed(shopOrder())
-    world.rowReadsAnswered = { gc_orders: [true, false] }
+
+    await runWithTheOrderUnreadableForItsEmails().catch(() => {})
+
+    expect(world.giftCardSaleBranches).toEqual([{ serial: 'MW-000001', locationId: 2 }])
+    expect(order()).toMatchObject({ mindbody_status: 'registered' })
+  })
+
+  // The emails step used to end without a word too: the order was finished with
+  // no gift email and no receipt, and no pass of the cron sends those for an
+  // order that is finished and not scheduled.
+  it('is not finished with nothing sent: the run fails and the order stays paid for the cron', async () => {
+    seed(shopOrder())
+
+    await expect(runWithTheOrderUnreadableForItsEmails()).rejects.toThrow('the database did not answer')
+
+    expect(world.emails).toEqual([])
+    expect(order()).toMatchObject({ status: 'paid', fulfilled_at: null, email_sent_at: null, receipt_sent_at: null })
+  })
+
+  it('gets every email once, and no second card or sale, from the runs after it', async () => {
+    seed(shopOrder())
+    await runWithTheOrderUnreadableForItsEmails().catch(() => {})
+
+    // The cron runs a paid order again; the second run here is one too many.
+    await fulfillOrder('gc1')
+    await fulfillOrder('gc1')
+
+    expect(emails()).toEqual(THE_EMAILS)
+    expect(world.tables.gift_cards).toHaveLength(1)
+    expect(world.giftCardSaleBranches).toEqual([{ serial: 'MW-000001', locationId: 2 }])
+    expect(order()).toMatchObject({ status: 'fulfilled', mindbody_status: 'registered' })
+  })
+
+  it('gets its receipt from the next run and keeps its gift for the chosen date, when the gift is scheduled', async () => {
+    seed(shopOrder({ scheduled_send_at: '2099-01-01T15:00:00.000Z' }))
+    await runWithTheOrderUnreadableForItsEmails().catch(() => {})
 
     await fulfillOrder('gc1')
 
-    expect(world.giftCardSaleBranches).toEqual([{ serial: 'MW-000001', locationId: 2 }])
-    expect(order()).toMatchObject({ status: 'fulfilled', mindbody_status: 'registered' })
+    expect(emails()).toEqual(['purchase to ana@example.com', 'purchase to ventas@mimosa.example'])
+    expect(order()).toMatchObject({ status: 'fulfilled', email_sent_at: null })
   })
 })
 
@@ -318,6 +360,45 @@ describe('a card whose Mindbody sale failed, when the sale is tried again', () =
 
     expect(world.giftCardSaleBranches).toEqual([])
     expect(order()).toMatchObject({ mindbody_status: 'failed', mindbody_attempts: 1 })
+  })
+})
+
+// "Nothing to send" is what an order with no card answers. A read the database
+// did not answer says nothing: a pass that took it for "nothing to send" told
+// its caller the delivery was done.
+describe('sending an issued card’s emails when the order or its card cannot be read', () => {
+  const emailsOwed = () => seed(finishedOrder({ email_sent_at: null, receipt_sent_at: null }), [issuedCard()])
+  const unreadable = [
+    ['the order', 'gc_orders'],
+    ['the card', 'gift_cards'],
+  ]
+
+  it.each(unreadable)('fails, with nothing sent and nothing marked as sent, when %s cannot be read', async (_what, table) => {
+    emailsOwed()
+    world.failedReads = [table]
+
+    await expect(deliverOrder('gc1')).rejects.toThrow('the database did not answer')
+
+    expect(world.emails).toEqual([])
+    expect(order()).toMatchObject({ email_sent_at: null, receipt_sent_at: null })
+  })
+
+  it.each(unreadable)('sends the gift, the receipt and the staff notice on the next pass, after %s could not be read', async (_what, table) => {
+    emailsOwed()
+    world.failedReads = [table]
+    await deliverOrder('gc1').catch(() => {})
+
+    await deliverOrder('gc1')
+
+    expect(emails()).toEqual(['gift to luis@example.com', 'purchase to ana@example.com', 'purchase to ventas@mimosa.example'])
+  })
+
+  it('still sends nothing, and does not fail, for an order that has no card yet', async () => {
+    seed(shopOrder({ status: 'pending', paid_at: null }))
+
+    await deliverOrder('gc1')
+
+    expect(world.emails).toEqual([])
   })
 })
 
