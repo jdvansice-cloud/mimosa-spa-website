@@ -59,42 +59,68 @@ const DEFAULT_SHOP_SETTINGS: GcShopSettings = {
   treatments_mindbody_giftcard_id: null,
 }
 
-export const getShopSettings = unstable_cache(
+// The two cached readers below THROW when the database did not answer. Next's
+// data cache keeps whatever a reader returns, so a fallback returned from inside
+// one would be handed to every purchase for the next ten minutes (no serial
+// series, no staff notice, location 1). A reader that throws leaves nothing in
+// the cache: the exported function applies the fallback outside it, for that one
+// call, and the next call reads again. Once an answer is in the cache, a later
+// read that throws does not replace it: Next keeps handing out the last good one.
+// Supabase answers { data, error } instead of throwing, hence the explicit checks.
+
+const readShopSettings = unstable_cache(
   async (): Promise<GcShopSettings> => {
-    try {
-      const supabase = giftshopAdminClient()
-      const { data } = await supabase
-        .from('gc_shop_settings')
-        .select('*')
-        .eq('id', 1)
-        .single()
-      return data ? { ...DEFAULT_SHOP_SETTINGS, ...data } : DEFAULT_SHOP_SETTINGS
-    } catch {
-      return DEFAULT_SHOP_SETTINGS
-    }
+    const { data, error } = await giftshopAdminClient()
+      .from('gc_shop_settings')
+      .select('*')
+      .eq('id', 1)
+      .single()
+    if (error) throw new Error(error.message)
+    // The migration seeds row 1 and nothing deletes it: its absence is a failed read, not a setting.
+    // (.single() already reports it as an error; this covers an answer with neither.)
+    if (!data) throw new Error('gc_shop_settings answered without row 1')
+    return { ...DEFAULT_SHOP_SETTINGS, ...data }
   },
   ['gc-shop-settings'],
   { tags: [GIFTSHOP_TAG], revalidate: 600 }
 )
 
-export const getActiveCatalog = unstable_cache(
+/** The shop's settings; the closed-shop defaults, for this call only, when they could not be read. */
+export async function getShopSettings(): Promise<GcShopSettings> {
+  try {
+    return await readShopSettings()
+  } catch (e) {
+    console.error('gift shop settings not read, defaults used for this call:', e instanceof Error ? e.message : e)
+    return DEFAULT_SHOP_SETTINGS
+  }
+}
+
+const readActiveCatalog = unstable_cache(
   async (): Promise<GcCatalogItem[]> => {
-    try {
-      const supabase = giftshopAdminClient()
-      const { data } = await supabase
-        .from('gc_catalog_items')
-        .select('*')
-        .eq('is_active', true)
-        .order('sort_order', { ascending: true })
-      // select('*') tolerates the column not existing yet (migration pending): normalise to null.
-      return ((data ?? []) as GcCatalogItem[]).map((i) => ({ ...i, sale_amount_cents: i.sale_amount_cents ?? null }))
-    } catch {
-      return []
-    }
+    const { data, error } = await giftshopAdminClient()
+      .from('gc_catalog_items')
+      .select('*')
+      .eq('is_active', true)
+      .order('sort_order', { ascending: true })
+    if (error) throw new Error(error.message)
+    // No active items is an empty list, which is kept; no list at all is a failed read.
+    if (!data) throw new Error('gc_catalog_items answered without a list')
+    // select('*') tolerates the column not existing yet (migration pending): normalise to null.
+    return (data as GcCatalogItem[]).map((i) => ({ ...i, sale_amount_cents: i.sale_amount_cents ?? null }))
   },
   ['gc-catalog-active'],
   { tags: [GIFTSHOP_TAG], revalidate: 600 }
 )
+
+/** The cards on sale; none, for this call only, when the catalogue could not be read. */
+export async function getActiveCatalog(): Promise<GcCatalogItem[]> {
+  try {
+    return await readActiveCatalog()
+  } catch (e) {
+    console.error('gift card catalogue not read, none offered for this call:', e instanceof Error ? e.message : e)
+    return []
+  }
+}
 
 /** ITBMS on experience cards (monetary cards charge face value). */
 export function itbmsCentsFor(item: Pick<GcCatalogItem, 'kind' | 'amount_cents'>): number {
