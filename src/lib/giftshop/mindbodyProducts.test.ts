@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest'
-import { toMbGiftCardProduct, shopValuesFromProduct, divergenceFromProduct, defaultSoldOn, soldOnOf } from './mindbodyProducts'
+import { toMbGiftCardProduct, shopValuesFromProduct, divergenceFromProduct, defaultSoldOn, soldOnOf, openValueProducts, treatmentsCardSetting } from './mindbodyProducts'
 
 const regalo = toMbGiftCardProduct({ Id: 11258, Description: 'Gift Card Regalo 20% - 100', CardValue: 120, SalePrice: 100 })
 
@@ -43,5 +43,25 @@ describe('where a card is sold', () => {
     expect(soldOnOf(null)).toBe('giftcards')
     expect(soldOnOf('whatever')).toBe('giftcards')
     expect(soldOnOf('privilege')).toBe('privilege')
+  })
+})
+
+describe('the Mindbody card treatment gift cards are sold as', () => {
+  const open = { id: 10121, name: 'Mimosa Gift Card', valueCents: 0, priceCents: 0 }
+  const fixed = { id: 11252, name: 'Gift Card $50', valueCents: 5000, priceCents: 5000 }
+  const donated = { id: 10161, name: 'Certificados Donacion Bingos $50', valueCents: 5000, priceCents: 0 }
+
+  it('lists only the cards with no fixed value', () => {
+    expect(openValueProducts([open, fixed, donated])).toEqual([open])
+  })
+  it('accepts an open-value card, or none, for the treatments setting', () => {
+    expect(treatmentsCardSetting(10121, [open, fixed])).toEqual({ ok: true, value: 10121 })
+    expect(treatmentsCardSetting('10121', [open, fixed])).toEqual({ ok: true, value: 10121 })
+    for (const none of [null, '', undefined]) expect(treatmentsCardSetting(none, null)).toEqual({ ok: true, value: null })
+  })
+  it('refuses a card with a fixed value, an unknown card, and a choice Mindbody could not confirm', () => {
+    expect(treatmentsCardSetting(11252, [open, fixed])).toMatchObject({ ok: false, status: 400 })
+    expect(treatmentsCardSetting(999, [open, fixed])).toMatchObject({ ok: false, status: 400 })
+    expect(treatmentsCardSetting(10121, null)).toMatchObject({ ok: false, status: 503 })
   })
 })

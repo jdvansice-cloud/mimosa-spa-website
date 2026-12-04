@@ -82,3 +82,26 @@ export function defaultSoldOn(name: string): SoldOn {
 export function soldOnOf(value: unknown): SoldOn {
   return value === 'privilege' ? 'privilege' : 'giftcards'
 }
+
+/** Mindbody cards with no fixed value: the kind a treatment card is sold as. */
+export function openValueProducts(products: MbGiftCardProduct[]): MbGiftCardProduct[] {
+  return products.filter(p => p.valueCents === 0 && p.priceCents === 0)
+}
+
+/**
+ * What to store for the treatments-card setting, or why not. `products` is
+ * null when Mindbody did not answer: a choice is not saved unconfirmed, but
+ * clearing it never needs Mindbody.
+ */
+export function treatmentsCardSetting(
+  raw: unknown,
+  products: MbGiftCardProduct[] | null
+): { ok: true; value: number | null } | { ok: false; status: 400 | 503; error: string } {
+  if (raw == null || raw === '') return { ok: true, value: null }
+  if (!products) return { ok: false, status: 503, error: 'No se pudo consultar Mindbody. Intenta de nuevo.' }
+  const id = Number(raw)
+  if (!Number.isInteger(id) || !openValueProducts(products).some(p => p.id === id)) {
+    return { ok: false, status: 400, error: 'Elige una tarjeta de Mindbody sin valor fijo.' }
+  }
+  return { ok: true, value: id }
+}

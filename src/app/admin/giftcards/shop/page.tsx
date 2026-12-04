@@ -3,6 +3,7 @@
 import { useState, useEffect, useCallback } from 'react'
 import { Save, Loader2, Eye, EyeOff, Plus } from 'lucide-react'
 import { Button, Card, CardHeader, CardTitle, CardContent, Spinner } from '@/components/ui'
+import { openValueProducts } from '@/lib/giftshop/mindbodyProducts'
 import { AdminTable, CardField, type AdminColumn } from '@/components/admin/AdminTable'
 
 interface ShopSettings {
@@ -12,6 +13,8 @@ interface ShopSettings {
   serial_config_id: string | null
   whatsapp_delivery_enabled: boolean
   notify_email: string | null
+  /** Present only once the treatment gift cards migration has run. */
+  treatments_mindbody_giftcard_id?: number | null
 }
 
 interface CatalogItem {
@@ -449,6 +452,30 @@ export default function AdminGcShopPage() {
                 onChange={(e) => setSettings({ ...settings, notify_email: e.target.value })}
               />
             </div>
+            {'treatments_mindbody_giftcard_id' in settings && (
+              <div>
+                <label className="label" htmlFor="treatments-mb-card">Tarjeta de Mindbody para gift cards de tratamientos</label>
+                <select
+                  id="treatments-mb-card"
+                  className={inputCls}
+                  value={settings.treatments_mindbody_giftcard_id ?? ''}
+                  onChange={(e) =>
+                    setSettings({
+                      ...settings,
+                      treatments_mindbody_giftcard_id: e.target.value === '' ? null : Number(e.target.value),
+                    })
+                  }
+                >
+                  <option value="">No vender gift cards de tratamientos</option>
+                  {openValueProducts(mbProducts ?? []).map((p) => (
+                    <option key={p.id} value={p.id}>{p.name}</option>
+                  ))}
+                </select>
+                <p className="text-xs text-warm-gray-500 mt-1">
+                  Es la tarjeta sin valor fijo que recepción usa para esta venta. Mientras esté vacío, &quot;Regala tratamientos&quot; no aparece en la tienda.
+                </p>
+              </div>
+            )}
           </div>
           <div className="flex items-center gap-3">
             <Button onClick={saveSettings} disabled={isSaving}>

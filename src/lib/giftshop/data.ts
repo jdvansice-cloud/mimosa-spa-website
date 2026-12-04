@@ -20,6 +20,8 @@ export interface GcShopSettings {
   default_mindbody_location_id: number
   whatsapp_delivery_enabled: boolean
   notify_email: string | null
+  /** Mindbody open-value card treatment gift cards are sold as; empty = feature off. Absent until the migration runs. */
+  treatments_mindbody_giftcard_id?: number | null
 }
 
 export interface GcCatalogItem {
@@ -54,6 +56,7 @@ const DEFAULT_SHOP_SETTINGS: GcShopSettings = {
   default_mindbody_location_id: 1,
   whatsapp_delivery_enabled: false,
   notify_email: null,
+  treatments_mindbody_giftcard_id: null,
 }
 
 export const getShopSettings = unstable_cache(
