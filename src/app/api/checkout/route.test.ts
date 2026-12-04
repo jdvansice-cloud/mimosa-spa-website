@@ -178,7 +178,7 @@ describe('POST /api/checkout and a treatment gift card', () => {
   it('stops, charges nothing and creates no order when a price changed since the bag', async () => {
     const res = await payForTreatmentCard({ expectedTotalCents: 21000 })
     expect(res.status).toBe(409)
-    expect((await res.json()).error).toBe('Los precios cambiaron desde que armaste este regalo. Revísalo antes de pagar.')
+    expect((await res.json()).error).toBe('Los precios cambiaron desde que armaste este regalo. Quítalo de tu bolsa y vuelve a armarlo.')
     expect(state.cardAsks).toEqual([])
     expect(state.tables.orders ?? []).toEqual([])
   })

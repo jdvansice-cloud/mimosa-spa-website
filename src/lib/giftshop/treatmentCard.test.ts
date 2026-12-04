@@ -70,6 +70,18 @@ describe('names and editing', () => {
     expect(treatmentCardName(mixed.price, 'es')).toBe('Gift Card de tratamientos')
     expect(treatmentCardName(mixed.price, 'en')).toBe('Treatments gift card')
   })
+  it('names a single promotion by the general name when its title carries a price', () => {
+    const titled = (titleEs: string, titleEn: string | null = null) => {
+      const res = priceTreatmentCard({ treatments: [], promotionId: 'p1' },
+        { ...options, promotions: [{ ...options.promotions[0], titleEs, titleEn }] })
+      if (!res.ok) throw new Error('unexpected')
+      return res.price
+    }
+    expect(treatmentCardName(titled('2 masajes por $99'), 'es')).toBe('Gift Card de tratamientos')
+    expect(treatmentCardName(titled('2 masajes por $ 99', '2 massages for $99'), 'en')).toBe('Treatments gift card')
+    expect(treatmentCardName(titled('Escapada de Diciembre'), 'es')).toBe('Escapada de Diciembre')
+    expect(treatmentCardName(titled('Escapada de Diciembre', 'December Escape'), 'en')).toBe('December Escape')
+  })
   it('edits a selection without changing the one it was given', () => {
     const start = { treatments: [{ id: 101, qty: 1 }] }
     expect(setTreatmentQty(start, 201, 2)).toEqual({ treatments: [{ id: 101, qty: 1 }, { id: 201, qty: 2 }] })

@@ -85,10 +85,18 @@ export function priceTreatmentCard(
   }
 }
 
-/** The card's name: the promotion's title when promotionOnly, otherwise TREATMENT_CARD_NAME. */
+/** A dollar figure in a title ("2 masajes por $99"). */
+const PRICE_IN_TITLE = /\$\s?\d/
+
+/**
+ * The card's name: the promotion's title when promotionOnly, otherwise
+ * TREATMENT_CARD_NAME. A title that carries a price is not used: the name
+ * reaches the recipient, who must never see what the gift cost.
+ */
 export function treatmentCardName(price: TreatmentCardPrice, locale: 'es' | 'en'): string {
   if (price.promotionOnly) {
-    return (locale === 'en' ? price.promotionNameEn : price.promotionName) ?? TREATMENT_CARD_NAME[locale]
+    const title = locale === 'en' ? price.promotionNameEn : price.promotionName
+    if (title && !PRICE_IN_TITLE.test(title)) return title
   }
   return TREATMENT_CARD_NAME[locale]
 }

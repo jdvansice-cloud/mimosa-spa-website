@@ -88,7 +88,7 @@ function trimmed(v: unknown): string {
 }
 
 export const TREATMENT_CARD_UNAVAILABLE = 'Un tratamiento de tu regalo ya no está disponible. Vuelve a armarlo.'
-export const TREATMENT_CARD_PRICE_CHANGED = 'Los precios cambiaron desde que armaste este regalo. Revísalo antes de pagar.'
+export const TREATMENT_CARD_PRICE_CHANGED = 'Los precios cambiaron desde que armaste este regalo. Quítalo de tu bolsa y vuelve a armarlo.'
 export const TREATMENT_CARD_INVALID = 'Este regalo no es válido. Vuelve a armarlo.'
 export const TREATMENT_CARD_NO_WHATSAPP = 'Las gift cards de tratamientos se entregan por correo o a ti.'
 
