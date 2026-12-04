@@ -91,6 +91,12 @@ export const world = {
    * write to its order is lost.
    */
   writesTaken: {} as Record<string, boolean[]>,
+  /**
+   * The same for the next INSERTS only, whatever is updated in between:
+   * `{ electronic_invoices: [false] }` is a run whose next new document row is
+   * not stored.
+   */
+  insertsTaken: {} as Record<string, boolean[]>,
 }
 
 type MindbodySale = { Id: number; SaleDateTime: string; ClientId: string; Payments: Array<{ Amount: number }> }
@@ -118,6 +124,7 @@ export function resetWorld(): void {
   world.rowReadsAnswered = {}
   world.listReadsAnswered = {}
   world.writesTaken = {}
+  world.insertsTaken = {}
 }
 
 const serviceTotalCents = () =>
@@ -145,7 +152,9 @@ const database: FakeOptions = {
     }
     return (read.oneRow ? world.rowReadsAnswered : world.listReadsAnswered)[table]?.shift() === false
   },
-  writeFails: (table) => world.writesTaken[table]?.shift() === false,
+  writeFails: (table, write) =>
+    (write.kind === 'insert' && world.insertsTaken[table]?.shift() === false) ||
+    world.writesTaken[table]?.shift() === false,
 }
 
 export const supabaseModule = {

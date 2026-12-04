@@ -1,7 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { getGiftCardAdminContext } from '@/lib/giftcards/auth'
 import { ordersAdminClient } from '@/lib/orders/pipeline'
-import { emitInvoiceForOrder } from '@/lib/efactura/emit'
+import { reissueDocument } from '@/lib/efactura/emit'
 import { ONLINE_CHANNEL_ID, cancelInvoice, fetchCafePdf, loadEfacturaConfig } from '@/lib/efactura/pac'
 
 // GET /api/admin/facturas — emitted documents + config state.
@@ -64,16 +64,9 @@ export async function POST(request: NextRequest) {
 
   if (action === 'retry') {
     if (!inv.order_id) return NextResponse.json({ error: 'Sin pedido asociado' }, { status: 400 })
-    // Free the one-active-factura slot before re-emitting.
-    await supabase
-      .from('electronic_invoices')
-      .update({ status: 'cancelled', updated_at: new Date().toISOString() })
-      .eq('id', invoiceId)
-    const outcome = await emitInvoiceForOrder(inv.order_id, {
-      supabase,
-      docType: inv.doc_type,
-      referencedCufe: inv.referenced_cufe ?? undefined,
-    })
+    // The rejected document is retired once a new one has taken its place,
+    // not before (see reissueDocument).
+    const outcome = await reissueDocument(supabase, inv)
     return NextResponse.json({ ok: outcome.ok, outcome }, { status: outcome.ok ? 200 : 502 })
   }
 

@@ -82,7 +82,7 @@ export interface FakeOptions {
    * Asked before every write (insert, upsert, update): true makes that write
    * answer with an error, and nothing is stored or changed.
    */
-  writeFails?: (table: string) => boolean
+  writeFails?: (table: string, write: { kind: 'insert' | 'upsert' | 'update' }) => boolean
 }
 
 export function fakeSupabase(tables: FakeTables, options: FakeOptions = {}): SupabaseClient {
@@ -138,8 +138,8 @@ export function fakeSupabase(tables: FakeTables, options: FakeOptions = {}): Sup
         ? { data: null, error: { message: 'the database did not answer' } }
         : null
     }
-    const writeIsRefused = (): boolean => {
-      if (options.writeFails?.(table)) refused = true
+    const writeIsRefused = (kind: 'insert' | 'upsert' | 'update'): boolean => {
+      if (options.writeFails?.(table, { kind })) refused = true
       return refused
     }
 
@@ -152,7 +152,7 @@ export function fakeSupabase(tables: FakeTables, options: FakeOptions = {}): Sup
       },
       // Rows are stored at once and get an id when they bring none.
       insert: (rows: FakeRow | FakeRow[]) => {
-        if (writeIsRefused()) return q
+        if (writeIsRefused('insert')) return q
         const stored = (tables[table] ??= [])
         inserted = (Array.isArray(rows) ? rows : [rows]).map((r) => {
           const filled = options.defaults?.[table] ?? {}
@@ -165,7 +165,7 @@ export function fakeSupabase(tables: FakeTables, options: FakeOptions = {}): Sup
       // A row that matches an existing one on every `onConflict` column (the id
       // when none is named) is changed in place; any other is stored as new.
       upsert: (rows: FakeRow | FakeRow[], opts?: { onConflict?: string }) => {
-        if (writeIsRefused()) return q
+        if (writeIsRefused('upsert')) return q
         const stored = (tables[table] ??= [])
         const keys = (opts?.onConflict ?? 'id').split(',').map((k) => k.trim())
         inserted = (Array.isArray(rows) ? rows : [rows]).map((r) => {
@@ -179,7 +179,7 @@ export function fakeSupabase(tables: FakeTables, options: FakeOptions = {}): Sup
         return q
       },
       update: (p: FakeRow) => {
-        if (!writeIsRefused()) patch = p
+        if (!writeIsRefused('update')) patch = p
         return q
       },
       eq: (col: string, v: unknown) => where(col, (x) => x === v),

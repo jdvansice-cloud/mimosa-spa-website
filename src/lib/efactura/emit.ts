@@ -302,6 +302,39 @@ export async function emitInvoiceForOrder(
 }
 
 /**
+ * Issues again a document that was rejected: "Reintentar" on /admin/facturas
+ * and the invoicing cron. The payload is rebuilt from the order as it is now,
+ * so a data fix is picked up.
+ *
+ * The rejected document is retired only once something has taken its place: a
+ * new document row, or the order's own authorized invoice. It is often all
+ * that says the order is still owed a document (a finished order is not looked
+ * at again), so a retry that stops before it has a new row (the database did
+ * not answer, payments that do not cover the order) leaves it as it was, to be
+ * retried. A rejected document does not hold the order's one active invoice,
+ * so nothing has to be freed before issuing.
+ */
+export async function reissueDocument(
+  supabase: SupabaseClient,
+  rejected: { id: string; order_id: string; doc_type: string; referenced_cufe: string | null }
+): Promise<EmitOutcome> {
+  const outcome = await emitInvoiceForOrder(rejected.order_id, {
+    supabase,
+    docType: rejected.doc_type,
+    referencedCufe: rejected.referenced_cufe ?? undefined,
+  })
+  const replaced = outcome.ok ? !outcome.skipped : !!outcome.invoiceId
+  if (replaced) {
+    await supabase
+      .from('electronic_invoices')
+      .update({ status: 'cancelled', updated_at: new Date().toISOString() })
+      .eq('id', rejected.id)
+      .eq('status', 'rejected')
+  }
+  return outcome
+}
+
+/**
  * Nota de crédito for a refunded order, referencing the original factura's
  * CUFE (tipoDocumento 04). Falls back to a generic NC only if the original
  * has no CUFE on record.
