@@ -294,6 +294,23 @@ describe('runPaidOrderPipeline and a failure left by an earlier attempt', () => 
     expect(order()).toMatchObject({ status: 'fulfilled', failure_code: 'invoice_failed', failure_detail: 'el PAC no responde' })
   })
 
+  // The usual case: the invoice fails on the order's first run, and the sale is
+  // posted right after it. The sale's own write clears whatever failure the
+  // order carried, and it took the invoice's with it: the order finished
+  // looking complete. With no document row either (the provider was never
+  // asked), nothing anywhere said its invoice was missing.
+  it('keeps "invoice failed" on an order that is sold in the same run', async () => {
+    seedServiceOrder({ status: 'captured', ...paidAt }, { status: 'captured', tilopay_tpt: '6590905' })
+    world.invoiceFails = true
+
+    expect(await run()).toEqual({ ok: true })
+
+    expect(world.calls).toEqual(['mindbody:preflight', 'invoice', 'mindbody:sale'])
+    expect(order()).toMatchObject({
+      status: 'fulfilled', mindbody_sale_id: 9001, failure_code: 'invoice_failed', failure_detail: 'el PAC no responde',
+    })
+  })
+
   it('clears "invoice failed" when the finished order is run again and the invoice goes through', async () => {
     seedServiceOrder(
       {

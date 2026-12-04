@@ -384,7 +384,7 @@ export async function runPaidOrderPipeline(
   // before a fiscal document exists. Only then do we emit the factura — and
   // the resulting CUFE + invoice number ride along in the Mindbody sale's
   // SalesNotes, so Mindbody ↔ efactura reconcile without leaving Mindbody.
-  let invoiceFailed = false
+  let invoiceError: string | null = null
   const posted = await timer.step('sale and invoice', async () => {
     const preflight = await preflightServiceSale(supabase, orderId, lookups)
     if (!preflight.ok) return false
@@ -412,11 +412,15 @@ export async function runPaidOrderPipeline(
     // known about the order's documents. The run stops here like it does for
     // an order it could not read, and the next run invoices and sells.
     if (!inv.ok && inv.unanswered) throw new Error(inv.error)
-    if (!inv.ok) {
-      invoiceFailed = true
-      await fail(supabase, orderId, 'invoice_failed', inv.error)
-    }
-    return commitServiceSale(supabase, orderId, lookups)
+    if (!inv.ok) invoiceError = inv.error
+
+    const sold = await commitServiceSale(supabase, orderId, lookups)
+    // Recorded after the sale, not before it: the sale's own write clears
+    // whatever failure the order carried, and it took this one with it. A sale
+    // that failed has recorded its own failure, and the next run invoices
+    // again with it.
+    if (sold && invoiceError !== null) await fail(supabase, orderId, 'invoice_failed', invoiceError)
+    return sold
   })
 
   // ---- STEP 4: hand gift-card items to the gc_orders engine ----
@@ -450,7 +454,7 @@ export async function runPaidOrderPipeline(
       // saying "failed" in the admin list. The one thing that can still be
       // owed is the invoice, and only this run knows: when it failed just
       // now, what it recorded stays, so the list can offer to run it again.
-      ...(invoiceFailed ? {} : { failure_code: null, failure_detail: null }),
+      ...(invoiceError !== null ? {} : { failure_code: null, failure_detail: null }),
     })
   }
   return ended({ ok: true })
