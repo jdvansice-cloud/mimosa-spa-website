@@ -141,7 +141,7 @@ const THANK_YOU_PAGE = /\/es\/checkout\/gracias\?o=MO-0004AB/
 // Which write is which. A buyer back from paying for a treatment: the callback
 // claims the order and records the payment, then the run books and captures.
 const CALLBACK = {
-  orders: { BOOKED: 2, CHARGED: 3 },
+  orders: { CLAIM: 1, BOOKED: 2, CHARGED: 3 },
   order_payments: { CHARGED: 3 },
 }
 // A run of an order whose card was authorized, with nothing done yet.
@@ -385,6 +385,61 @@ describe('a treatment whose time was taken, and whose hold Tilopay did not relea
 
     expect(order()).toMatchObject({ status: 'cancelled', failure_code: 'slot_lost_voided' })
     expect(holdNotReleased(listedOrder())).toBe(true)
+  })
+})
+
+// The buyer is back from the payment page with an approval. Taking the order
+// ("claiming" it) is one guarded write, and no row coming back was read as
+// "another request took it first". A claim the database did not answer brings
+// no row back either, and then nothing took the order: nothing is booked,
+// charged or issued. The buyer is where the callback leaves anyone whose order
+// is not charged yet (the thank-you page, "we are confirming your payment"),
+// and the cron's payment check asks Tilopay about the order. It used to
+// happen without a word in the log.
+describe('a paid order the callback could not claim', () => {
+  it('is left as it was, with the buyer on the page that says the payment is being confirmed', async () => {
+    treatmentBeingPaid()
+    lost('orders', CALLBACK.orders.CLAIM)
+
+    const answer = await comeBack()
+    await afterTheResponse()
+
+    expect(sentTo(answer)).toMatch(THANK_YOU_PAGE)
+    expect(world.calls).toEqual([])
+    expect(order().status).toBe('totals_verified')
+    expect(cardPayment().status).toBe('pending')
+  })
+
+  it('is named in the log, with what the database answered', async () => {
+    treatmentBeingPaid()
+    lost('orders', CALLBACK.orders.CLAIM)
+
+    await comeBack()
+
+    expect(logged()).toMatch(/MO-0004AB could not be claimed.*the database did not take the write/)
+  })
+
+  it('is booked and captured when the buyer loads the page again', async () => {
+    treatmentBeingPaid()
+    lost('orders', CALLBACK.orders.CLAIM)
+    await comeBack()
+
+    const answer = await comeBack()
+
+    expect(sentTo(answer)).toMatch(THANK_YOU_PAGE)
+    expect(world.calls).toEqual(['book', 'tilopay:capture'])
+    expect(order().status).toBe('captured')
+  })
+
+  // Another request took it first (the page loaded twice): that is an answer.
+  it('says nothing in the log when the order was already claimed', async () => {
+    treatmentBeingPaid()
+    await comeBack()
+    world.tables.orders[0].status = 'authorized' // as it is while the first request is still booking
+
+    expect(sentTo(await comeBack())).toMatch(THANK_YOU_PAGE)
+
+    expect(logged()).toBe('')
   })
 })
 

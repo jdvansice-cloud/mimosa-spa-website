@@ -166,7 +166,7 @@ export async function GET(request: NextRequest) {
   const now = new Date().toISOString()
 
   // Idempotent claim: only one request flips totals_verified → authorized/captured.
-  const { data: claimed } = await supabase
+  const { data: claimed, error: claimError } = await supabase
     .from('orders')
     .update(immediate
       ? { status: 'captured', authorized_at: now, captured_at: now, updated_at: now }
@@ -174,6 +174,18 @@ export async function GET(request: NextRequest) {
     .eq('id', order.id)
     .eq('status', 'totals_verified')
     .select('id')
+  // A claim the database did not answer brings no row back, like a claim
+  // another request won, but nothing took the order: nothing is booked,
+  // charged or issued here. The buyer goes where an order that is not charged
+  // yet goes (the thank-you page says "we are confirming your payment"), the
+  // same link opened again claims it, and the cron's payment check asks
+  // Tilopay about it. Said in the log, so it is not passed over in silence.
+  if (claimError) {
+    console.error(
+      `Checkout callback: ${order.order_number} could not be claimed, nothing was done (the cron asks Tilopay):`,
+      claimError.message
+    )
+  }
 
   if (claimed && claimed.length > 0) {
     // On record before the buyer leaves: the card payment as Tilopay reported
