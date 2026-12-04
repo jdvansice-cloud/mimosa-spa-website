@@ -14,12 +14,12 @@ import {
 } from '@/lib/email/templates/orderReceipt'
 import { esc } from '@/lib/email/templates/giftcard'
 import { paymentSummary } from '@/lib/giftshop/paymentSummary'
-import { discountLine, giftForwardUrl, isSelfDelivery, longDateLabel, subtotalTaxLine } from '@/lib/giftshop/thankYou'
+import { cardValueLine, discountLine, giftForwardUrl, isSelfDelivery, longDateLabel } from '@/lib/giftshop/thankYou'
 import { positionInPurchase } from '@/lib/giftshop/cardNumbering'
 import { validityMonthLabel } from '@/lib/giftshop/validity'
 import { SITE_URL } from '@/lib/nav'
 import { usd, usdWhole } from '@/lib/money'
-import { formatTreatmentNames } from '@/lib/giftcards/treatments'
+import { collapseTreatmentNames, formatTreatmentLine, formatTreatmentNames } from '@/lib/giftcards/treatments'
 
 type Locale = 'es' | 'en'
 
@@ -91,7 +91,7 @@ function cardLine(
   fallbackName: string
 ): ReceiptCardLine {
   const giftUrl = card?.view_token ? `${siteUrl}/gift/${card.view_token}` : null
-  const treatments = formatTreatmentNames(child.treatment_names)
+  const treatments = collapseTreatmentNames(child.treatment_names).map(formatTreatmentLine)
   return {
     kind: 'gift_card',
     name: child.item_name || fallbackName,
@@ -104,11 +104,9 @@ function cardLine(
       itbmsCents: child.itbms_cents ?? 0,
       locale,
     }),
-    ...(treatments
-      ? {
-          treatments,
-          taxLine: subtotalTaxLine(child.base_amount_cents, child.itbms_cents ?? 0),
-        }
+    // A treatment card: the value put on it and what it holds. No ITBMS line.
+    ...(treatments.length
+      ? { treatments, valueLine: cardValueLine(child.face_value_cents ?? child.total_cents, locale) }
       : {}),
     deliveryLine: deliveryLine(child, locale, now),
     serial: card?.serial ?? null,
@@ -201,7 +199,10 @@ export function buildOrderReceiptData(input: {
       return { method: en ? 'Pay at the spa' : 'Pago en el spa', amountLabel: moneyLabel(p.amount_cents) }
     })
 
-  const hasAdjustments = order.discount_cents > 0 || order.tax_cents > 0
+  // A gift card is a value: its receipt shows no ITBMS (owner, 4 Dec 2026).
+  // Only the tax of services bought in the same purchase is listed.
+  const serviceTaxCents = items.filter(i => i.item_type !== 'gift_card').reduce((s, i) => s + (i.tax_cents ?? 0), 0)
+  const hasAdjustments = order.discount_cents > 0 || serviceTaxCents > 0
   return {
     locale,
     orderNumber: order.order_number,
@@ -214,7 +215,7 @@ export function buildOrderReceiptData(input: {
       order.discount_cents > 0
         ? `−${moneyLabel(order.discount_cents)}${order.promo_code ? ` (${order.promo_code})` : ''}`
         : null,
-    taxLabel: order.tax_cents > 0 ? moneyLabel(order.tax_cents) : null,
+    taxLabel: serviceTaxCents > 0 ? moneyLabel(serviceTaxCents) : null,
     totalLabel: moneyLabel(order.total_cents),
     payments: receiptPayments,
     bonusLabels: input.bonusLabels ?? [],
@@ -241,7 +242,6 @@ export function buildSingleCardReceiptData(input: {
   const { order, card, siteUrl, now } = input
   const locale: Locale = order.locale === 'en' ? 'en' : 'es'
   const en = locale === 'en'
-  const itbms = order.itbms_cents ?? 0
   return {
     locale,
     orderNumber: order.order_number,
@@ -249,9 +249,10 @@ export function buildSingleCardReceiptData(input: {
     buyerName: order.buyer_name || (en ? 'there' : 'Mimosa'),
     buyerEmail: order.buyer_email,
     lines: [cardLine(order, card, locale, siteUrl, now, 'Gift Card')],
-    subtotalLabel: itbms > 0 ? moneyLabel(order.base_amount_cents) : null,
+    // One gift card: the total paid, no subtotal and no ITBMS line.
+    subtotalLabel: null,
     discountLabel: null,
-    taxLabel: itbms > 0 ? moneyLabel(itbms) : null,
+    taxLabel: null,
     totalLabel: moneyLabel(order.total_cents),
     payments: [cardPayment(order.tilopay_method, order.tilopay_auth, order.tilopay_tpt, order.total_cents, locale)],
     bonusLabels: input.bonusLabel ? [input.bonusLabel] : [],

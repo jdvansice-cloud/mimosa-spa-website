@@ -1,8 +1,12 @@
 import { usd, usdWhole } from '@/lib/money'
 
-/** "Subtotal $215.00 · ITBMS (7%) $15.05": a treatment card's tax, the same on the receipt and the thank-you page. */
-export function subtotalTaxLine(subtotalCents: number, taxCents: number): string {
-  return `Subtotal ${usd(subtotalCents)} · ITBMS (7%) ${usd(taxCents)}`
+/**
+ * "Valor de la gift card: $230.05": the value put on a treatment card, the
+ * same on the receipt and the thank-you page. After the payment a gift card is
+ * a value and nothing mentions ITBMS (owner, 4 Dec 2026).
+ */
+export function cardValueLine(valueCents: number, locale: string): string {
+  return `${locale === 'en' ? 'Gift card value' : 'Valor de la gift card'}: ${usd(valueCents)}`
 }
 
 // One sentence for the post-payment page: who receives the card, through

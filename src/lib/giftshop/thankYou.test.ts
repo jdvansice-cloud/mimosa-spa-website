@@ -1,9 +1,11 @@
 import { describe, it, expect } from 'vitest'
-import { thankYouSentence, isSelfDelivery, discountLine, isPaidStatus, giftForwardUrl, subtotalTaxLine, type ThankYouOrder } from './thankYou'
+import { thankYouSentence, isSelfDelivery, discountLine, isPaidStatus, giftForwardUrl, cardValueLine, type ThankYouOrder } from './thankYou'
 
-describe('subtotalTaxLine', () => {
-  it('is the subtotal and the ITBMS the receipt and the thank-you page both show', () => {
-    expect(subtotalTaxLine(21500, 1505)).toBe('Subtotal $215.00 · ITBMS (7%) $15.05')
+describe('cardValueLine', () => {
+  it('states the value put on the card, the same on the receipt and the thank-you page, with no ITBMS', () => {
+    expect(cardValueLine(23005, 'es')).toBe('Valor de la gift card: $230.05')
+    expect(cardValueLine(23005, 'en')).toBe('Gift card value: $230.05')
+    expect(cardValueLine(21400, 'es')).toBe('Valor de la gift card: $214.00')
   })
 })
 

@@ -142,12 +142,13 @@ describe('single-card receipt (standalone shop)', () => {
     expect(d.payments[0]).toEqual({ method: 'American Express', amountLabel: '$50.00', authorization: '654321', transactionId: '777' })
     expect(d.lines[0]).toMatchObject({ giftUrl: 'https://www.mimosaretreat.com/gift/tokZ', serial: 'MO000009' })
   })
-  it('an experience shows its ITBMS', () => {
+  it('an experience shows what was paid, with no ITBMS line', () => {
     const d = buildSingleCardReceiptData({
       order: { ...child(1, { total_cents: 10700, base_amount_cents: 10000, itbms_cents: 700, face_value_cents: 10700 }), buyer_name: 'Juan', buyer_email: 'j@x.co', locale: 'es' },
       card: { view_token: 't', serial: 's' }, siteUrl: 'https://x', now,
     })
-    expect(d).toMatchObject({ subtotalLabel: '$100.00', taxLabel: '$7.00', totalLabel: '$107.00' })
+    expect(d).toMatchObject({ subtotalLabel: null, taxLabel: null, totalLabel: '$107.00' })
+    expect(orderReceiptEmail(d).html).not.toContain('ITBMS')
   })
 })
 
@@ -220,18 +221,36 @@ describe('receipt for a treatment gift card', () => {
   const treatmentCard = child(1, { item_name: 'Gift Card de tratamientos', total_cents: 23005, base_amount_cents: 21500,
     itbms_cents: 1505, face_value_cents: 23005, treatment_names: ['Masaje Relajante', 'Masaje Relajante', 'Facial Hidratante'] })
   const data = buildOrderReceiptData({ loaded: loaded(), children: [treatmentCard, child(2)], cards, siteUrl: 'https://www.mimosaretreat.com', now })
-  it('lists the treatments and the tax of the card', () => {
+  it('states the value put on the card and lists its treatments, one per line', () => {
     expect(data.lines[0]).toMatchObject({ name: 'Gift Card de tratamientos', valueLabel: '$230.05',
-      treatments: '2× Masaje Relajante · Facial Hidratante', taxLine: 'Subtotal $215.00 · ITBMS (7%) $15.05' })
+      valueLine: 'Valor de la gift card: $230.05', treatments: ['2× Masaje Relajante', 'Facial Hidratante'] })
   })
-  it('adds neither line to a card without treatments', () => {
-    expect((data.lines[1] as { treatments?: string | null }).treatments ?? null).toBeNull()
-    expect((data.lines[1] as { taxLine?: string | null }).taxLine ?? null).toBeNull()
+  it('adds neither to a card without treatments', () => {
+    expect((data.lines[1] as { treatments?: string[] | null }).treatments ?? null).toBeNull()
+    expect((data.lines[1] as { valueLine?: string | null }).valueLine ?? null).toBeNull()
   })
-  it('prints both in the email', () => {
+  it('prints both in the email, each treatment on its own line', () => {
     const { html } = orderReceiptEmail(data)
-    expect(html).toContain('2× Masaje Relajante · Facial Hidratante')
-    expect(html).toContain('Subtotal $215.00 · ITBMS (7%) $15.05')
+    expect(html).toContain('Valor de la gift card: $230.05')
+    expect(html).toContain('Incluye:')
+    expect(html).toContain('>• 2× Masaje Relajante</div>')
+    expect(html).toContain('>• Facial Hidratante</div>')
+  })
+  it('never mentions ITBMS or a subtotal on a purchase of gift cards only', () => {
+    // As the checkout stores a treatment card's order: the tax is inside the total.
+    const l = loaded({ subtotal_cents: 28005, tax_cents: 1505, total_cents: 28005 })
+    l.items = [{ ...l.items[0], gc_catalog_item_id: null, unit_price_cents: 23005, tax_cents: 1505, total_cents: 23005 }, l.items[1]]
+    const d = buildOrderReceiptData({ loaded: l, children: [treatmentCard, child(2)], cards, siteUrl: 'https://x', now })
+    expect(d).toMatchObject({ subtotalLabel: null, taxLabel: null, totalLabel: '$280.05' })
+    const { html } = orderReceiptEmail(d)
+    expect(html).not.toContain('ITBMS')
+    expect(html).not.toContain('Subtotal')
+  })
+  it('still shows the ITBMS of a service bought in the same purchase', () => {
+    const l = loaded({ subtotal_cents: 15700, tax_cents: 700, total_cents: 15700 })
+    l.items = [l.items[0], { ...l.items[1], item_type: 'service' as const, name_es: 'Masaje Relajante', unit_price_cents: 10700, tax_cents: 700, total_cents: 10700 }]
+    const d = buildOrderReceiptData({ loaded: l, children: [child(1)], cards, siteUrl: 'https://x', now })
+    expect(d).toMatchObject({ subtotalLabel: '$157.00', taxLabel: '$7.00', totalLabel: '$157.00' })
   })
   it('tells staff which treatments a card holds', () => {
     expect(noticeCardLine(treatmentCard, cards.get('card-1')))

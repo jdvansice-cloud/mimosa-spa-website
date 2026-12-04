@@ -104,7 +104,7 @@ export default async function CheckoutGraciasPage({
         if (cardsError) readFailed = true
         for (const c of cards ?? []) {
           if (c.view_token) tokens.set(c.id, c.view_token)
-          const held = formatTreatmentNames(c.gift_treatment_names)
+          const held = formatTreatmentNames(c.gift_treatment_names, '\n')
           if (held) treatments.set(c.id, held)
         }
       }
@@ -266,11 +266,15 @@ export default async function CheckoutGraciasPage({
                           {card.name ? ` · ${card.name}` : ''}
                         </p>
                       )}
-                      {card.treatments && (
-                        <p className="text-xs text-warm-gray mb-1 break-words">{card.treatments}</p>
+                      {card.valueLine && (
+                        <p className="text-sm font-medium text-dark mb-1 break-words">{card.valueLine}</p>
                       )}
-                      {card.breakdown && (
-                        <p className="text-xs text-warm-gray mb-1 break-words">{card.breakdown}</p>
+                      {card.treatments && (
+                        <ul className="text-xs text-warm-gray mb-2 list-disc pl-4 space-y-0.5 break-words">
+                          {card.treatments.split('\n').map((t, i) => (
+                            <li key={i}>{t}</li>
+                          ))}
+                        </ul>
                       )}
                       <p className="text-sm text-dark mb-3 break-words">{card.sentence}</p>
                       {card.token && giftUrl ? (
