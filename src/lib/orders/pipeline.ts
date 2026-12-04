@@ -348,12 +348,20 @@ export async function runPaidOrderPipeline(
     const preflight = await preflightServiceSale(supabase, orderId, lookups)
     if (!preflight.ok) return false
 
+    // The order is read here, not inside the invoice step. A read that was not
+    // answered stops the run, as at every other step, and the next run
+    // invoices the order. Inside the invoice step it counted as an invoice
+    // that failed, which never holds the sale back: the sale was posted, the
+    // order finished without its invoice, and nothing runs a finished order
+    // again.
+    const toInvoice = await loadOrder(supabase, orderId)
+
     // Invoicing never blocks the customer: on failure the order stays paid and
     // booked, and the efactura cron drains the queue (the sale still posts,
     // just without the CUFE in its note).
     try {
       const { emitInvoiceForOrder } = await import('@/lib/efactura/emit')
-      const inv = await emitInvoiceForOrder(orderId, { supabase })
+      const inv = await emitInvoiceForOrder(orderId, { supabase, loaded: toInvoice ?? undefined })
       if (!inv.ok) {
         invoiceFailed = true
         await fail(supabase, orderId, 'invoice_failed', inv.error)

@@ -3,7 +3,7 @@ import { buildInvoiceRequest } from './buildInvoice'
 import { DOC_TYPE_FACTURA, DOC_TYPE_NOTA_CREDITO_REF } from './constants'
 import { ONLINE_CHANNEL_ID, emitInvoice, loadEfacturaConfig } from './pac'
 import type { InvoiceLineInput, InvoicePaymentInput } from './types'
-import { loadOrder, ordersAdminClient } from '@/lib/orders/pipeline'
+import { loadOrder, ordersAdminClient, type LoadedOrder } from '@/lib/orders/pipeline'
 import { getClientTaxIds } from '@/lib/booking/mindbody'
 
 /**
@@ -44,10 +44,16 @@ export type EmitOutcome =
 
 export async function emitInvoiceForOrder(
   orderId: string,
-  opts: { docType?: string; referencedCufe?: string; supabase?: SupabaseClient } = {}
+  opts: {
+    docType?: string
+    referencedCufe?: string
+    supabase?: SupabaseClient
+    /** The order as the caller has just read it: it is not read again here. */
+    loaded?: LoadedOrder
+  } = {}
 ): Promise<EmitOutcome> {
   const supabase = opts.supabase ?? ordersAdminClient()
-  const loaded = await loadOrder(supabase, orderId)
+  const loaded = opts.loaded ?? (await loadOrder(supabase, orderId))
   if (!loaded) return { ok: false, error: 'Order not found' }
 
   const { order, items, payments } = loaded

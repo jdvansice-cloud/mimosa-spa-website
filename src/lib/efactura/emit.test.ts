@@ -1,0 +1,140 @@
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
+import {
+  bookRoute, resetWorld, seedGiftCardOrder, seedServiceOrder, world,
+} from '@/lib/testing/orderPipelineWorld'
+
+// The real invoice step, alone and inside the real pipeline, against an
+// in-memory database (see lib/testing/orderPipelineWorld.ts). The invoicing
+// provider authorizes whatever it is sent and keeps it, so a test can tell
+// whether a fiscal document was asked for.
+vi.mock('@supabase/supabase-js', async () => (await import('@/lib/testing/orderPipelineWorld')).supabaseModule)
+vi.mock('@/lib/payments/tilopay', async () => (await import('@/lib/testing/orderPipelineWorld')).tilopayModule)
+vi.mock('@/lib/giftshop/fulfillment', async () => (await import('@/lib/testing/orderPipelineWorld')).fulfillmentModule)
+vi.mock('@/lib/orders/orderReceipt', async () => (await import('@/lib/testing/orderPipelineWorld')).orderReceiptModule)
+vi.mock('@/lib/booking/mindbody', async () => ({
+  ...(await import('@/lib/testing/orderPipelineWorld')).mindbodyModule,
+  // The buyer's Mindbody profile carries no RUC: invoiced as consumidor final.
+  getClientTaxIds: async () => ({ ruc: null, dv: null, isCompany: false }),
+}))
+vi.mock('@/lib/print/queue', () => ({
+  enqueueCafePrint: async () => ({ ok: true, skipped: true, reason: 'pedido en línea (CAFE por correo)' }),
+}))
+const provider = vi.hoisted(() => ({ documents: [] as unknown[] }))
+vi.mock('./pac', async (original) => ({
+  ...(await original<typeof import('./pac')>()),
+  emitInvoice: async (_config: unknown, document: unknown) => {
+    provider.documents.push(document)
+    return { autorizada: true, cufe: 'FE0120000000000-CUFE', invoice: '0000000123', raw: {}, httpStatus: 200 }
+  },
+}))
+
+import { createClient } from '@supabase/supabase-js'
+import { emitInvoiceForOrder } from './emit'
+import { runPaidOrderPipeline } from '@/lib/orders/pipeline'
+
+const database = () => createClient('', '')
+const order = () => world.tables.orders[0]
+const invoices = () => world.tables.electronic_invoices ?? []
+
+/** A $100 massage, booked and charged, with its invoice and its sale still to come. */
+const chargedTreatment = () => {
+  seedServiceOrder(
+    { status: 'captured', booked_at: '2026-12-02T20:31:00.000Z', captured_at: '2026-12-02T20:31:05.000Z' },
+    { status: 'captured', tilopay_tpt: '6590905' }
+  )
+  invoicingIsSetUp()
+}
+/** The "Mimosa Online" branch every web order is invoiced under. */
+const invoicingIsSetUp = () => {
+  world.tables.efactura_config = [{
+    location_id: 0, api_key: 'test-key', environment: 'test', punto_facturacion: '001', codigo_sucursal: '0002',
+    label: 'Mimosa Online', default_cpbs_code_short: null, enabled: true,
+  }]
+  world.tables.electronic_invoices = []
+}
+
+type Part = 'orders' | 'order_items' | 'order_payments'
+/** The `nth` time the order is read from now on, this part of it is not answered. */
+const notAnswered = (part: Part, nth = 1) => {
+  const answers = [...Array<boolean>(nth - 1).fill(true), false]
+  if (part === 'orders') world.rowReadsAnswered.orders = answers
+  else world.listReadsAnswered[part] = answers
+}
+
+const NOT_READ = /could not be read/
+
+let errors: ReturnType<typeof vi.spyOn>
+let log: ReturnType<typeof vi.spyOn>
+
+beforeEach(() => {
+  resetWorld()
+  provider.documents = []
+  vi.stubGlobal('fetch', bookRoute)
+  errors = vi.spyOn(console, 'error').mockImplementation(() => {})
+  log = vi.spyOn(console, 'log').mockImplementation(() => {})
+})
+afterEach(() => {
+  vi.unstubAllGlobals()
+  errors.mockRestore()
+  log.mockRestore()
+})
+
+describe('emitInvoiceForOrder', () => {
+  it('invoices a treatment order that was read, once', async () => {
+    chargedTreatment()
+
+    expect(await emitInvoiceForOrder('o1', { supabase: database() })).toMatchObject({ ok: true, cufe: 'FE0120000000000-CUFE' })
+
+    expect(provider.documents).toHaveLength(1)
+    expect(invoices().map((i) => i.status)).toEqual(['authorized'])
+  })
+
+  it('skips an order that was read and holds gift cards only: they get a receipt, not an invoice', async () => {
+    seedGiftCardOrder({ status: 'captured', captured_at: '2026-12-02T20:31:00.000Z' }, { status: 'captured' })
+    invoicingIsSetUp()
+
+    expect(await emitInvoiceForOrder('o1', { supabase: database() })).toMatchObject({ ok: true, skipped: true })
+
+    expect(provider.documents).toEqual([])
+  })
+})
+
+// The run reads the order for its invoice like it does for every other step.
+// Left to the invoice step, a read that was not answered passed for an invoice
+// that failed, or for an order with nothing to invoice. The invoice never holds
+// the sale back, so the sale was posted, the order finished without its
+// invoice, and nothing looks at a finished order again.
+describe.each<Part>(['orders', 'order_items', 'order_payments'])(
+  'a paid treatment the database did not answer for (%s) when its invoice is due',
+  (part) => {
+    /** The run, answered with what it returned or with what it threw. */
+    const run = () => runPaidOrderPipeline('o1', 'https://mimosa.example').then((outcome) => outcome, (e: unknown) => e)
+    // The run reads the order at its start and before Mindbody's total check; the read for the invoice is the third.
+    const FOR_THE_INVOICE = 3
+
+    it('is not sold or finished without its invoice: the run stops there', async () => {
+      chargedTreatment()
+      notAnswered(part, FOR_THE_INVOICE)
+
+      const outcome = await run()
+
+      expect(provider.documents).toEqual([])
+      expect(world.calls).not.toContain('mindbody:sale')
+      expect(order()).toMatchObject({ status: 'captured', mindbody_sale_id: null, failure_code: null })
+      expect(String(outcome)).toMatch(NOT_READ)
+    })
+
+    it('is invoiced and sold by the next run, once each', async () => {
+      chargedTreatment()
+      notAnswered(part, FOR_THE_INVOICE)
+      await run()
+
+      expect(await run()).toEqual({ ok: true })
+
+      expect(provider.documents).toHaveLength(1)
+      expect(invoices().map((i) => i.status)).toEqual(['authorized'])
+      expect(world.calls.filter((c) => c === 'mindbody:sale')).toHaveLength(1)
+      expect(order()).toMatchObject({ status: 'fulfilled', mindbody_sale_id: 9001, failure_code: null })
+    })
+  }
+)

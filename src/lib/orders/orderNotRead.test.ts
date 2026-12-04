@@ -57,8 +57,9 @@ type Part = 'orders' | 'order_items' | 'order_payments'
 /**
  * The `nth` time the order is read from now on, this part of it is not
  * answered. A run reads the order at its start, after its booking (when it
- * made one), before Mindbody's total check, before the sale, before the gift
- * cards, before the receipt (when every card is issued) and at its end.
+ * made one), before Mindbody's total check, for its invoice, before the sale,
+ * before the gift cards, before the receipt (when every card is issued) and
+ * at its end.
  */
 const notAnswered = (part: Part, nth = 1) => {
   const answers = [...Array<boolean>(nth - 1).fill(true), false]
@@ -68,9 +69,9 @@ const notAnswered = (part: Part, nth = 1) => {
 // Which read is which, for an order that is already booked and charged (or
 // has nothing to book): no read follows a booking.
 const BEFORE_TOTAL_CHECK = 2
-const BEFORE_SALE = 3
-const BEFORE_GIFT_CARDS = 4
-const BEFORE_RECEIPT = 5
+const BEFORE_SALE = 4
+const BEFORE_GIFT_CARDS = 5
+const BEFORE_RECEIPT = 6
 
 const database = () => createClient('', '')
 /** The run, answered with what it returned or with what it threw. */
