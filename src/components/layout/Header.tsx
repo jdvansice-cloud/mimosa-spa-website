@@ -41,6 +41,10 @@ export function Header() {
   const navItems = [
     { href: `/${locale}`, label: t('home') },
     { href: `/${locale}/menu`, label: t('menu') },
+    // A seventh link does not fit the desktop row yet. Measured in Spanish with
+    // the gift shop and the bag on: the row is too wide from 1024 to about
+    // 1100 px, and again from 1280 px up (it needs about 1,226 px and the
+    // container gives 1,216). Re-fit the row before turning this on.
     ...(FEATURES.parejas ? [{ href: `/${locale}/parejas`, label: t('couples') }] : []),
     ...(FEATURES.giftShop
       ? [{ href: `/${locale}${GIFT_CARDS_PATH}`, label: t('giftcards') }]
@@ -60,7 +64,14 @@ export function Header() {
       )}
     >
       <div className="container-spa">
-        <nav className="flex items-center justify-between h-20">
+        {/* Desktop row from 1024 to 1279 px: at full size the logo, the links
+            and the actions need about 1,140 px once the gift shop and the bag
+            are on, and the row is about 950 px wide. In that range the links
+            are smaller, the gaps grow with the window, and the buttons lose
+            their icons, so every label stays on one line. The `max-xl:`
+            classes stop at 1280 px and the `xl:` gaps take over there, so
+            from 1280 px up nothing changes. */}
+        <nav className="flex items-center justify-between h-20 lg:max-xl:gap-4">
           {/* Logo - Full logo image */}
           <Link href={`/${locale}`} className="flex-shrink-0">
             <div className="relative h-12 w-40">
@@ -75,12 +86,12 @@ export function Header() {
           </Link>
 
           {/* Desktop Navigation */}
-          <div className="hidden lg:flex items-center gap-8">
+          <div className="hidden lg:flex items-center gap-[clamp(16px,6.25vw_-_48px,32px)] xl:gap-8">
             {navItems.map((item) => (
               <Link
                 key={item.href}
                 href={item.href}
-                className="text-cream/90 hover:text-gold font-medium transition-colors"
+                className="text-cream/90 hover:text-gold font-medium transition-colors whitespace-nowrap max-xl:text-sm"
               >
                 {item.label}
               </Link>
@@ -88,8 +99,9 @@ export function Header() {
           </div>
 
           {/* Desktop Actions */}
-          <div className="hidden lg:flex items-center gap-4">
-            <LanguageSwitcher variant="dark" />
+          <div className="hidden lg:flex items-center whitespace-nowrap gap-[clamp(8px,3.125vw_-_24px,16px)] xl:gap-4">
+            {/* Below 1280 px the switcher shows the flag and the code without its globe icon */}
+            <LanguageSwitcher variant="dark" className="max-xl:[&_svg]:hidden" />
             {FEATURES.bag && <BagIcon locale={locale} />}
             <Link
               href={`/${locale}/portal`}
@@ -100,14 +112,14 @@ export function Header() {
             </Link>
             <Link
               href={`/${locale}/ubicaciones`}
-              className="inline-flex items-center gap-2 px-4 py-2 rounded-lg border-2 border-cream/60
+              className="inline-flex items-center gap-2 px-4 max-xl:px-3 py-2 rounded-lg border-2 border-cream/60
                        text-cream text-sm font-semibold hover:bg-cream hover:text-dark transition-colors"
             >
-              <MapPin className="h-4 w-4 flex-shrink-0" />
+              <MapPin className="h-4 w-4 flex-shrink-0 max-xl:hidden" />
               {locale === 'en' ? 'Locations' : 'Ubicaciones'}
             </Link>
-            <HomeBookingButton locale={locale} className={smButtonStyles}>
-              <Calendar className="h-4 w-4 flex-shrink-0" />
+            <HomeBookingButton locale={locale} className={cn(smButtonStyles, 'max-xl:px-3')}>
+              <Calendar className="h-4 w-4 flex-shrink-0 max-xl:hidden" />
               {t('book')}
             </HomeBookingButton>
           </div>
