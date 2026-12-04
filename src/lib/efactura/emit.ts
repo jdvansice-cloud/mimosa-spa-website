@@ -53,7 +53,16 @@ export async function emitInvoiceForOrder(
   } = {}
 ): Promise<EmitOutcome> {
   const supabase = opts.supabase ?? ordersAdminClient()
-  const loaded = opts.loaded ?? (await loadOrder(supabase, orderId))
+  // An order the database did not answer for is a document that failed, said
+  // as such. The callers that read it here act on the answer: the refund has
+  // already sent the money back when it asks for the credit note, and tells
+  // staff to check the note from what comes back.
+  let loaded: LoadedOrder | null
+  try {
+    loaded = opts.loaded ?? (await loadOrder(supabase, orderId))
+  } catch (e) {
+    return { ok: false, error: e instanceof Error ? e.message : 'order could not be read' }
+  }
   if (!loaded) return { ok: false, error: 'Order not found' }
 
   const { order, items, payments } = loaded

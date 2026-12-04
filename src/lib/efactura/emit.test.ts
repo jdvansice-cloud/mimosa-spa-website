@@ -29,7 +29,7 @@ vi.mock('./pac', async (original) => ({
 }))
 
 import { createClient } from '@supabase/supabase-js'
-import { emitInvoiceForOrder } from './emit'
+import { emitCreditNoteForOrder, emitInvoiceForOrder } from './emit'
 import { runPaidOrderPipeline } from '@/lib/orders/pipeline'
 
 const database = () => createClient('', '')
@@ -95,6 +95,37 @@ describe('emitInvoiceForOrder', () => {
 
     expect(await emitInvoiceForOrder('o1', { supabase: database() })).toMatchObject({ ok: true, skipped: true })
 
+    expect(provider.documents).toEqual([])
+  })
+
+  // What each part used to be taken for when it was not answered: "Order not
+  // found", an order with no treatment to invoice (skipped, as if done), and
+  // payments that do not cover the treatments.
+  it.each<Part>(['orders', 'order_items', 'order_payments'])(
+    'answers that the order could not be read (%s), and asks for no document',
+    async (part) => {
+      chargedTreatment()
+      notAnswered(part)
+
+      const outcome = await emitInvoiceForOrder('o1', { supabase: database() }).then((o) => o, (e: unknown) => e)
+
+      expect(outcome).toMatchObject({ ok: false, error: expect.stringMatching(NOT_READ) })
+      expect(provider.documents).toEqual([])
+      expect(invoices()).toEqual([])
+    }
+  )
+})
+
+// The refund action issues the credit note after the money has gone back, and
+// tells staff what is left to do by hand from what this answers.
+describe('emitCreditNoteForOrder', () => {
+  it('answers that the order could not be read, instead of "nothing to credit"', async () => {
+    chargedTreatment()
+    notAnswered('order_items')
+
+    const outcome = await emitCreditNoteForOrder('o1', database()).then((o) => o, (e: unknown) => e)
+
+    expect(outcome).toMatchObject({ ok: false, error: expect.stringMatching(NOT_READ) })
     expect(provider.documents).toEqual([])
   })
 })
