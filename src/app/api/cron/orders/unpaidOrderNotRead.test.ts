@@ -395,6 +395,17 @@ describe('an ordinary pass over a ten-minute-old order that could not be read', 
 })
 
 describe('an ordinary pass, when the cron could not read which orders wait for a payment', () => {
+  it('says so when the list of orders was not answered', async () => {
+    chargedGiftCardOrder(10 * MINUTE)
+    // The second list of orders the cron reads, after the stuck ones.
+    world.listReadsAnswered = { orders: [true, false] }
+
+    const cron = await runCron()
+
+    expect(cron.summary).toMatchObject({ paymentsChecked: 0 })
+    expect(logged()).toMatch(/payment recovery pass failed.*could not be read/)
+  })
+
   it('says so when their card payments were not answered', async () => {
     chargedGiftCardOrder(10 * MINUTE)
     world.listReadsAnswered = { order_payments: [false] }
@@ -403,5 +414,17 @@ describe('an ordinary pass, when the cron could not read which orders wait for a
 
     expect(cron.summary).toMatchObject({ paymentsChecked: 0 })
     expect(logged()).toMatch(/payment recovery pass failed.*could not be read/)
+  })
+
+  it('asks about the order on the next run', async () => {
+    chargedGiftCardOrder(10 * MINUTE)
+    world.listReadsAnswered = { orders: [true, false] }
+    await runCron()
+    tenMinutesLater()
+
+    const cron = await runCron()
+
+    expect(order().status).toBe('fulfilled')
+    expect(cron.summary).toMatchObject({ paymentsRecovered: 1 })
   })
 })

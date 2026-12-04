@@ -236,10 +236,13 @@ const windowFor = (now: Date) => ({
  * Bag orders worth asking Tilopay about on this cron run: unpaid, sent to
  * Tilopay (pending card row), not yet alerted, 4 minutes to 2 hours old.
  * Newest first, so a pile of stale checkouts cannot hold back a fresh one.
+ *
+ * Throws when the orders (or their card payments) were not answered: that is
+ * not "no order is waiting", and the cron logs the pass as one that failed.
  */
 export async function pendingOrderIds(supabase: SupabaseClient, now: Date, limit = 25): Promise<string[]> {
   const { newest, oldest } = windowFor(now)
-  const { data: orders } = await supabase
+  const { data: orders, error } = await supabase
     .from('orders')
     .select('id')
     .eq('status', 'totals_verified')
@@ -248,6 +251,7 @@ export async function pendingOrderIds(supabase: SupabaseClient, now: Date, limit
     .gte('created_at', oldest)
     .order('created_at', { ascending: false })
     .limit(limit * 4)
+  if (error) throw new Error(`the orders waiting for a card payment could not be read: ${error.message}`)
   const ids = (orders ?? []).map((o) => o.id as string)
   if (ids.length === 0) return []
   return (await withPendingCardPayment(supabase, ids)).slice(0, limit)

@@ -368,6 +368,20 @@ describe('pendingOrderIds', () => {
     expect(await pendingOrderIds(fakeSupabase(tables), NOW)).toEqual(['ready', 'older'])
   })
 
+  it('does not answer "no order is waiting" when the orders were not answered', async () => {
+    const tables: FakeTables = { orders: [order('ready', 6)], order_payments: [pay('ready')] }
+    await expect(pendingOrderIds(notAnswering(tables, 'orders'), NOW)).rejects.toThrow(
+      'could not be read: the database did not answer'
+    )
+  })
+
+  it('nor when their card payments were not answered', async () => {
+    const tables: FakeTables = { orders: [order('ready', 6)], order_payments: [pay('ready')] }
+    await expect(pendingOrderIds(notAnswering(tables, 'order_payments'), NOW)).rejects.toThrow(
+      'could not be read: the database did not answer'
+    )
+  })
+
   it('asks about the newest first and caps the list', async () => {
     const tables: FakeTables = {
       orders: [order('a', 60), order('b', 30), order('c', 10)],
