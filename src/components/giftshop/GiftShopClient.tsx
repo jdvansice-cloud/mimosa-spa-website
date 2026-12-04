@@ -204,7 +204,8 @@ export function GiftShopClient({ locale }: { locale: string }) {
         message: form.message || undefined,
         deliveryDate: method !== 'self' ? form.scheduledDate || undefined : undefined,
       })
-      track('giftshop_add_to_bag', { locale, meta: { item: cardName, delivery: method } })
+      // The Spanish name, the one the server stores, so analytics keeps one name per product.
+      track('giftshop_add_to_bag', { locale, meta: { item: treatmentCardName(price, 'es'), delivery: method } })
       setCustom(null)
       setBuilt(null)
       setBuilderKey((k) => k + 1)

@@ -453,7 +453,7 @@ export default function AdminPedidosPage() {
         {attentionCount > 0 && !onlyAttention && (
           <div className="flex items-center gap-2 rounded-lg bg-amber-50 px-4 py-3 text-sm text-amber-800">
             <AlertTriangle className="h-4 w-4 shrink-0" />
-            {attentionCount} pedido(s) necesitan atención (proceso incompleto, reembolso por registrar o retención sin liberar).
+            {attentionCount} pedido(s) necesitan atención (proceso incompleto, reembolso por registrar, retención sin liberar o gift card con valor distinto).
           </div>
         )}
         {actionError && (
