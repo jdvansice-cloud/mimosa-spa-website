@@ -573,6 +573,7 @@ export async function deliverOrder(
         itemName,
         message: order.gift_message,
         giftUrl,
+        treatments: order.item_kind === 'treatments' ? order.treatment_names ?? null : null,
         // "1 de 2" when the same person gets several cards from this purchase.
         position: bagChild ? await recipientPosition(supabase, order.order_number) : null,
       })
