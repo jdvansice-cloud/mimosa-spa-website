@@ -94,11 +94,20 @@ export async function GET(request: NextRequest) {
   }
 
   // Expire abandoned checkouts (never paid).
-  const { data: toExpire } = await supabase
+  const { data: toExpire, error: toExpireError } = await supabase
     .from('orders')
     .select('id, order_number')
     .in('status', ['draft', 'totals_verified'])
     .lt('created_at', dayAgo)
+  // A list that was not answered is not "no order to look at": the update
+  // below would then close every day-old order with no last look at Tilopay.
+  // Nothing is expired on this run, and the next one reads the list again.
+  if (toExpireError) {
+    console.error(
+      'cron orders: nothing was expired on this run, the orders to expire could not be read:',
+      toExpireError.message
+    )
+  }
   if (toExpire && toExpire.length > 0) {
     // Last look before an unpaid order is closed for good. Only orders that
     // reached Tilopay (a processPayment failure marks its row 'failed'). One
@@ -127,13 +136,15 @@ export async function GET(request: NextRequest) {
       console.error('cron orders: last payment check before expiry failed', e)
     }
   }
-  const { data: expired } = await supabase
-    .from('orders')
-    .update({ status: 'expired', updated_at: new Date().toISOString() })
-    .in('status', ['draft', 'totals_verified'])
-    .lt('created_at', dayAgo)
-    .select('id')
-  results.expired = expired?.length ?? 0
+  if (!toExpireError) {
+    const { data: expired } = await supabase
+      .from('orders')
+      .update({ status: 'expired', updated_at: new Date().toISOString() })
+      .in('status', ['draft', 'totals_verified'])
+      .lt('created_at', dayAgo)
+      .select('id')
+    results.expired = expired?.length ?? 0
+  }
 
   // Alarm: anything sitting authorized >1h means capture never ran.
   const hourAgo = new Date(Date.now() - 60 * 60 * 1000).toISOString()

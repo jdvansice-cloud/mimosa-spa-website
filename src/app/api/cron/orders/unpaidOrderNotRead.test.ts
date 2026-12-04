@@ -159,6 +159,32 @@ describe('the orders cron and an unpaid order, every read answered', () => {
   })
 })
 
+describe('the last look before day-old orders expire, when the cron could not read which orders to look at', () => {
+  it('expires nothing when the list of orders to expire was not answered', async () => {
+    chargedGiftCardOrder(25 * HOUR)
+    // The cron reads lists of orders three times: the stuck ones, the ones to ask Tilopay about, the ones to expire.
+    world.listReadsAnswered = { orders: [true, true, false] }
+
+    const cron = await runCron()
+
+    expect(order().status).toBe('totals_verified')
+    expect(cron.summary).toMatchObject({ expired: 0 })
+    expect(logged()).toMatch(/nothing was expired/)
+  })
+
+  it('reads the list again on the next run, and finishes the order Tilopay was paid for', async () => {
+    chargedGiftCardOrder(25 * HOUR)
+    world.listReadsAnswered = { orders: [true, true, false] }
+    await runCron()
+    tenMinutesLater()
+
+    const cron = await runCron()
+
+    expect(order().status).toBe('fulfilled')
+    expect(cron.summary).toMatchObject({ paymentsRecovered: 1, expired: 0 })
+  })
+})
+
 describe('an ordinary pass over a ten-minute-old order that could not be read', () => {
   it('counts the check as failed and says which order, instead of passing it over in silence', async () => {
     chargedGiftCardOrder(10 * MINUTE)
