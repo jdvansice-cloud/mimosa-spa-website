@@ -78,6 +78,11 @@ export interface FakeOptions {
    * rows. `oneRow` is a read of a single row (`.single()`, `.maybeSingle()`).
    */
   readFails?: (table: string, read: { oneRow: boolean }) => boolean
+  /**
+   * Asked before every write (insert, upsert, update): true makes that write
+   * answer with an error, and nothing is stored or changed.
+   */
+  writeFails?: (table: string) => boolean
 }
 
 export function fakeSupabase(tables: FakeTables, options: FakeOptions = {}): SupabaseClient {
@@ -85,6 +90,8 @@ export function fakeSupabase(tables: FakeTables, options: FakeOptions = {}): Sup
     const filters: Array<(r: FakeRow) => boolean> = []
     let patch: FakeRow | null = null
     let inserted: FakeRow[] | null = null
+    // The write this query carries was not taken (see FakeOptions.writeFails).
+    let refused = false
     let sort: { col: string; asc: boolean } | null = null
     let max: number | null = null
     // select('id', { count: 'exact', head: true }): the number of rows, and no rows.
@@ -124,11 +131,17 @@ export function fakeSupabase(tables: FakeTables, options: FakeOptions = {}): Sup
       return rows.map((r) => ({ ...r }))
     }
 
-    // A read the database did not answer (inserts and updates always go through).
-    const unanswered = (oneRow: boolean) =>
-      !patch && !inserted && options.readFails?.(table, { oneRow })
+    // A write the database did not take, or a read it did not answer.
+    const unanswered = (oneRow: boolean) => {
+      if (refused) return { data: null, error: { message: 'the database did not take the write' } }
+      return !patch && !inserted && options.readFails?.(table, { oneRow })
         ? { data: null, error: { message: 'the database did not answer' } }
         : null
+    }
+    const writeIsRefused = (): boolean => {
+      if (options.writeFails?.(table)) refused = true
+      return refused
+    }
 
     const q = {
       select: (columns?: string, opts?: { count?: string; head?: boolean }) => {
@@ -139,6 +152,7 @@ export function fakeSupabase(tables: FakeTables, options: FakeOptions = {}): Sup
       },
       // Rows are stored at once and get an id when they bring none.
       insert: (rows: FakeRow | FakeRow[]) => {
+        if (writeIsRefused()) return q
         const stored = (tables[table] ??= [])
         inserted = (Array.isArray(rows) ? rows : [rows]).map((r) => {
           const filled = options.defaults?.[table] ?? {}
@@ -151,6 +165,7 @@ export function fakeSupabase(tables: FakeTables, options: FakeOptions = {}): Sup
       // A row that matches an existing one on every `onConflict` column (the id
       // when none is named) is changed in place; any other is stored as new.
       upsert: (rows: FakeRow | FakeRow[], opts?: { onConflict?: string }) => {
+        if (writeIsRefused()) return q
         const stored = (tables[table] ??= [])
         const keys = (opts?.onConflict ?? 'id').split(',').map((k) => k.trim())
         inserted = (Array.isArray(rows) ? rows : [rows]).map((r) => {
@@ -164,7 +179,7 @@ export function fakeSupabase(tables: FakeTables, options: FakeOptions = {}): Sup
         return q
       },
       update: (p: FakeRow) => {
-        patch = p
+        if (!writeIsRefused()) patch = p
         return q
       },
       eq: (col: string, v: unknown) => where(col, (x) => x === v),

@@ -74,6 +74,14 @@ export const world = {
    * the engine cannot read the order the cron found.
    */
   rowReadsAnswered: {} as Record<string, boolean[]>,
+  /**
+   * The next writes (insert, upsert, update), per table and in order: `false`
+   * is a write the database does not take (nothing is stored or changed, and
+   * the answer is an error), `true` one it takes. Past the end of the list
+   * every write is taken. `{ gc_orders: [true, false] }` is a run whose second
+   * write to its order is lost.
+   */
+  writesTaken: {} as Record<string, boolean[]>,
 }
 
 type MindbodySale = { Id: number; SaleDateTime: string; ClientId: string; Payments: Array<{ Amount: number }> }
@@ -98,6 +106,7 @@ export function resetWorld(): void {
   world.cached = {}
   world.watiConfigured = false
   world.rowReadsAnswered = {}
+  world.writesTaken = {}
 }
 
 const serviceTotalCents = () =>
@@ -125,6 +134,7 @@ const database: FakeOptions = {
     }
     return read.oneRow && world.rowReadsAnswered[table]?.shift() === false
   },
+  writeFails: (table) => world.writesTaken[table]?.shift() === false,
 }
 
 export const supabaseModule = {

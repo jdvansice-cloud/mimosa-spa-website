@@ -228,6 +228,39 @@ export async function fulfillOrder(
 
   // --- Step 1: mint serial + gift_cards row (skip if already done) ---------
   if (!giftCardId) giftCardId = await timer.step('card', async () => {
+    // An online order's card is saved under the order's own id. The card is
+    // made first and noted on the order second, and that second write can be
+    // lost (or the run killed before it). The card is then still this order's:
+    // the next run finds it here by its id and notes it, instead of making the
+    // order a second card with a new serial and selling that one too. Nothing
+    // has been sold or sent for a card found this way, because a run that could
+    // not note its card stops before both (recordCardOnOrder).
+    const cardId = orderId
+    const recordCardOnOrder = async (serial: string) => {
+      const { error: recordError } = await supabase
+        .from('gc_orders')
+        .update({ gift_card_id: cardId })
+        .eq('id', orderId)
+      if (!recordError) return
+      const problem =
+        `gift card ${serial} (${cardId}) could not be recorded on order ${order.order_number}: ${recordError.message}`
+      console.error(`${problem}. Nothing was sold or sent for it; the next run records this same card.`)
+      throw new Error(problem)
+    }
+    const { data: made, error: madeError } = await supabase
+      .from('gift_cards')
+      .select('serial')
+      .eq('id', cardId)
+      .maybeSingle()
+    // Not knowing is not "there is none": a second card cannot be taken back.
+    if (madeError) {
+      throw new Error(`the card of order ${order.order_number} could not be looked for: ${madeError.message}`)
+    }
+    if (made) {
+      await recordCardOnOrder(made.serial as string)
+      return cardId
+    }
+
     // The serial series and the branch come from the shop settings, and a card
     // cannot be re-issued: when they cannot be read, nothing is issued (not on
     // the defaults, which are the legacy series and branch 1). The order stays
@@ -287,6 +320,7 @@ export async function fulfillOrder(
     const { data: card, error: cardError } = await supabase
       .from('gift_cards')
       .insert({
+        id: cardId,
         serial: serialData as string,
         format: 'gift_card',
         channel: 'online',
@@ -318,8 +352,8 @@ export async function fulfillOrder(
       .select('id')
       .single()
     if (cardError || !card) throw new Error(`Card insert failed: ${cardError?.message}`)
-    await supabase.from('gc_orders').update({ gift_card_id: card.id }).eq('id', orderId)
-    return card.id as string
+    await recordCardOnOrder(serialData as string)
+    return cardId
   })
 
   // --- Step 2: Mindbody registration (async, retryable, never blocks) ------

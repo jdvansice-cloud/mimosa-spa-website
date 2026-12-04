@@ -76,6 +76,87 @@ describe('a paid order whose card is not issued yet, when the shop settings cann
   })
 })
 
+// The card is made first and then noted on the order. A run that went on after
+// that note was lost sold a card the order knew nothing about, and the next run
+// made the order a second card, with a new serial and a second sale.
+describe('a paid order, when its new card cannot be recorded on the order', () => {
+  // The run's first write to the order is the card's id.
+  const theCardCannotBeRecorded = () => {
+    world.writesTaken = { gc_orders: [false] }
+  }
+  const logged = () => vi.mocked(console.error).mock.calls.map((call) => call.map(String).join(' ')).join('\n')
+
+  it('stops there: nothing is sold in Mindbody, nothing is sent, and the order stays paid for the cron', async () => {
+    seed(shopOrder())
+    theCardCannotBeRecorded()
+
+    await expect(fulfillOrder('gc1')).rejects.toThrow('could not be recorded on order GC261204-A1B2C3')
+
+    expect(world.giftCardSaleBranches).toEqual([])
+    expect(world.emails).toEqual([])
+    expect(order()).toMatchObject({ status: 'paid', gift_card_id: null, mindbody_status: 'pending', receipt_sent_at: null })
+  })
+
+  it('says so in the log, with the order, the card and what the database answered', async () => {
+    seed(shopOrder())
+    theCardCannotBeRecorded()
+
+    await fulfillOrder('gc1').catch(() => {})
+
+    expect(logged()).toContain('GC261204-A1B2C3')
+    expect(logged()).toContain('MW-000001')
+    expect(logged()).toContain('the database did not take the write')
+  })
+
+  it('gives the order that same card on the next run: no second card, no second serial, one sale', async () => {
+    seed(shopOrder())
+    theCardCannotBeRecorded()
+    await fulfillOrder('gc1').catch(() => {})
+
+    await fulfillOrder('gc1')
+
+    expect(world.serials).toBe(1)
+    expect(world.tables.gift_cards).toHaveLength(1)
+    expect(world.tables.gift_cards[0]).toMatchObject({ serial: 'MW-000001', gift_card_serial_config_id: 'cfg-online' })
+    expect(order()).toMatchObject({
+      status: 'fulfilled',
+      gift_card_id: world.tables.gift_cards[0].id,
+      mindbody_status: 'registered',
+    })
+    expect(world.giftCardSaleBranches).toEqual([{ serial: 'MW-000001', locationId: 2 }])
+    expect(emails()).toEqual(['gift to luis@example.com', 'purchase to ana@example.com', 'purchase to ventas@mimosa.example'])
+  })
+
+  it('stops again, and still makes no second card, while the card still cannot be recorded', async () => {
+    seed(shopOrder())
+    theCardCannotBeRecorded()
+    await fulfillOrder('gc1').catch(() => {})
+    theCardCannotBeRecorded()
+
+    await expect(fulfillOrder('gc1')).rejects.toThrow('could not be recorded on order GC261204-A1B2C3')
+
+    expect(world.serials).toBe(1)
+    expect(world.tables.gift_cards).toHaveLength(1)
+    expect(world.giftCardSaleBranches).toEqual([])
+    expect(world.emails).toEqual([])
+    expect(order()).toMatchObject({ status: 'paid', gift_card_id: null })
+  })
+
+  it('makes no second card either when the next run cannot see whether the first one made a card', async () => {
+    seed(shopOrder())
+    theCardCannotBeRecorded()
+    await fulfillOrder('gc1').catch(() => {})
+    world.failedReads = ['gift_cards']
+
+    await expect(fulfillOrder('gc1')).rejects.toThrow('the database did not answer')
+
+    expect(world.serials).toBe(1)
+    expect(world.tables.gift_cards).toHaveLength(1)
+    expect(world.giftCardSaleBranches).toEqual([])
+    expect(order()).toMatchObject({ status: 'paid', gift_card_id: null })
+  })
+})
+
 describe('a card already issued that is waiting for its Mindbody sale, when the shop settings cannot be read', () => {
   it('is not sold at branch 1: the sale is marked failed, which the cron retries', async () => {
     seed(finishedOrder({ mindbody_status: 'pending', mindbody_registered_at: null }), [issuedCard()])
