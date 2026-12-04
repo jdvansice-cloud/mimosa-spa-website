@@ -52,6 +52,9 @@ export type EmitOutcome =
       unanswered?: true
     }
 
+/** How many times the write that records an authorized document is tried. */
+const RECORD_ATTEMPTS = 3
+
 /** The database did not answer: the provider is asked for nothing (see EmitOutcome.unanswered). */
 const notAnswered = (what: string, error: { message: string }): EmitOutcome =>
   ({ ok: false, unanswered: true, error: `${what}: ${error.message}` })
@@ -246,21 +249,39 @@ export async function emitInvoiceForOrder(
       return { ok: false, invoiceId: invoiceRow!.id, error: result.error ?? 'rechazada' }
     }
 
-    await supabase
-      .from('electronic_invoices')
-      .update({
-        status: 'authorized',
-        cufe: result.cufe,
-        numero_documento: result.invoice ?? (result.secuence ? String(result.secuence) : null),
-        protocolo_autorizacion: result.protocoloAutorizacion,
-        fecha_autorizacion: result.fechaAutorizacion ?? now,
-        qr_content: result.qrContent,
-        response_payload: result.raw as Record<string, unknown>,
-        error: null,
-        emitted_at: now,
-        updated_at: now,
-      })
-      .eq('id', invoiceRow!.id)
+    // The document exists at the DGI from here on, and this write is the only
+    // record of it. Left as "being issued", the row is taken by the invoicing
+    // cron for a document that stopped midway, and the provider is asked for
+    // another. So the write is looked at, and tried again when not taken.
+    const recordAuthorization = () =>
+      supabase
+        .from('electronic_invoices')
+        .update({
+          status: 'authorized',
+          cufe: result.cufe,
+          numero_documento: result.invoice ?? (result.secuence ? String(result.secuence) : null),
+          protocolo_autorizacion: result.protocoloAutorizacion,
+          fecha_autorizacion: result.fechaAutorizacion ?? now,
+          qr_content: result.qrContent,
+          response_payload: result.raw as Record<string, unknown>,
+          error: null,
+          emitted_at: now,
+          updated_at: now,
+        })
+        .eq('id', invoiceRow!.id)
+        .select('id')
+    let recorded = false
+    for (let attempt = 1; attempt <= RECORD_ATTEMPTS && !recorded; attempt++) {
+      const { data, error } = await recordAuthorization()
+      recorded = !error && !!data && data.length > 0
+    }
+    if (!recorded) {
+      console.error(
+        `ALARM: invoice ${result.invoice ?? ''} (CUFE ${result.cufe}) for order ${order.order_number} was authorized ` +
+        `and could not be recorded on document ${invoiceRow!.id}. The invoicing cron will ask for another ` +
+        'unless that document is marked authorized with this CUFE.'
+      )
+    }
 
     // Queue the paper CAFE. Deliberately after the document is safely
     // authorized and recorded, and deliberately non-fatal: a printer problem

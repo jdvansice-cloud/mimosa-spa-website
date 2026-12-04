@@ -170,6 +170,33 @@ describe('emitInvoiceForOrder', () => {
     expect(outcome).toMatchObject({ ok: false, unanswered: true, error: expect.stringMatching(/could not be written/) })
   })
 
+  // Once the provider has authorized the document, the write that says so is
+  // the only record of it here. Left as "being issued", the document is taken
+  // by the invoicing cron for one that stopped midway, and five minutes later
+  // the provider is asked for another.
+  it('records an authorized document when the first write of it is not taken', async () => {
+    chargedTreatment()
+    world.writesTaken.electronic_invoices = [true, false]
+
+    expect(await emitInvoiceForOrder('o1', { supabase: database() })).toMatchObject({ ok: true, cufe: 'FE0120000000000-CUFE' })
+
+    expect(provider.documents).toHaveLength(1)
+    expect(invoices()).toMatchObject([{ status: 'authorized', cufe: 'FE0120000000000-CUFE', numero_documento: '0000000123' }])
+  })
+
+  it('raises an alarm naming the document when its authorization cannot be recorded at all', async () => {
+    chargedTreatment()
+    world.writesTaken.electronic_invoices = [true, false, false, false]
+
+    expect(await emitInvoiceForOrder('o1', { supabase: database() })).toMatchObject({ ok: true, cufe: 'FE0120000000000-CUFE' })
+
+    expect(invoices()).toMatchObject([{ status: 'emitting' }])
+    const said = errors.mock.calls.map((call: unknown[]) => call.join(' ')).join('\n')
+    expect(said).toMatch(/ALARM/)
+    expect(said).toContain('FE0120000000000-CUFE')
+    expect(said).toContain('MO-0004AB')
+  })
+
   // The step is reached again for an order that already has its invoice: by the
   // run, when the cron resumes an order or staff press "Reintentar", and by the
   // invoicing cron for an order whose own row was not marked. Its look-up of
