@@ -1,7 +1,7 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 import { NextRequest } from 'next/server'
 import {
-  bookRoute, resetWorld, seedPaidCardPurchase, seedServiceOrder, world,
+  bookRoute, resetWorld, seedCardPurchase, seedPaidCardPurchase, seedServiceOrder, slotTakenRoute, world,
 } from '@/lib/testing/orderPipelineWorld'
 
 // An order the database did not answer for. The order is read in three parts
@@ -22,14 +22,17 @@ vi.mock('@/lib/booking/wati', async () => (await import('@/lib/testing/orderPipe
 vi.mock('next/cache', async () => (await import('@/lib/testing/orderPipelineWorld')).nextCacheModule)
 vi.mock('@/lib/nav', () => ({ SITE_URL: 'https://mimosa.example' }))
 
-// Mindbody, able to disagree with the order's total when it is asked to check it.
-const mindbody = vi.hoisted(() => ({ total: null as number | null }))
+// Mindbody, keeping how each sale it was asked to post was paid, and able to
+// disagree with the order's total when it is asked to check it.
+type Tender = { type: string; cardNumber?: string; customPaymentMethodId?: number; amount: number }
+const mindbody = vi.hoisted(() => ({ salesPaidWith: [] as Tender[][], total: null as number | null }))
 vi.mock('@/lib/booking/mindbody', async () => {
   const { mindbodyModule } = await import('@/lib/testing/orderPipelineWorld')
   return {
     ...mindbodyModule,
-    checkoutShoppingCart: async (cart: { test?: boolean }) => {
+    checkoutShoppingCart: async (cart: { test?: boolean; payments: Tender[] }) => {
       const answer = await mindbodyModule.checkoutShoppingCart(cart)
+      if (!cart.test) mindbody.salesPaidWith.push(cart.payments)
       return cart.test && mindbody.total !== null ? { GrandTotal: mindbody.total } : answer
     },
   }
@@ -45,7 +48,9 @@ vi.mock('next/server', async (original) => ({
   },
 }))
 
-import { runPaidOrderPipeline } from './pipeline'
+import { createClient } from '@supabase/supabase-js'
+import { loadOrder, runPaidOrderPipeline } from './pipeline'
+import { sendOrderReceipt } from './orderReceipt'
 import { GET as checkoutCallback } from '@/app/api/checkout/callback/route'
 
 type Part = 'orders' | 'order_items' | 'order_payments'
@@ -63,8 +68,11 @@ const notAnswered = (part: Part, nth = 1) => {
 // Which read is which, for an order that is already booked and charged (or
 // has nothing to book): no read follows a booking.
 const BEFORE_TOTAL_CHECK = 2
+const BEFORE_SALE = 3
 const BEFORE_GIFT_CARDS = 4
+const BEFORE_RECEIPT = 5
 
+const database = () => createClient('', '')
 /** The run, answered with what it returned or with what it threw. */
 const run = () => runPaidOrderPipeline('o1', 'https://mimosa.example').then((outcome) => outcome, (e: unknown) => e)
 const order = () => world.tables.orders[0]
@@ -81,10 +89,10 @@ const CHARGED_AT = '2026-12-02T20:31:05.000Z'
 const authorizedTreatment = () =>
   seedServiceOrder({ status: 'authorized' }, { status: 'authorized', tilopay_tpt: '6590905', tilopay_method: '||Visa|4242' })
 /** The same order once it is booked and charged, with its sale still to post. */
-const chargedTreatment = () =>
+const chargedTreatment = (payment: Record<string, unknown> = {}) =>
   seedServiceOrder(
     { status: 'captured', booked_at: BOOKED_AT, captured_at: CHARGED_AT },
-    { status: 'captured', tilopay_tpt: '6590905', tilopay_method: '||Visa|4242' }
+    { status: 'captured', tilopay_tpt: '6590905', tilopay_method: '||Visa|4242', ...payment }
   )
 
 /**
@@ -134,7 +142,7 @@ const comeBack = () => {
 const afterTheResponse = async () => {
   for (const task of afterTasks.splice(0)) await task()
 }
-/** The page the route sent the buyer to. */
+/** The page the route sent the buyer to, when it answered at all. */
 const sentTo = (answer: unknown) => (answer instanceof Response ? answer.headers.get('location') : null)
 /** A $100 massage; the buyer is still on the payment page. */
 const treatmentBeingPaid = () => seedServiceOrder()
@@ -160,6 +168,7 @@ let log: ReturnType<typeof vi.spyOn>
 beforeEach(() => {
   resetWorld()
   afterTasks.length = 0
+  mindbody.salesPaidWith = []
   mindbody.total = null
   vi.stubGlobal('fetch', bookRoute)
   errors = vi.spyOn(console, 'error').mockImplementation(() => {})
@@ -262,4 +271,151 @@ describe('a paid order whose items the database did not answer for', () => {
   })
 
   theBuyerLoadsThePageAgain('order_items')
+})
+
+// With no payments in hand an order looks like one with no card to capture, no
+// hold to release, no gift card that paid part of it and no payment method.
+describe('a paid order whose payments the database did not answer for', () => {
+  /** Booked, with the hold still to capture: Tilopay could not be reached the first time, and the cron runs it again. */
+  const bookedTreatment = () =>
+    seedServiceOrder(
+      { status: 'booked', booked_at: BOOKED_AT },
+      { status: 'authorized', tilopay_tpt: '6590905', tilopay_method: '||Visa|4242' }
+    )
+
+  it('is not marked as charged without its hold being captured, and nothing is sold', async () => {
+    bookedTreatment()
+    notAnswered('order_payments')
+
+    const outcome = await run()
+
+    expect(world.calls).toEqual([])
+    expect(order()).toMatchObject({ status: 'booked', captured_at: null, mindbody_sale_id: null })
+    expect(cardPayment().status).toBe('authorized')
+    expect(String(outcome)).toMatch(NOT_READ)
+  })
+
+  it('is captured and sold by the next run', async () => {
+    bookedTreatment()
+    notAnswered('order_payments')
+    await run()
+
+    expect(await run()).toEqual({ ok: true })
+
+    expect(world.calls.filter((c) => !c.startsWith('mindbody:payment'))).toEqual([
+      'tilopay:capture', 'mindbody:preflight', 'invoice', 'mindbody:sale',
+    ])
+    expect(order()).toMatchObject({ status: 'fulfilled', mindbody_sale_id: 9001 })
+    expect(cardPayment().status).toBe('captured')
+  })
+
+  readRightAfterTheBooking('order_payments')
+
+  // The card row is what says a hold was released, when the order's own status
+  // was never updated to say so. Such an order is not run at all.
+  it('is not booked when its hold was released and only its card row says so', async () => {
+    seedServiceOrder({ status: 'authorized' }, { status: 'voided', tilopay_tpt: '6590905' })
+    world.tilopayRefuses = true // as Tilopay does for a hold it no longer has
+    notAnswered('order_payments')
+
+    const outcome = await run()
+
+    expect(world.calls).toEqual([])
+    expect(cardPayment().status).toBe('voided')
+    expect(String(outcome)).toMatch(NOT_READ)
+    expect(await run()).toEqual({ ok: false, reason: 'not_paid' })
+    expect(world.calls).toEqual([])
+  })
+
+  // The time was taken while the buyer paid: the hold has to be released, and
+  // the run that cancels the order is the one that releases it.
+  it('is not cancelled for a lost time with its hold left on the card', async () => {
+    vi.stubGlobal('fetch', slotTakenRoute)
+    authorizedTreatment()
+    notAnswered('order_payments')
+
+    const outcome = await run()
+
+    expect(world.calls).toEqual([])
+    expect(order().status).toBe('authorized')
+    expect(String(outcome)).toMatch(NOT_READ)
+    // The next run finds the time taken, and releases the hold as it cancels.
+    expect(await run()).toEqual({ ok: false, reason: 'slot_lost' })
+    expect(world.calls).toEqual(['book', 'tilopay:void'])
+    expect(order().status).toBe('cancelled')
+    expect(cardPayment().status).toBe('voided')
+  })
+
+  // The gift card that paid part of a treatment is drawn down by the sale.
+  it('does not have its sale posted as paid in full by card when a gift card paid part of it', async () => {
+    chargedTreatment({ amount_cents: 6000 })
+    world.tables.order_payments.push({
+      id: 'p2', order_id: 'o1', kind: 'gift_card', amount_cents: 4000, status: 'authorized',
+      tilopay_tpt: null, tilopay_method: null, mindbody_tender: null, gc_barcode: 'MW-000777',
+    })
+    notAnswered('order_payments', BEFORE_SALE)
+
+    const outcome = await run()
+
+    expect(mindbody.salesPaidWith).toEqual([])
+    expect(String(outcome)).toMatch(NOT_READ)
+    // The next run posts it, with the gift card's part taken from the gift card.
+    expect(await run()).toEqual({ ok: true })
+    expect(mindbody.salesPaidWith).toEqual([[
+      { type: 'GiftCard', cardNumber: 'MW-000777', amount: 40 },
+      { type: 'Custom', customPaymentMethodId: 7, amount: 60 },
+    ]])
+    expect(world.tables.order_payments[1].status).toBe('redeemed')
+  })
+
+  // A gift card is sold in Mindbody under the method the buyer paid with, and
+  // its order keeps the payment's number. Both are copied once, when the
+  // card's order is created.
+  it('does not have its gift card sold under another payment method', async () => {
+    seedCardPurchase(
+      1,
+      { status: 'captured', captured_at: CHARGED_AT },
+      { status: 'captured', tilopay_tpt: '6590904', tilopay_method: '||Amex|0005' }
+    )
+    notAnswered('order_payments', BEFORE_GIFT_CARDS)
+
+    const outcome = await run()
+
+    expect(cards()).toEqual([])
+    expect(String(outcome)).toMatch(NOT_READ)
+    // The next run creates the card's order with the payment in hand.
+    expect(await run()).toEqual({ ok: true })
+    expect(cards().map((c) => [c.mindbody_tender, c.tilopay_tpt])).toEqual([['AMEX Web', '6590904']])
+  })
+
+  // The receipt goes once. It never holds the order back: the cards are
+  // issued, and the orders cron sends a receipt that did not go out.
+  it('does not have its receipt sent without the payment on it', async () => {
+    seedPaidCardPurchase(1)
+    notAnswered('order_payments', BEFORE_RECEIPT)
+
+    expect(await run()).toEqual({ ok: true })
+
+    expect(emails()).toEqual(['gift to luis@example.com'])
+    expect(order().status).toBe('fulfilled')
+    // Asked for again, the way the cron asks.
+    const paid = await loadOrder(database(), 'o1')
+    expect(await sendOrderReceipt(database(), paid!)).toEqual({ sent: true })
+    const receipt = world.emails.find((e) => e.kind === 'purchase' && e.to === 'ana@example.com')!
+    expect(receipt.html).toContain('4242')
+    expect(receipt.html).toContain('6590904')
+  })
+
+  it('does not have its buyer, back from a payment that was approved, told that the link is not valid', async () => {
+    treatmentBeingPaid()
+    notAnswered('order_payments')
+
+    const answer = await comeBack()
+
+    expect(sentTo(answer)).toBeNull()
+    expect(order().status).toBe('totals_verified')
+    expect(String(answer)).toMatch(NOT_READ)
+  })
+
+  theBuyerLoadsThePageAgain('order_payments')
 })

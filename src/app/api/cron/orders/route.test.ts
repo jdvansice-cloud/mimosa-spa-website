@@ -282,3 +282,46 @@ describe('the orders cron, after a purchase whose card could not be marked as fi
     expect(world.giftCardSales).toHaveLength(1)
   })
 })
+
+// The receipt is built from the order, its items and its payments, and it goes
+// once. Payments the database did not answer for used to pass for "no
+// payments": the receipt went out with no payment on it.
+describe('the orders cron, sending a receipt for a purchase whose payments the database does not answer for', () => {
+  const buyWithTheReceiptRefused = async () => {
+    seedCardPurchase(2)
+    mail.refusesReceipts = true
+    await comeBack()
+    await afterTheResponse()
+    mail.refusesReceipts = false
+  }
+  const TEN_MINUTES = 10 * 60 * 1000
+
+  it('sends nothing on that run, and says why in the log', async () => {
+    await buyWithTheReceiptRefused()
+    later(TEN_MINUTES)
+    world.failedReads = ['order_payments']
+
+    const cron = await runCron()
+
+    expect(cron.sent).toEqual([])
+    expect(cron.summary).toMatchObject({ receiptsSent: 0 })
+    expect(errors.mock.calls.map((line: unknown[]) => line.join(' ')).join('\n'))
+      .toMatch(/receipt retry failed for MO-0004AB .*could not be read/)
+  })
+
+  it('sends the receipt on the next run, with the payment on it', async () => {
+    await buyWithTheReceiptRefused()
+    later(TEN_MINUTES)
+    world.failedReads = ['order_payments']
+    await runCron()
+    later(TEN_MINUTES)
+
+    const cron = await runCron()
+
+    expect(cron.sent).toEqual(['purchase to ana@example.com', 'purchase to ventas@mimosa.example'])
+    const receipts = world.emails.filter((e) => e.kind === 'purchase' && e.to === 'ana@example.com')
+    expect(receipts).toHaveLength(1)
+    expect(receipts[0].html).toContain('4242')
+    expect(receipts[0].html).toContain('6590904')
+  })
+})
