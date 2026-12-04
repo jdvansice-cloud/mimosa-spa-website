@@ -74,7 +74,9 @@ vi.mock('next/server', async (original) => ({
 }))
 
 import { runPaidOrderPipeline } from './pipeline'
-import { holdNotReleased } from './paidStatus'
+import { captureUnconfirmed, holdNotReleased } from './paidStatus'
+import { stuckOrders } from './stuckOrders'
+import { fakeSupabase } from '@/lib/testing/fakeSupabase'
 import { GET as checkoutCallback } from '@/app/api/checkout/callback/route'
 
 type Table = 'orders' | 'order_items' | 'order_payments'
@@ -105,6 +107,11 @@ const order = () => world.tables.orders[0]
 const line = () => world.tables.order_items[0]
 const cardPayment = () => world.tables.order_payments[0]
 const asked = (what: string) => world.calls.filter((c) => c === what).length
+/** The orders the cron would run again, were nothing to touch them from now on. */
+const cronWouldResume = async () =>
+  (await stuckOrders(fakeSupabase(world.tables) as never, '2999-01-01T00:00:00.000Z'))
+    .filter((o) => o.failure_code !== 'capture_failed')
+    .map((o) => o.id)
 
 const BOOKED_AT = '2026-12-02T20:31:00.000Z'
 const CHARGED_AT = '2026-12-02T20:31:05.000Z'
@@ -257,6 +264,30 @@ describe('a treatment that was booked, when neither the line nor the order could
 
     expect(logged()).toMatch(/ALARM: .*MO-0004AB.*501/)
   })
+
+  // Not closed. Nothing in the database says it is booked, so the next run
+  // (the cron's) books it again. The alarm is what tells staff before then.
+  it('is booked again by the next run, which finds the time taken by its own appointment and releases the hold', async () => {
+    await bookedAndNotWritten()
+
+    expect(await run()).toEqual({ ok: false, reason: 'slot_lost' })
+
+    expect(asked('book')).toBe(2)
+    expect(calendar.appointments).toBe(1)
+    expect(order()).toMatchObject({ status: 'cancelled', failure_code: 'slot_lost_voided' })
+    expect(cardPayment().status).toBe('voided')
+  })
+
+  it('is given a second appointment by the next run when another therapist is free, and charged once', async () => {
+    calendar.therapistsFree = 2
+    await bookedAndNotWritten()
+
+    expect(await run()).toEqual({ ok: true })
+
+    expect(calendar.appointments).toBe(2)
+    expect(asked('tilopay:capture')).toBe(1)
+    expect(mindbody.sold.map((sale) => sale.items[0].appointmentIds)).toEqual([[502]])
+  })
 })
 
 describe('a treatment whose hold was captured, when neither its card row nor the order could be marked as charged', () => {
@@ -285,6 +316,20 @@ describe('a treatment whose hold was captured, when neither its card row nor the
 
     expect(logged()).toMatch(/ALARM: .*MO-0004AB.*charged/)
     expect(sentTo(answer)).toMatch(THANK_YOU_PAGE)
+  })
+
+  // Not closed. Nothing in the database says the hold was captured, so the
+  // next run (the cron's) asks Tilopay again and is refused. The order then
+  // says "capture failed" until staff confirm the charge ("Ya está cobrado").
+  it('says "capture failed" after the next run, and waits for a person to confirm the charge', async () => {
+    await chargedAndNotWritten()
+
+    expect(await run()).toEqual({ ok: false, reason: 'capture_failed' })
+
+    expect(asked('tilopay:capture')).toBe(2)
+    expect(order()).toMatchObject({ status: 'booked', failure_code: 'capture_failed', captured_at: null })
+    expect(captureUnconfirmed(listedOrder())).toBe(true)
+    expect(await cronWouldResume()).toEqual([])
   })
 })
 
@@ -444,9 +489,10 @@ describe('a paid order the callback could not claim', () => {
   })
 })
 
-// A failure the run could not write on the order. The code on the order is
-// all that says the run failed, and the write that sets it was never looked
-// at: a failure the database did not take left nothing anywhere.
+// A failure the run could not write on the order. The cron leaves an order
+// that says "capture failed" to a person; one that does not say so, it runs
+// again. Not closed: stopping the run does not write the failure. What
+// follows is what the order then goes through.
 describe('a capture Tilopay did not answer, when "capture failed" could not be written on the order', () => {
   const unansweredAndNotWritten = async () => {
     authorizedTreatment()
@@ -460,6 +506,32 @@ describe('a capture Tilopay did not answer, when "capture failed" could not be w
     await unansweredAndNotWritten()
 
     expect(logged()).toMatch(/order o1: a write was not taken \(failure_code, failure_detail\)/)
+  })
+
+  it('is run again by the cron instead of waiting for a person', async () => {
+    await unansweredAndNotWritten()
+
+    expect(order()).toMatchObject({ status: 'booked', failure_code: null })
+    expect(await cronWouldResume()).toEqual(['o1'])
+  })
+
+  it('then says "capture failed" and waits for a person, when Tilopay had captured the hold', async () => {
+    await unansweredAndNotWritten()
+    tilopay.holdCaptured = true
+
+    expect(await run()).toEqual({ ok: false, reason: 'capture_failed' })
+
+    expect(order()).toMatchObject({ status: 'booked', failure_code: 'capture_failed', captured_at: null })
+    expect(await cronWouldResume()).toEqual([])
+  })
+
+  it('is charged, once, and finished when Tilopay had not', async () => {
+    await unansweredAndNotWritten()
+
+    expect(await run()).toEqual({ ok: true })
+
+    expect(asked('book')).toBe(1)
+    expect(order()).toMatchObject({ status: 'fulfilled', mindbody_sale_id: 9001 })
   })
 })
 
