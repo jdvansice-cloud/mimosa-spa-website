@@ -1,6 +1,6 @@
 'use client'
 
-import { useEffect, useState, type ReactNode } from 'react'
+import { useEffect, useState, type KeyboardEvent, type ReactNode } from 'react'
 import { useTranslations } from 'next-intl'
 import { Loader2, Gift } from 'lucide-react'
 import { track } from '@/lib/track'
@@ -10,8 +10,11 @@ import { FEATURES } from '@/lib/nav'
 import { useBagStore } from '@/lib/bag/store'
 import { ShopStepHeader } from './ShopStepHeader'
 import { ShopBottomBar } from './ShopBottomBar'
+import { TreatmentCardBuilder, type BuiltTreatmentCard } from './TreatmentCardBuilder'
 import { recapLine } from '@/lib/giftshop/recap'
-import { usdWhole } from '@/lib/money'
+import { treatmentCardName, type TreatmentCardOptions } from '@/lib/giftshop/treatmentCard'
+import { formatTreatmentNames } from '@/lib/giftcards/treatments'
+import { usd, usdWhole } from '@/lib/money'
 
 interface CatalogItem {
   id: string
@@ -33,10 +36,12 @@ interface CatalogItem {
 interface CatalogResponse {
   shopEnabled: boolean
   whatsappDeliveryEnabled?: boolean
+  treatmentCards?: boolean
   items: CatalogItem[]
 }
 
 type Step = 'pick' | 'details' | 'pay'
+type PickMode = 'amount' | 'treatments'
 
 type DeliveryMethod = 'email' | 'whatsapp' | 'self'
 type FieldErrors = Partial<Record<'recipientName' | 'recipientEmail' | 'recipientPhone' | 'buyerName' | 'buyerEmail', string>>
@@ -84,6 +89,7 @@ function Field({
 // 3-step shop: Elige → Personaliza → Paga (hosted Tilopay redirect).
 export function GiftShopClient({ locale }: { locale: string }) {
   const t = useTranslations('giftShop')
+  const tCommon = useTranslations('common')
   const en = locale === 'en'
   const [catalog, setCatalog] = useState<CatalogResponse | null>(null)
   const [step, setStep] = useState<Step>('pick')
@@ -104,6 +110,16 @@ export function GiftShopClient({ locale }: { locale: string }) {
   const [error, setError] = useState<string | null>(null)
   const [fieldErrors, setFieldErrors] = useState<FieldErrors>({})
   const [justAdded, setJustAdded] = useState(false)
+  // Gifts of treatments. initialPromotionId stays null until a link can name a
+  // promotion; when it does, the shop opens on the treatments builder.
+  const [initialPromotionId] = useState<string | null>(null)
+  const [modeChoice, setModeChoice] = useState<PickMode | null>(null)
+  const [treatmentOptions, setTreatmentOptions] = useState<TreatmentCardOptions | null>(null)
+  const [treatmentOptionsFailed, setTreatmentOptionsFailed] = useState(false)
+  const [built, setBuilt] = useState<BuiltTreatmentCard | null>(null)
+  const [custom, setCustom] = useState<BuiltTreatmentCard | null>(null)
+  // A new key gives the next gift an empty builder once one is in the bag.
+  const [builderKey, setBuilderKey] = useState(0)
   const addGiftCardToBag = useBagStore((s) => s.addGiftCard)
   const openBag = useBagStore((s) => s.openBag)
 
@@ -121,6 +137,27 @@ export function GiftShopClient({ locale }: { locale: string }) {
       })
       .catch(() => setCatalog({ shopEnabled: false, items: [] }))
   }, [locale])
+
+  const treatmentsOffered = !!catalog?.treatmentCards && FEATURES.bag
+  const mode: PickMode = treatmentsOffered ? modeChoice ?? (initialPromotionId ? 'treatments' : 'amount') : 'amount'
+
+  // The treatments are fetched the first time the builder is shown, and again
+  // only when the buyer asks to retry after a failure.
+  useEffect(() => {
+    if (mode !== 'treatments' || treatmentOptions || treatmentOptionsFailed) return
+    let alive = true
+    fetch('/api/giftcards/treatment-options')
+      .then((r) => (r.ok ? r.json() : Promise.reject(new Error(`HTTP ${r.status}`))))
+      .then((data) => {
+        if (!alive) return
+        if (data?.enabled !== true) throw new Error('treatment cards are off')
+        setTreatmentOptions({ treatments: data.treatments ?? [], promotions: data.promotions ?? [] })
+      })
+      .catch(() => alive && setTreatmentOptionsFailed(true))
+    return () => {
+      alive = false
+    }
+  }, [mode, treatmentOptions, treatmentOptionsFailed])
 
   // "Agregada a tu bolsa" lasts two seconds; the cleanup also covers unmount.
   useEffect(() => {
@@ -141,9 +178,37 @@ export function GiftShopClient({ locale }: { locale: string }) {
   // The form keeps whatever was typed in the other delivery fields, so each
   // contact is saved only for the delivery method that uses it.
   const addToBag = () => {
-    if (!item) return
+    if (!item && !custom) return
     if (!validateDetails()) return
     const method = form.deliveryMethod
+    if (custom) {
+      // A gift of treatments: the server prices the selection again at checkout
+      // and refuses it if the total no longer matches what the bag shows.
+      const { selection, price } = custom
+      const cardName = treatmentCardName(price, en ? 'en' : 'es')
+      addGiftCardToBag({
+        name: cardName,
+        amountCents: price.totalCents,
+        itbmsCents: price.itbmsCents,
+        selection,
+        treatmentNames: price.names,
+        recipientName: form.recipientName.trim() || undefined,
+        recipientEmail: method === 'email' ? form.recipientEmail.trim() || undefined : undefined,
+        deliveryMethod: method,
+        message: form.message || undefined,
+        deliveryDate: method !== 'self' ? form.scheduledDate || undefined : undefined,
+      })
+      track('giftshop_add_to_bag', { locale, meta: { item: cardName, delivery: method } })
+      setCustom(null)
+      setBuilt(null)
+      setBuilderKey((k) => k + 1)
+      setForm({ ...form, recipientName: '', recipientEmail: '', recipientPhone: '', message: '', scheduledDate: '' })
+      setStep('pick')
+      setJustAdded(true)
+      openBag()
+      return
+    }
+    if (!item) return
     addGiftCardToBag({
       catalogItemId: item.id,
       name: name(item),
@@ -173,6 +238,34 @@ export function GiftShopClient({ locale }: { locale: string }) {
     if (form.deliveryMethod === 'whatsapp' && form.recipientPhone.replace(/\D/g, '').length < 8) errs.recipientPhone = t('errRecipientPhone')
     setFieldErrors(errs)
     return Object.keys(errs).length === 0
+  }
+
+  // A treatment card is never sent by WhatsApp, so that choice falls back to email.
+  const continueWithTreatments = () => {
+    if (!built) return
+    setJustAdded(false)
+    setCustom(built)
+    setItem(null)
+    if (form.deliveryMethod === 'whatsapp') setForm({ ...form, deliveryMethod: 'email' })
+    setFieldErrors({})
+    setStep('details')
+    // The builder can be long; start the next step at its top on a phone.
+    window.scrollTo({ top: 0 })
+  }
+
+  const chooseMode = (next: PickMode) => {
+    setJustAdded(false)
+    setModeChoice(next)
+  }
+
+  // Tabs move with the arrow keys, as a tablist should.
+  const onModeKeyDown = (e: KeyboardEvent<HTMLButtonElement>) => {
+    if (e.key !== 'ArrowLeft' && e.key !== 'ArrowRight' && e.key !== 'Home' && e.key !== 'End') return
+    e.preventDefault()
+    const next: PickMode =
+      e.key === 'Home' ? 'amount' : e.key === 'End' ? 'treatments' : mode === 'amount' ? 'treatments' : 'amount'
+    chooseMode(next)
+    document.getElementById(`giftshop-tab-${next}`)?.focus()
   }
 
   const goToPay = () => {
@@ -246,6 +339,62 @@ export function GiftShopClient({ locale }: { locale: string }) {
   const selectCls =
     'w-24 shrink-0 border border-beige rounded-lg px-2 py-3 min-h-[44px] text-base sm:text-sm bg-white focus:outline-none focus:ring-2 focus:ring-gold/50 focus:border-gold'
 
+  // Today's cards by amount and experiences: the whole pick step when gifts of
+  // treatments are off, the first tab when they are on.
+  const amountPicker = (
+    <>
+      {(['monetary', 'experience'] as const).map((kind) => {
+        const items = catalog.items.filter((i) => i.kind === kind)
+        if (items.length === 0) return null
+        return (
+          <div key={kind}>
+            <h2 className="text-lg font-display font-semibold text-dark mb-4">
+              {kind === 'monetary' ? t('monetary') : t('experiences')}
+            </h2>
+            <div className="grid grid-cols-2 md:grid-cols-4 gap-3">
+              {items.map((i) => (
+                <button
+                  key={i.id}
+                  onClick={() => {
+                    setJustAdded(false)
+                    setItem(i)
+                    setStep('details')
+                  }}
+                  className="bg-white rounded-xl shadow-card p-4 text-left hover:ring-2 hover:ring-gold transition-all"
+                >
+                  {badge(i) && (
+                    <span className="text-[10px] font-medium bg-gold/15 text-gold-700 rounded-full px-2 py-0.5">
+                      {badge(i)}
+                    </span>
+                  )}
+                  <p className="font-semibold text-dark text-sm mt-1">{name(i)}</p>
+                  {i.sale_amount_cents ? (
+                    // Worth more than it costs: "Compra 100, recibe 120", in dollars
+                    // like the campaign artwork. Never a percentage.
+                    <p className="mt-0.5 flex flex-wrap items-center gap-x-2 gap-y-1">
+                      <span className="text-gold-600 font-bold text-lg leading-none">
+                        <span className="mr-1 text-[11px] font-semibold uppercase tracking-wide text-warm-gray">{t('buys')}</span>
+                        {money(i.sale_amount_cents)}
+                      </span>
+                      <span className="rounded-full bg-rose-100 text-rose-800 text-xs font-semibold px-2.5 py-0.5">
+                        {t('receives', { amount: money(i.amount_cents) })}
+                      </span>
+                    </p>
+                  ) : (
+                    <p className="text-gold-600 font-bold text-lg">{money(i.amount_cents)}</p>
+                  )}
+                  {description(i) && (
+                    <p className="text-xs text-warm-gray mt-1 line-clamp-2">{description(i)}</p>
+                  )}
+                </button>
+              ))}
+            </div>
+          </div>
+        )
+      })}
+    </>
+  )
+
   return (
     <div className="pb-28">
       <ShopStepHeader step={step === 'pick' ? 1 : step === 'details' ? 2 : 3} total={FEATURES.bag ? 2 : 3} />
@@ -258,65 +407,99 @@ export function GiftShopClient({ locale }: { locale: string }) {
               {t('addedToBag')}
             </p>
           )}
-          {(['monetary', 'experience'] as const).map((kind) => {
-            const items = catalog.items.filter((i) => i.kind === kind)
-            if (items.length === 0) return null
-            return (
-              <div key={kind}>
-                <h2 className="text-lg font-display font-semibold text-dark mb-4">
-                  {kind === 'monetary' ? t('monetary') : t('experiences')}
-                </h2>
-                <div className="grid grid-cols-2 md:grid-cols-4 gap-3">
-                  {items.map((i) => (
-                    <button
-                      key={i.id}
-                      onClick={() => {
-                        setJustAdded(false)
-                        setItem(i)
-                        setStep('details')
-                      }}
-                      className="bg-white rounded-xl shadow-card p-4 text-left hover:ring-2 hover:ring-gold transition-all"
-                    >
-                      {badge(i) && (
-                        <span className="text-[10px] font-medium bg-gold/15 text-gold-700 rounded-full px-2 py-0.5">
-                          {badge(i)}
-                        </span>
-                      )}
-                      <p className="font-semibold text-dark text-sm mt-1">{name(i)}</p>
-                      {i.sale_amount_cents ? (
-                        // Worth more than it costs: "Compra 100, recibe 120", in dollars
-                        // like the campaign artwork. Never a percentage.
-                        <p className="mt-0.5 flex flex-wrap items-center gap-x-2 gap-y-1">
-                          <span className="text-gold-600 font-bold text-lg leading-none">
-                            <span className="mr-1 text-[11px] font-semibold uppercase tracking-wide text-warm-gray">{t('buys')}</span>
-                            {money(i.sale_amount_cents)}
-                          </span>
-                          <span className="rounded-full bg-rose-100 text-rose-800 text-xs font-semibold px-2.5 py-0.5">
-                            {t('receives', { amount: money(i.amount_cents) })}
-                          </span>
-                        </p>
-                      ) : (
-                        <p className="text-gold-600 font-bold text-lg">{money(i.amount_cents)}</p>
-                      )}
-                      {description(i) && (
-                        <p className="text-xs text-warm-gray mt-1 line-clamp-2">{description(i)}</p>
-                      )}
-                    </button>
-                  ))}
-                </div>
-              </div>
-            )
-          })}
+          {treatmentsOffered && (
+            <div role="tablist" aria-label={t('step1')} className="grid grid-cols-2 gap-2">
+              {(
+                [
+                  { key: 'amount', label: t('modeAmount') },
+                  { key: 'treatments', label: t('modeTreatments') },
+                ] as Array<{ key: PickMode; label: string }>
+              ).map((o) => (
+                <button
+                  key={o.key}
+                  type="button"
+                  role="tab"
+                  id={`giftshop-tab-${o.key}`}
+                  aria-selected={mode === o.key}
+                  aria-controls={`giftshop-panel-${o.key}`}
+                  tabIndex={mode === o.key ? 0 : -1}
+                  onClick={() => chooseMode(o.key)}
+                  onKeyDown={onModeKeyDown}
+                  className={`rounded-lg border px-3 py-3 min-h-[44px] text-sm transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-gold/50 ${
+                    mode === o.key
+                      ? 'border-gold bg-gold/15 text-dark font-semibold'
+                      : 'border-beige bg-white text-warm-gray hover:border-gold/60'
+                  }`}
+                >
+                  {o.label}
+                </button>
+              ))}
+            </div>
+          )}
+          {treatmentsOffered ? (
+            <div role="tabpanel" id="giftshop-panel-amount" aria-labelledby="giftshop-tab-amount" hidden={mode !== 'amount'} className="space-y-8">
+              {amountPicker}
+            </div>
+          ) : (
+            amountPicker
+          )}
+        </div>
+      )}
+
+      {/* Step 1, gift of treatments: kept mounted (only hidden) while the buyer
+          is on the next step, so going back finds the selection as it was. */}
+      {treatmentsOffered && (
+        <div
+          role="tabpanel"
+          id="giftshop-panel-treatments"
+          aria-labelledby="giftshop-tab-treatments"
+          hidden={step !== 'pick' || mode !== 'treatments'}
+          className="mt-8"
+        >
+          {treatmentOptions ? (
+            <TreatmentCardBuilder
+              key={builderKey}
+              locale={en ? 'en' : 'es'}
+              options={treatmentOptions}
+              initialPromotionId={initialPromotionId}
+              onChange={setBuilt}
+            />
+          ) : treatmentOptionsFailed ? (
+            <div className="text-center py-12 bg-white rounded-2xl shadow-card px-6">
+              <p role="alert" className="text-sm text-dark mb-4">{t('builderLoadError')}</p>
+              <button
+                type="button"
+                onClick={() => setTreatmentOptionsFailed(false)}
+                className="rounded-lg border border-beige bg-white px-5 py-3 min-h-[44px] text-sm font-semibold text-dark hover:border-gold/60 transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-gold/50"
+              >
+                {tCommon('retry')}
+              </button>
+            </div>
+          ) : (
+            <div className="flex justify-center py-16">
+              <Loader2 className="h-8 w-8 text-gold animate-spin" />
+            </div>
+          )}
         </div>
       )}
 
       {/* Step 2: details */}
-      {step === 'details' && item && (
+      {step === 'details' && (item || custom) && (
         <div className="bg-white rounded-2xl shadow-card p-6 space-y-5">
-          <p className="font-display font-semibold text-dark">
-            {name(item)}
-            {item.kind === 'experience' && <span className="text-gold-600"> · {money(item.sale_amount_cents ?? item.amount_cents)}</span>}
-          </p>
+          {custom ? (
+            <div>
+              <p className="font-display font-semibold text-dark">{treatmentCardName(custom.price, en ? 'en' : 'es')}</p>
+              <p className="mt-1 text-sm text-warm-gray break-words">{formatTreatmentNames(custom.price.names)}</p>
+              <p className="mt-1 text-sm text-dark tabular-nums">
+                {t('total')} <span className="font-semibold text-gold-600">{usd(custom.price.totalCents)}</span>
+              </p>
+            </div>
+          ) : item ? (
+            <p className="font-display font-semibold text-dark">
+              {name(item)}
+              {item.kind === 'experience' && <span className="text-gold-600"> · {money(item.sale_amount_cents ?? item.amount_cents)}</span>}
+            </p>
+          ) : null}
           <input type="text" name="website" value={form.website} onChange={(e) => setForm({ ...form, website: e.target.value })} className="hidden" tabIndex={-1} autoComplete="off" aria-hidden />
 
           <Field id="recipientName" label={t('labelRecipientName')} required error={fieldErrors.recipientName}>
@@ -338,7 +521,7 @@ export function GiftShopClient({ locale }: { locale: string }) {
               {(
                 [
                   { key: 'email', label: t('deliveryEmail'), show: true },
-                  { key: 'whatsapp', label: t('deliveryWhatsapp'), show: whatsappAvailable },
+                  { key: 'whatsapp', label: t('deliveryWhatsapp'), show: whatsappAvailable && !custom },
                   { key: 'self', label: t('deliverySelf'), show: true },
                 ] as Array<{ key: DeliveryMethod; label: string; show: boolean }>
               )
@@ -485,9 +668,17 @@ export function GiftShopClient({ locale }: { locale: string }) {
         </div>
       )}
 
-      {step === 'details' && item && (
+      {step === 'pick' && mode === 'treatments' && (
         <ShopBottomBar
-          onBack={() => { setFieldErrors({}); setStep('pick') }}
+          onNext={continueWithTreatments}
+          disabled={!built}
+          // The total rides on the button so it stays in view on a phone.
+          nextLabel={built ? `${t('continue')} · ${usd(built.price.totalCents)}` : t('continue')}
+        />
+      )}
+      {step === 'details' && (item || custom) && (
+        <ShopBottomBar
+          onBack={() => { setFieldErrors({}); setCustom(null); setStep('pick') }}
           backLabel={t('back')}
           onNext={FEATURES.bag ? addToBag : goToPay}
           nextLabel={FEATURES.bag ? t('addToBag') : t('continue')}

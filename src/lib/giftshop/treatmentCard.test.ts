@@ -1,6 +1,9 @@
 import { describe, it, expect } from 'vitest'
 import { computeOrderTotals } from '@/lib/orders/totals'
-import { priceTreatmentCard, treatmentCardName, setTreatmentQty, setPromotion, type TreatmentCardOptions } from './treatmentCard'
+import {
+  priceTreatmentCard, treatmentCardName, setTreatmentQty, setPromotion, builderGroups, builderMessageKey, startingSelection,
+  type TreatmentCardOptions,
+} from './treatmentCard'
 
 const options: TreatmentCardOptions = {
   treatments: [
@@ -73,5 +76,27 @@ describe('names and editing', () => {
     expect(setTreatmentQty(start, 101, 0)).toEqual({ treatments: [] })
     expect(setPromotion(start, 'p1')).toEqual({ treatments: [{ id: 101, qty: 1 }], promotionId: 'p1' })
     expect(start).toEqual({ treatments: [{ id: 101, qty: 1 }] })
+  })
+})
+
+describe('the builder screen', () => {
+  it('offers the groups in the order body, facial, add-ons, promotions, leaving out an empty one', () => {
+    expect(builderGroups(options)).toEqual(['body', 'facial', 'addon', 'promos'])
+    expect(builderGroups({ treatments: options.treatments.filter((t) => t.group !== 'facial'), promotions: [] })).toEqual(['body', 'addon'])
+    expect(builderGroups({ treatments: [], promotions: [] })).toEqual([])
+  })
+  it('says which message replaces the totals for each reason a selection is not a card', () => {
+    expect(builderMessageKey('empty')).toBe('builderEmpty')
+    expect(builderMessageKey('addon_only')).toBe('builderAddonOnly')
+    expect(builderMessageKey('too_many')).toBe('builderMax')
+    // The screen never builds these; if it ever does, ask for a fresh choice.
+    expect(builderMessageKey('unavailable')).toBe('builderEmpty')
+    expect(builderMessageKey('bad_quantity')).toBe('builderEmpty')
+  })
+  it('starts with the promotion a link names only when it is offered', () => {
+    expect(startingSelection(options, 'p1')).toEqual({ treatments: [], promotionId: 'p1' })
+    expect(startingSelection(options, 'gone')).toEqual({ treatments: [], promotionId: null })
+    expect(startingSelection(options, null)).toEqual({ treatments: [], promotionId: null })
+    expect(startingSelection(options)).toEqual({ treatments: [], promotionId: null })
   })
 })

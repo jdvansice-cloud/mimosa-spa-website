@@ -107,3 +107,26 @@ export function setTreatmentQty(selection: TreatmentSelection, id: number, qty: 
 export function setPromotion(selection: TreatmentSelection, promotionId: string | null): TreatmentSelection {
   return { ...selection, treatments: selection.treatments.map((t) => ({ ...t })), promotionId }
 }
+
+export type BuilderGroup = TreatmentGroup | 'promos'
+
+/** The builder's groups in screen order; a group with nothing to offer is left out. */
+export function builderGroups(options: TreatmentCardOptions): BuilderGroup[] {
+  const groups: BuilderGroup[] = (['body', 'facial', 'addon'] as const).filter((g) => options.treatments.some((t) => t.group === g))
+  if (options.promotions.length > 0) groups.push('promos')
+  return groups
+}
+
+/** The giftShop message shown in place of the totals while a selection is not a card. */
+export function builderMessageKey(error: TreatmentCardError): 'builderEmpty' | 'builderAddonOnly' | 'builderMax' {
+  if (error === 'addon_only') return 'builderAddonOnly'
+  if (error === 'too_many') return 'builderMax'
+  // 'unavailable' and 'bad_quantity' cannot be reached from the screen; asking for a fresh choice is the safe answer.
+  return 'builderEmpty'
+}
+
+/** Where the builder starts: the promotion a link names when it is still offered, otherwise nothing chosen. */
+export function startingSelection(options: TreatmentCardOptions, promotionId?: string | null): TreatmentSelection {
+  const offered = !!promotionId && options.promotions.some((p) => p.id === promotionId)
+  return { treatments: [], promotionId: offered ? promotionId : null }
+}
