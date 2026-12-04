@@ -15,6 +15,12 @@ import { GiftingCouplesSection } from '@/components/home/GiftingCouplesSection'
 import { FirstVisitBanner } from '@/components/home/FirstVisitBanner'
 import { buildPageMetadata } from '@/lib/seo'
 import { FEATURES } from '@/lib/nav'
+import { GiftHero } from '@/components/home/GiftHero'
+import { RatingBadge } from '@/components/proof/RatingBadge'
+import { homeGiftHero } from '@/lib/home/giftHero'
+import { getShopSettings } from '@/lib/giftshop/data'
+import { treatmentCardsEnabled } from '@/lib/giftshop/treatmentOptions'
+import { isTilopayConfigured } from '@/lib/payments/tilopay'
 
 // Revalidate hourly; tagged caches (site-images/settings/treatments) refresh sooner on admin edits.
 export const revalidate = 3600
@@ -38,9 +44,22 @@ export default async function HomePage({ params }: { params: Promise<{ locale: s
     getTranslations({ locale, namespace: 'home.locations' }),
   ])
 
+  // During a gift season the first screen sells gift cards (the owner picks the
+  // campaign in the shop admin). The settings are read only once the shop is launched.
+  const shop = FEATURES.giftShop ? await getShopSettings() : null
+  const gift = homeGiftHero({
+    launched: FEATURES.giftShop,
+    shopEnabled: !!shop?.shop_enabled,
+    paymentsReady: isTilopayConfigured(),
+    occasion: shop?.occasion_slug,
+    treatmentCards: FEATURES.bag && treatmentCardsEnabled(shop),
+    now: new Date(),
+  })
+
   // Fetch all managed images for home page
   const images = await getSiteImages([
     'hero_banner',
+    'giftcards_banner',
     'category_body_treatments',
     'category_facial_treatments',
     'category_packages',
@@ -59,7 +78,16 @@ export default async function HomePage({ params }: { params: Promise<{ locale: s
       />
 
       {/* Hero Section */}
-      <HeroSection heroImage={images.hero_banner} />
+      {gift ? (
+        <GiftHero
+          season={gift.season}
+          treatments={gift.treatments}
+          image={images.giftcards_banner}
+          rating={<RatingBadge tone="light" />}
+        />
+      ) : (
+        <HeroSection heroImage={images.hero_banner} />
+      )}
 
       {/* Social proof */}
       <ReviewsStrip className="bg-white" />

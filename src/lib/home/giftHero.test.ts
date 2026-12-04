@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest'
-import { giftHeroSeason } from './giftHero'
+import { giftHeroSeason, homeGiftHero } from './giftHero'
 
 // Noon in Panama on the given day.
 const day = (iso: string) => new Date(`${iso}T17:00:00.000Z`)
@@ -37,5 +37,24 @@ describe('which gift hero the homepage shows', () => {
     expect(on(null, '2026-12-04')).toBeNull()
     expect(on('', '2026-12-04')).toBeNull()
     expect(on('halloween', '2026-12-04')).toBeNull()
+  })
+})
+
+describe('the hero the homepage chooses', () => {
+  const open = { launched: true, shopEnabled: true, paymentsReady: true, occasion: 'dic8', treatmentCards: true, now: day('2026-12-04') }
+  it('is the gift hero when the shop is launched, open, can take payments and a campaign is in season', () => {
+    expect(homeGiftHero(open)).toEqual({ season: 'dic8', treatments: true })
+  })
+  it('does not promise treatments when treatment cards are not on sale', () => {
+    expect(homeGiftHero({ ...open, treatmentCards: false })).toEqual({ season: 'dic8', treatments: false })
+  })
+  it('is today\u2019s hero when any one of the three switches is off', () => {
+    expect(homeGiftHero({ ...open, launched: false })).toBeNull()
+    expect(homeGiftHero({ ...open, shopEnabled: false })).toBeNull()
+    expect(homeGiftHero({ ...open, paymentsReady: false })).toBeNull()
+  })
+  it('is today\u2019s hero with no campaign or outside its season', () => {
+    expect(homeGiftHero({ ...open, occasion: null })).toBeNull()
+    expect(homeGiftHero({ ...open, now: day('2026-12-26') })).toBeNull()
   })
 })

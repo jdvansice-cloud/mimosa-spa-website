@@ -41,3 +41,30 @@ export function giftHeroSeason(input: {
       return null
   }
 }
+
+/**
+ * What the homepage shows first: the gift hero for a season, or null for
+ * today's booking hero. The gift hero needs the shop launched in code, open in
+ * the admin and able to take payments; a shop that cannot sell is never
+ * advertised.
+ */
+export function homeGiftHero(input: {
+  /** FEATURES.giftShop */
+  launched: boolean
+  /** "Tienda activa" in the shop admin. */
+  shopEnabled: boolean
+  /** The payment gateway is configured. */
+  paymentsReady: boolean
+  /** "Campaña de temporada" in the shop admin. */
+  occasion: string | null | undefined
+  /** Treatment gift cards are on sale. */
+  treatmentCards: boolean
+  now: Date
+}): { season: GiftSeason; treatments: boolean } | null {
+  const season = giftHeroSeason({
+    shopOpen: input.launched && input.shopEnabled && input.paymentsReady,
+    occasion: input.occasion,
+    now: input.now,
+  })
+  return season ? { season, treatments: input.treatmentCards } : null
+}
