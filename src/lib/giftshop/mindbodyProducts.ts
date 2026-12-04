@@ -89,6 +89,23 @@ export function openValueProducts(products: MbGiftCardProduct[]): MbGiftCardProd
 }
 
 /**
+ * The choices the admin's treatments-card select shows: Mindbody's open-value
+ * cards, plus the stored card when it is not among them (Mindbody's list did
+ * not load, or no longer has it). Without that entry the select would show "do
+ * not sell" while the site sells, and picking "do not sell" would change nothing.
+ */
+export function treatmentsCardChoices(
+  products: MbGiftCardProduct[] | null,
+  storedId: number | null | undefined
+): Array<{ id: number; name: string }> {
+  const choices = openValueProducts(products ?? []).map(p => ({ id: p.id, name: p.name }))
+  if (storedId != null && !choices.some(c => c.id === storedId)) {
+    choices.push({ id: storedId, name: `Tarjeta actual (id ${storedId})` })
+  }
+  return choices
+}
+
+/**
  * Is the treatments-card value a save carries a different choice from the one
  * stored? A choice is checked with Mindbody when it is made, not on every save
  * of the other settings, so an unchanged one is neither checked nor written.

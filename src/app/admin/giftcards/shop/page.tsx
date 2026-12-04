@@ -3,7 +3,7 @@
 import { useState, useEffect, useCallback } from 'react'
 import { Save, Loader2, Eye, EyeOff, Plus } from 'lucide-react'
 import { Button, Card, CardHeader, CardTitle, CardContent, Spinner } from '@/components/ui'
-import { openValueProducts } from '@/lib/giftshop/mindbodyProducts'
+import { treatmentsCardChoices } from '@/lib/giftshop/mindbodyProducts'
 import { AdminTable, CardField, type AdminColumn } from '@/components/admin/AdminTable'
 
 interface ShopSettings {
@@ -467,10 +467,13 @@ export default function AdminGcShopPage() {
                   }
                 >
                   <option value="">No vender gift cards de tratamientos</option>
-                  {openValueProducts(mbProducts ?? []).map((p) => (
+                  {treatmentsCardChoices(mbProducts, settings.treatments_mindbody_giftcard_id).map((p) => (
                     <option key={p.id} value={p.id}>{p.name}</option>
                   ))}
                 </select>
+                {mbProducts === null && (
+                  <p className="text-xs text-red-600 mt-1">No se pudo cargar la lista de tarjetas de Mindbody.</p>
+                )}
                 <p className="text-xs text-warm-gray-500 mt-1">
                   Es la tarjeta sin valor fijo que recepción usa para esta venta. Mientras esté vacío, &quot;Regala tratamientos&quot; no aparece en la tienda.
                 </p>
