@@ -437,13 +437,28 @@ async function registerInMindbody(
   } else {
     // Catalog item must be mapped to a Mindbody GC product; otherwise the card
     // stays app-native and front desk sells our serial at first redemption.
-    const { data: catalogItem } = order.catalog_item_id
+    // "Not mapped" is an answer the catalogue gave (the item has no product,
+    // or is gone). A read the database did not answer is not that answer:
+    // 'skipped' is for good, so it is recorded as a failed sale, like the
+    // treatment card's setting above, and the cron retries it.
+    const { data: catalogItem, error: catalogError } = order.catalog_item_id
       ? await supabase
           .from('gc_catalog_items')
           .select('mindbody_giftcard_id, mindbody_layout_id')
           .eq('id', order.catalog_item_id)
-          .single()
-      : { data: null }
+          .maybeSingle()
+      : { data: null, error: null }
+    if (catalogError) {
+      await supabase
+        .from('gc_orders')
+        .update({
+          mindbody_status: 'failed',
+          mindbody_error: `catalogue item could not be read: ${catalogError.message}`.slice(0, 500),
+          mindbody_attempts: (order.mindbody_attempts ?? 0) + 1,
+        })
+        .eq('id', orderId)
+      return
+    }
     item = catalogItem
 
     if (!item?.mindbody_giftcard_id) {

@@ -112,6 +112,59 @@ describe('a card already issued that is waiting for its Mindbody sale, when the 
   })
 })
 
+// "Not mapped to a Mindbody product" is an answer the catalogue gives: the card
+// stays the spa's own and the sale is skipped for good. A read the database did
+// not answer says nothing about the mapping.
+describe('a card already issued that is waiting for its Mindbody sale, when the catalogue cannot be read', () => {
+  const waitingForItsSale = () => finishedOrder({ mindbody_status: 'pending', mindbody_registered_at: null })
+
+  it('is not taken for a card with no Mindbody product: the sale is marked failed, which the cron retries', async () => {
+    seed(waitingForItsSale(), [issuedCard()])
+    world.failedReads = ['gc_catalog_items']
+
+    await fulfillOrder('gc1')
+
+    expect(world.giftCardSaleBranches).toEqual([])
+    expect(order()).toMatchObject({ mindbody_status: 'failed', mindbody_attempts: 1 })
+    expect(order().mindbody_error).toContain('the database did not answer')
+  })
+
+  it('is sold when the cron retries it', async () => {
+    seed(waitingForItsSale(), [issuedCard()])
+    world.failedReads = ['gc_catalog_items']
+    await fulfillOrder('gc1')
+
+    // What the cron asks for on a failed sale.
+    await fulfillOrder('gc1', undefined, { retryFailedSale: true })
+
+    expect(world.giftCardSaleBranches).toEqual([{ serial: 'MO000042', locationId: 2 }])
+    expect(order()).toMatchObject({ mindbody_status: 'registered', mindbody_attempts: 1 })
+  })
+
+  it('is failed again, with one more attempt counted, when the retry cannot read the catalogue either', async () => {
+    seed(waitingForItsSale(), [issuedCard()])
+    world.failedReads = ['gc_catalog_items', 'gc_catalog_items']
+    await fulfillOrder('gc1')
+
+    await fulfillOrder('gc1', undefined, { retryFailedSale: true })
+
+    expect(world.giftCardSaleBranches).toEqual([])
+    expect(order()).toMatchObject({ mindbody_status: 'failed', mindbody_attempts: 2 })
+  })
+})
+
+describe('a card already issued whose catalogue item was read and has no Mindbody product', () => {
+  it('is not sold in Mindbody, and the order says why', async () => {
+    seed(finishedOrder({ mindbody_status: 'pending', mindbody_registered_at: null }), [issuedCard()])
+    world.tables.gc_catalog_items = [{ id: 'cat1', kind: 'monetary', mindbody_giftcard_id: null, mindbody_layout_id: null }]
+
+    await fulfillOrder('gc1')
+
+    expect(world.giftCardSaleBranches).toEqual([])
+    expect(order()).toMatchObject({ mindbody_status: 'skipped', mindbody_error: 'No Mindbody GC product mapped' })
+  })
+})
+
 describe('a paid order, when the database answers the first read of the order and not the next', () => {
   // The sale step used to read the order a second time, and to end without a
   // word when that read failed: the order went on to "fulfilled" still waiting
