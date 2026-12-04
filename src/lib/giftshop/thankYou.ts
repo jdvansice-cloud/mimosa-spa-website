@@ -1,4 +1,9 @@
-import { usdWhole } from '@/lib/money'
+import { usd, usdWhole } from '@/lib/money'
+
+/** "Subtotal $215.00 · ITBMS (7%) $15.05": a treatment card's tax, the same on the receipt and the thank-you page. */
+export function subtotalTaxLine(subtotalCents: number, taxCents: number): string {
+  return `Subtotal ${usd(subtotalCents)} · ITBMS (7%) ${usd(taxCents)}`
+}
 
 // One sentence for the post-payment page: who receives the card, through
 // which channel, and when. Built from the order row, no other input.

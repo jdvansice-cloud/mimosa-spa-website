@@ -3,7 +3,8 @@
 // that, one by one, a few seconds each. So every card is listed from the
 // purchase's own lines, and gets its link when it exists. Pure (no I/O).
 
-import { isSelfDelivery, thankYouSentence, type ThankYouOrder } from './thankYou'
+import { isSelfDelivery, subtotalTaxLine, thankYouSentence, type ThankYouOrder } from './thankYou'
+import { usd } from '@/lib/money'
 import { positionInPurchase, type CardPosition } from './cardNumbering'
 import { lineDelivery } from './delivery'
 
@@ -16,6 +17,21 @@ export interface ThankYouLine {
   gc_recipient_phone?: string | null
   gc_delivery_method?: string | null
   gc_delivery_date: string | null
+  item_type?: string
+  gc_catalog_item_id?: string | null
+  total_cents?: number
+  tax_cents?: number
+}
+
+/**
+ * A treatment gift card's line: the checkout stores no catalogue item for a
+ * card built from treatments (every other gift card is a catalogue item). With
+ * no tax there is no breakdown to show.
+ */
+export function isTreatmentCardLine(
+  l: { item_type?: string; gc_catalog_item_id?: string | null; tax_cents?: number }
+): boolean {
+  return l.item_type === 'gift_card' && l.gc_catalog_item_id === null && (l.tax_cents ?? 0) > 0
 }
 
 /** A card's own row (gc_orders `<order>-G<n>`), once the pipeline made it. */
@@ -40,6 +56,8 @@ export interface ThankYouCard {
   waitingNote: string | null
   /** A treatment card, once issued: what it holds. The key is set only then. */
   treatments?: string | null
+  /** A treatment card: "Subtotal … · ITBMS (7%) … · Total …", from its line. The key is set only then. */
+  breakdown?: string
 }
 
 export interface ThankYouCards {
@@ -108,6 +126,10 @@ export function thankYouCards(input: {
           : `Estamos preparando la gift card para ${card.recipient_name}.`
         : thankYouSentence(card, locale)
     const held = row?.gift_card_id ? treatments?.get(row.gift_card_id) : undefined
+    const total = line.total_cents ?? 0
+    const tax = line.tax_cents ?? 0
+    // The same words on the English page, as on the receipt.
+    const breakdown = isTreatmentCardLine(line) ? `${subtotalTaxLine(total - tax, tax)} · Total ${usd(total)}` : null
     return {
       key: row?.id ?? `line-${n + 1}`,
       position: positionInPurchase(n, lines.length),
@@ -118,6 +140,7 @@ export function thankYouCards(input: {
       selfDelivery,
       waitingNote: token ? null : waitingNote,
       ...(held ? { treatments: held } : {}),
+      ...(breakdown ? { breakdown } : {}),
     }
   })
 

@@ -14,7 +14,7 @@ import {
 } from '@/lib/email/templates/orderReceipt'
 import { esc } from '@/lib/email/templates/giftcard'
 import { paymentSummary } from '@/lib/giftshop/paymentSummary'
-import { discountLine, giftForwardUrl, isSelfDelivery, longDateLabel } from '@/lib/giftshop/thankYou'
+import { discountLine, giftForwardUrl, isSelfDelivery, longDateLabel, subtotalTaxLine } from '@/lib/giftshop/thankYou'
 import { positionInPurchase } from '@/lib/giftshop/cardNumbering'
 import { SITE_URL } from '@/lib/nav'
 import { usd, usdWhole } from '@/lib/money'
@@ -106,7 +106,7 @@ function cardLine(
     ...(treatments
       ? {
           treatments,
-          taxLine: `Subtotal ${moneyLabel(child.base_amount_cents)} · ITBMS (7%) ${moneyLabel(child.itbms_cents ?? 0)}`,
+          taxLine: subtotalTaxLine(child.base_amount_cents, child.itbms_cents ?? 0),
         }
       : {}),
     deliveryLine: deliveryLine(child, locale, now),

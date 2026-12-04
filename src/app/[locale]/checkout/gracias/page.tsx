@@ -44,6 +44,8 @@ export default async function CheckoutGraciasPage({
     name_es: string
     name_en: string | null
     total_cents: number
+    tax_cents: number
+    gc_catalog_item_id: string | null
     appointment_start: string | null
     gc_recipient_name: string | null
     gc_recipient_email: string | null
@@ -74,7 +76,9 @@ export default async function CheckoutGraciasPage({
     if (data) {
       const { data: rows, error: rowsError } = await supabase
         .from('order_items')
-        .select('item_type, name_es, name_en, total_cents, appointment_start, gc_recipient_name, gc_recipient_email, gc_recipient_phone, gc_delivery_method, gc_delivery_date, gc_face_value_cents')
+        // tax_cents and gc_catalog_item_id predate the treatment-card migration:
+        // a gift card line with no catalogue item is a treatment card, whose tax is shown.
+        .select('item_type, name_es, name_en, total_cents, tax_cents, gc_catalog_item_id, appointment_start, gc_recipient_name, gc_recipient_email, gc_recipient_phone, gc_delivery_method, gc_delivery_date, gc_face_value_cents')
         .eq('order_id', data.id)
         .order('sort_order')
       if (rowsError) readFailed = true
@@ -264,6 +268,9 @@ export default async function CheckoutGraciasPage({
                       )}
                       {card.treatments && (
                         <p className="text-xs text-warm-gray mb-1 break-words">{card.treatments}</p>
+                      )}
+                      {card.breakdown && (
+                        <p className="text-xs text-warm-gray mb-1 break-words">{card.breakdown}</p>
                       )}
                       <p className="text-sm text-dark mb-3 break-words">{card.sentence}</p>
                       {card.token && giftUrl ? (

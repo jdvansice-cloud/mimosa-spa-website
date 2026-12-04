@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest'
-import { thankYouCards, type IssuedCard, type ThankYouLine } from './thankYouCards'
+import { isTreatmentCardLine, thankYouCards, type IssuedCard, type ThankYouLine } from './thankYouCards'
 
 // The buyer reaches the thank-you page as soon as the payment is recorded; the
 // cards are issued after that, one by one, a few seconds each.
@@ -187,5 +187,27 @@ describe('thankYouCards for a treatment gift card', () => {
   })
   it('has nothing to show for a card with no treatments, or one not issued yet', () => {
     expect(page().cards.every((c) => c.treatments == null)).toBe(true)
+  })
+})
+
+describe('the subtotal, ITBMS and total under a treatment gift card', () => {
+  // As the checkout stores them: no catalogue item, $215.00 plus $15.05 ITBMS.
+  const treatmentLine = line({ name_es: 'Gift Card de tratamientos', item_type: 'gift_card', gc_catalog_item_id: null, total_cents: 23005, tax_cents: 1505 })
+  it('shows one line for a treatment card, from the purchase line, in both languages', () => {
+    expect(page({ lines: [treatmentLine] }).cards[0].breakdown).toBe('Subtotal $215.00 · ITBMS (7%) $15.05 · Total $230.05')
+    expect(page({ lines: [treatmentLine], locale: 'en' }).cards[0].breakdown).toBe('Subtotal $215.00 · ITBMS (7%) $15.05 · Total $230.05')
+  })
+  it('shows none for an experience card, a dollar card, or a treatment card with no tax', () => {
+    const experience = line({ item_type: 'gift_card', gc_catalog_item_id: 'cat-exp', total_cents: 10700, tax_cents: 700 })
+    const dollar = line({ item_type: 'gift_card', gc_catalog_item_id: 'cat1', total_cents: 10000, tax_cents: 0 })
+    const untaxed = line({ item_type: 'gift_card', gc_catalog_item_id: null, total_cents: 10000, tax_cents: 0 })
+    const { cards } = page({ lines: [experience, dollar, untaxed] })
+    expect(cards.map((c) => c.breakdown ?? null)).toEqual([null, null, null])
+  })
+  it('counts only a gift card line with no catalogue item and tax above 0 as a treatment card', () => {
+    expect(isTreatmentCardLine(treatmentLine)).toBe(true)
+    expect(isTreatmentCardLine({ item_type: 'service', gc_catalog_item_id: null, tax_cents: 700 })).toBe(false)
+    expect(isTreatmentCardLine({ item_type: 'gift_card', gc_catalog_item_id: 'cat-exp', tax_cents: 700 })).toBe(false)
+    expect(isTreatmentCardLine({ item_type: 'gift_card', gc_catalog_item_id: null, tax_cents: 0 })).toBe(false)
   })
 })

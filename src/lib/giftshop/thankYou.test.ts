@@ -1,5 +1,11 @@
 import { describe, it, expect } from 'vitest'
-import { thankYouSentence, isSelfDelivery, discountLine, isPaidStatus, giftForwardUrl, type ThankYouOrder } from './thankYou'
+import { thankYouSentence, isSelfDelivery, discountLine, isPaidStatus, giftForwardUrl, subtotalTaxLine, type ThankYouOrder } from './thankYou'
+
+describe('subtotalTaxLine', () => {
+  it('is the subtotal and the ITBMS the receipt and the thank-you page both show', () => {
+    expect(subtotalTaxLine(21500, 1505)).toBe('Subtotal $215.00 · ITBMS (7%) $15.05')
+  })
+})
 
 describe('discountLine', () => {
   const o = { faceValueCents: 10000, baseAmountCents: 8000, totalCents: 8000, itbmsCents: 0, locale: 'es' }
