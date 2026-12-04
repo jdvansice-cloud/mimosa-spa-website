@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest'
-import { buildOrderReceiptData, buildSingleCardReceiptData, deliveryLine, purchaseDateLabel, valueLabel, moneyLabel, noticeCardLabel, type ReceiptChild } from './orderReceipt'
+import { buildOrderReceiptData, buildSingleCardReceiptData, deliveryLine, purchaseDateLabel, valueLabel, moneyLabel, noticeCardLabel, noticeCardLine, type ReceiptChild } from './orderReceipt'
 import { orderReceiptEmail } from '@/lib/email/templates/orderReceipt'
 import type { LoadedOrder } from './pipeline'
 
@@ -213,5 +213,29 @@ describe('receipt with several gift cards', () => {
       now,
     })
     expect(d.lines[0].kind === 'gift_card' && d.lines[0].position).toBeFalsy()
+  })
+})
+
+describe('receipt for a treatment gift card', () => {
+  const treatmentCard = child(1, { item_name: 'Gift Card de tratamientos', total_cents: 23005, base_amount_cents: 21500,
+    itbms_cents: 1505, face_value_cents: 23005, treatment_names: ['Masaje Relajante', 'Masaje Relajante', 'Facial Hidratante'] })
+  const data = buildOrderReceiptData({ loaded: loaded(), children: [treatmentCard, child(2)], cards, siteUrl: 'https://www.mimosaretreat.com', now })
+  it('lists the treatments and the tax of the card', () => {
+    expect(data.lines[0]).toMatchObject({ name: 'Gift Card de tratamientos', valueLabel: '$230.05',
+      treatments: '2× Masaje Relajante · Facial Hidratante', taxLine: 'Subtotal $215.00 · ITBMS (7%) $15.05' })
+  })
+  it('adds neither line to a card without treatments', () => {
+    expect((data.lines[1] as { treatments?: string | null }).treatments ?? null).toBeNull()
+    expect((data.lines[1] as { taxLine?: string | null }).taxLine ?? null).toBeNull()
+  })
+  it('prints both in the email', () => {
+    const { html } = orderReceiptEmail(data)
+    expect(html).toContain('2× Masaje Relajante · Facial Hidratante')
+    expect(html).toContain('Subtotal $215.00 · ITBMS (7%) $15.05')
+  })
+  it('tells staff which treatments a card holds', () => {
+    expect(noticeCardLine(treatmentCard, cards.get('card-1')))
+      .toBe('Gift Card de tratamientos (vale $230.05) → Ana Pérez (MO000001): 2× Masaje Relajante · Facial Hidratante')
+    expect(noticeCardLine(child(2), undefined)).toBe('Gift Card $50 → Luis Gómez (s/n)')
   })
 })

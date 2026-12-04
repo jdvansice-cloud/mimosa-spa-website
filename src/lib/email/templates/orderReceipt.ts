@@ -14,6 +14,10 @@ export interface ReceiptCardLine {
   valueLabel: string
   /** Discounted cards only, e.g. "Pagaste $80 (20% de descuento)". */
   paidLine?: string | null
+  /** A treatment card only: what it holds, e.g. "2× Masaje Relajante · Facial Hidratante". */
+  treatments?: string | null
+  /** A treatment card only: e.g. "Subtotal $215.00 · ITBMS (7%) $15.05". */
+  taxLine?: string | null
   /** How and when it reaches the recipient, e.g. "Enviada por correo a ana@x.com". */
   deliveryLine: string
   serial?: string | null
@@ -96,6 +100,8 @@ function cardBlock(c: ReceiptCardLine, en: boolean): string {
       <td style="font-size:15px;font-weight:bold;color:${DARK};text-align:right;white-space:nowrap">${esc(c.valueLabel)}</td>
     </tr></table>
     <div style="font-size:13px;color:${SOFT};margin-top:4px">${en ? 'For' : 'Para'} <b>${esc(c.recipientName)}</b> · ${esc(c.deliveryLine)}</div>
+    ${c.treatments ? `<div style="font-size:13px;color:${MUTED};margin-top:4px">${esc(c.treatments)}</div>` : ''}
+    ${c.taxLine ? `<div style="font-size:13px;color:${MUTED};margin-top:2px">${esc(c.taxLine)}</div>` : ''}
     ${c.paidLine ? `<div style="font-size:13px;color:${SOFT};margin-top:2px">${esc(c.paidLine)}</div>` : ''}
     ${c.serial ? `<div style="font-size:12px;color:${MUTED};margin-top:2px">${en ? 'Code' : 'Código'} <span style="font-family:Menlo,Consolas,monospace">${esc(c.serial)}</span></div>` : ''}
     ${

@@ -178,3 +178,14 @@ describe('thankYouCards naming a card on the English page', () => {
     expect(cards[0].name).toBe('Masaje Relajante')
   })
 })
+
+describe('thankYouCards for a treatment gift card', () => {
+  it('shows what the card holds once the card exists', () => {
+    const { cards } = page({ lines: [line({ name_es: 'Gift Card de tratamientos' })], issued: [issued(1)],
+      tokens: new Map([['card1', 'tok1']]), treatments: new Map([['card1', '2× Masaje Relajante · Facial Hidratante']]) })
+    expect(cards[0].treatments).toBe('2× Masaje Relajante · Facial Hidratante')
+  })
+  it('has nothing to show for a card with no treatments, or one not issued yet', () => {
+    expect(page().cards.every((c) => c.treatments == null)).toBe(true)
+  })
+})

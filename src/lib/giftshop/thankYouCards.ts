@@ -38,6 +38,8 @@ export interface ThankYouCard {
   selfDelivery: boolean
   /** Under a card that has no link yet: what is happening to it. */
   waitingNote: string | null
+  /** A treatment card, once issued: what it holds. The key is set only then. */
+  treatments?: string | null
 }
 
 export interface ThankYouCards {
@@ -64,12 +66,14 @@ export function thankYouCards(input: {
   issued: IssuedCard[]
   /** view_token by gift_cards id. */
   tokens: Map<string, string>
+  /** Formatted treatments by gift_cards id; only treatment cards have one. */
+  treatments?: Map<string, string>
   /** When the payment was recorded (orders.captured_at); null when the order was never charged. */
   paidAt: string | null
   now: Date
   locale: 'es' | 'en'
 }): ThankYouCards {
-  const { orderNumber, buyer, lines, issued, tokens, paidAt, now, locale } = input
+  const { orderNumber, buyer, lines, issued, tokens, treatments, paidAt, now, locale } = input
   const en = locale === 'en'
   const byNumber = new Map(issued.map((c) => [c.order_number, c]))
   // No payment time means the order was never charged (a service order whose
@@ -103,6 +107,7 @@ export function thankYouCards(input: {
           ? `We are preparing ${card.recipient_name}'s gift card.`
           : `Estamos preparando la gift card para ${card.recipient_name}.`
         : thankYouSentence(card, locale)
+    const held = row?.gift_card_id ? treatments?.get(row.gift_card_id) : undefined
     return {
       key: row?.id ?? `line-${n + 1}`,
       position: positionInPurchase(n, lines.length),
@@ -112,6 +117,7 @@ export function thankYouCards(input: {
       token,
       selfDelivery,
       waitingNote: token ? null : waitingNote,
+      ...(held ? { treatments: held } : {}),
     }
   })
 

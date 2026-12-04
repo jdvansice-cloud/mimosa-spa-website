@@ -10,6 +10,7 @@ import { isPaidStatus, giftForwardUrl } from '@/lib/giftshop/thankYou'
 import { PREPARING_WINDOW_MS, thankYouCards, type IssuedCard } from '@/lib/giftshop/thankYouCards'
 import { positionLabel } from '@/lib/giftshop/cardNumbering'
 import { usd, usdWhole } from '@/lib/money'
+import { formatTreatmentNames } from '@/lib/giftcards/treatments'
 
 export const dynamic = 'force-dynamic'
 export const metadata = { robots: { index: false, follow: false } }
@@ -54,6 +55,7 @@ export default async function CheckoutGraciasPage({
 
   let children: IssuedCard[] = []
   const tokens = new Map<string, string>()
+  const treatments = new Map<string, string>()
   // The page reloads itself while cards are being issued, so it reads the
   // database many times over. A read that fails must not leave what it shows
   // then (an unconfirmed payment, no cards) standing: it asks again. A signed
@@ -93,10 +95,14 @@ export default async function CheckoutGraciasPage({
       if (cardIds.length > 0) {
         const { data: cards, error: cardsError } = await supabase
           .from('gift_cards')
-          .select('id, view_token, serial')
+          .select('id, view_token, serial, gift_treatment_names')
           .in('id', cardIds)
         if (cardsError) readFailed = true
-        for (const c of cards ?? []) if (c.view_token) tokens.set(c.id, c.view_token)
+        for (const c of cards ?? []) {
+          if (c.view_token) tokens.set(c.id, c.view_token)
+          const held = formatTreatmentNames(c.gift_treatment_names)
+          if (held) treatments.set(c.id, held)
+        }
       }
     }
   }
@@ -115,6 +121,7 @@ export default async function CheckoutGraciasPage({
     lines: giftCards,
     issued: children,
     tokens,
+    treatments,
     paidAt: order?.captured_at ?? null,
     now: new Date(),
     locale: loc,
@@ -254,6 +261,9 @@ export default async function CheckoutGraciasPage({
                           <span className="text-gold-700">{positionLabel(card.position, loc)}</span>
                           {card.name ? ` · ${card.name}` : ''}
                         </p>
+                      )}
+                      {card.treatments && (
+                        <p className="text-xs text-warm-gray mb-1 break-words">{card.treatments}</p>
                       )}
                       <p className="text-sm text-dark mb-3 break-words">{card.sentence}</p>
                       {card.token && giftUrl ? (

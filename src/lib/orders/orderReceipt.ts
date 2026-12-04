@@ -18,6 +18,7 @@ import { discountLine, giftForwardUrl, isSelfDelivery, longDateLabel } from '@/l
 import { positionInPurchase } from '@/lib/giftshop/cardNumbering'
 import { SITE_URL } from '@/lib/nav'
 import { usd, usdWhole } from '@/lib/money'
+import { formatTreatmentNames } from '@/lib/giftcards/treatments'
 
 type Locale = 'es' | 'en'
 
@@ -53,6 +54,8 @@ export interface ReceiptChild {
   base_amount_cents: number
   itbms_cents: number | null
   face_value_cents?: number | null
+  /** A treatment card: its treatments, a quantity as repetition. */
+  treatment_names?: string[] | null
   gift_card_id: string | null
 }
 
@@ -87,6 +90,7 @@ function cardLine(
   fallbackName: string
 ): ReceiptCardLine {
   const giftUrl = card?.view_token ? `${siteUrl}/gift/${card.view_token}` : null
+  const treatments = formatTreatmentNames(child.treatment_names)
   return {
     kind: 'gift_card',
     name: child.item_name || fallbackName,
@@ -99,6 +103,12 @@ function cardLine(
       itbmsCents: child.itbms_cents ?? 0,
       locale,
     }),
+    ...(treatments
+      ? {
+          treatments,
+          taxLine: `Subtotal ${moneyLabel(child.base_amount_cents)} · ITBMS (7%) ${moneyLabel(child.itbms_cents ?? 0)}`,
+        }
+      : {}),
     deliveryLine: deliveryLine(child, locale, now),
     serial: card?.serial ?? null,
     giftUrl,
@@ -258,6 +268,12 @@ export function noticeCardLabel(name: string | null | undefined, valueCents: num
   return label.split(/\s+/).includes(value) ? label : `${label} (vale ${value})`
 }
 
+/** One card of the staff notice, as plain text; the caller escapes it. */
+export function noticeCardLine(child: ReceiptChild, card: ReceiptCard | undefined): string {
+  const treatments = formatTreatmentNames(child.treatment_names)
+  return `${noticeCardLabel(child.item_name, child.face_value_cents ?? child.total_cents)} → ${child.recipient_name} (${card?.serial ?? 's/n'})${treatments ? `: ${treatments}` : ''}`
+}
+
 export type OrderReceiptOutcome =
   | { sent: true }
   | { sent: false; reason: 'no_gift_cards' | 'not_ready' | 'already_sent' | 'email_off' | 'no_buyer_email' | 'send_failed' }
@@ -339,7 +355,7 @@ export async function sendOrderReceipt(
   const settings = await getShopSettings()
   if (settings.notify_email) {
     const list = children
-      .map(c => esc(`${noticeCardLabel(c.item_name, c.face_value_cents ?? c.total_cents)} → ${c.recipient_name} (${cards.get(c.gift_card_id ?? '')?.serial ?? 's/n'})`))
+      .map(c => esc(noticeCardLine(c, cards.get(c.gift_card_id ?? ''))))
       .join('<br/>')
     await sendEmail({
       to: settings.notify_email,
