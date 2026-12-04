@@ -233,6 +233,7 @@
     "whatsappNow": "Message us on WhatsApp now"
   },
   "giftShop": {
+    "noCodeOnTreatments": "Discount codes do not apply to treatment gift cards.",
     "youPay": "You pay",
     "value": "Value",
     "buys": "Buy",

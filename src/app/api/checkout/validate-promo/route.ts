@@ -24,6 +24,8 @@ export async function POST(request: NextRequest) {
       sessionTypeId?: number
       /** Gift cards: what the card is worth, when that is more than its price. */
       faceValueCents?: number
+      /** Gift cards: a treatment card, which takes no discount code. */
+      treatments?: boolean
     }>
   }
   try {
@@ -49,6 +51,7 @@ export async function POST(request: NextRequest) {
     ...(i.itemType === 'gift_card' && Number(i.faceValueCents) > 0
       ? { gcFaceValueCents: Math.round(Number(i.faceValueCents)) }
       : {}),
+    ...(i.itemType === 'gift_card' && i.treatments === true ? { gcKind: 'treatments' as const } : {}),
   }))
 
   const result = await validatePromoCode(ordersAdminClient(), {

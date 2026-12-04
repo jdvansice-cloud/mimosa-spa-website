@@ -1,6 +1,6 @@
 import { describe, it, expect } from 'vitest'
 import type { SupabaseClient } from '@supabase/supabase-js'
-import { validatePromoCode, isBonusGiftCard } from './promo'
+import { validatePromoCode, isBonusGiftCard, takesNoDiscountCode } from './promo'
 import type { OrderItemInput, PromoCode } from './types'
 
 const promoOf = (over: Partial<PromoCode>): PromoCode => ({
@@ -100,5 +100,27 @@ describe('validatePromoCode: unchanged rules', () => {
   })
   it('an unknown code is rejected', async () => {
     expect(await validatePromoCode(db(null), { code: 'NOPE', items: [regular] })).toEqual({ ok: false, rejection: 'not_found' })
+  })
+})
+
+const treatments: OrderItemInput = { ...card(23005, 23005), nameEs: 'Gift Card de tratamientos', taxRateCode: '01', gcKind: 'treatments' }
+
+describe('validatePromoCode: treatment gift cards take no discount code', () => {
+  it('takes nothing off a treatment card, whatever the code covers', async () => {
+    for (const scope of ['gift_cards', 'all'] as const) {
+      const r = await validatePromoCode(db(promoOf({ scope })), { code: 'TEST10', items: [regular, treatments] })
+      expect(r.ok).toBe(true)
+      expect(r.discountByLineCents).toEqual([1000, 0])
+    }
+  })
+  it('rejects a code when a treatment card is all the bag holds', async () => {
+    const r = await validatePromoCode(db(promoOf({ scope: 'gift_cards' })), { code: 'TEST10', items: [treatments] })
+    expect(r).toEqual({ ok: false, rejection: 'no_eligible_items' })
+  })
+  it('tells a treatment card from an experience, which also costs what it is worth', () => {
+    expect(takesNoDiscountCode(treatments)).toBe(true)
+    expect(takesNoDiscountCode(privilege)).toBe(true)
+    expect(takesNoDiscountCode(experience)).toBe(false)
+    expect(takesNoDiscountCode(regular)).toBe(false)
   })
 })

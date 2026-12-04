@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useMemo, useState } from 'react'
 import Link from 'next/link'
+import { useTranslations } from 'next-intl'
 import { Calendar, Gift, Loader2, ShoppingBag, Tag, X } from 'lucide-react'
 import { bagDisplayTotals, useBagStore } from '@/lib/bag/store'
 import { bagGiftCardsToCheckout } from '@/lib/bag/checkoutPayload'
@@ -33,6 +34,7 @@ interface AppliedGc {
  */
 export function CheckoutClient({ locale }: { locale: string }) {
   const en = locale === 'en'
+  const tShop = useTranslations('giftShop')
   const { session, giftCards, clearBag, clearSession } = useBagStore()
   const [mounted, setMounted] = useState(false)
   const [config, setConfig] = useState<CheckoutConfig | null>(null)
@@ -220,15 +222,19 @@ export function CheckoutClient({ locale }: { locale: string }) {
         itemType: 'gift_card' as const,
         unitPriceCents: g.amountCents,
         ...(g.faceValueCents ? { faceValueCents: g.faceValueCents } : {}),
+        ...(g.selection ? { treatments: true } : {}),
       })),
     ],
     [session, giftCards]
   )
 
-  // Privilege and seasonal cards are worth more than they cost and take no
-  // discount code. A bag holding nothing else has no use for the code field.
+  // Privilege and seasonal cards are worth more than they cost, and a treatment
+  // card is worth exactly what is paid: neither takes a discount code. A bag
+  // holding nothing else has no use for the code field.
+  const holdsTreatmentCard = giftCards.some(g => g.selection)
   const codesCanApply =
-    hasServices || giftCards.some(g => !(g.faceValueCents && g.faceValueCents > g.amountCents))
+    hasServices ||
+    giftCards.some(g => !g.selection && !(g.faceValueCents && g.faceValueCents > g.amountCents))
 
   const applyPromo = useCallback(async () => {
     const code = promoInput.trim()
@@ -593,6 +599,9 @@ export function CheckoutClient({ locale }: { locale: string }) {
             </div>
           )}
         </section>
+        )}
+        {holdsTreatmentCard && (
+          <p className="px-2 text-xs text-gray-500">{tShop('noCodeOnTreatments')}</p>
         )}
       </div>
 

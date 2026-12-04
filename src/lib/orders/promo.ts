@@ -23,10 +23,20 @@ export function isBonusGiftCard(item: OrderItemInput): boolean {
   )
 }
 
+/**
+ * A card that no discount code may touch: a bonus card (its extra value is
+ * the offer) or a treatment card. Mindbody sets a treatment card's value from
+ * the amount paid, so a code would issue a card worth less than the treatments
+ * it stands for.
+ */
+export function takesNoDiscountCode(item: OrderItemInput): boolean {
+  return isBonusGiftCard(item) || (item.itemType === 'gift_card' && item.gcKind === 'treatments')
+}
+
 function eligibleIndexes(promo: PromoCode, items: OrderItemInput[]): number[] {
   return items
     .map((item, i) => {
-      if (isBonusGiftCard(item)) return -1
+      if (takesNoDiscountCode(item)) return -1
       if (promo.scope === 'all') return i
       if (promo.scope === 'services') return item.itemType === 'service' ? i : -1
       if (promo.scope === 'gift_cards') return item.itemType === 'gift_card' ? i : -1

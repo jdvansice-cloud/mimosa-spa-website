@@ -226,6 +226,32 @@ describe('POST /api/checkout and a treatment gift card', () => {
     expect(state.cardAsks).toEqual([])
     expect(state.tables.orders).toEqual([])
   })
+  // A code for gift cards lowers the catalogue card and leaves the treatment card at its full total.
+  it('takes a code off a catalogue card in the same purchase but not off the treatment card', async () => {
+    state.tables.gc_catalog_items = [{ id: 'c1', kind: 'monetary', name_es: 'Gift Card $100', name_en: 'Gift Card $100',
+      amount_cents: 10000, is_active: true, default_design_slug: 'general' }]
+    state.tables.promo_codes = [{ id: 'pc1', code: 'REGALO10', kind: 'percent', value: 10, scope: 'gift_cards', program_ids: [],
+      min_subtotal_cents: 0, starts_at: null, ends_at: null, max_uses: null, max_uses_per_customer: null, is_active: true }]
+    state.tables.promo_redemptions = []
+    const res = await POST(new NextRequest('https://mimosa.example/api/checkout', {
+      method: 'POST',
+      headers: { 'x-forwarded-for': `203.0.113.${++caller}` },
+      body: JSON.stringify({
+        giftCards: [
+          { catalogItemId: 'c1', recipientName: 'Eva', recipientEmail: 'eva@example.com', deliveryMethod: 'email' },
+          { selection: { treatments: [{ id: 101, qty: 2 }, { id: 201, qty: 1 }] }, expectedTotalCents: 23005,
+            recipientName: 'Luis', recipientEmail: 'luis@example.com', deliveryMethod: 'email' },
+        ],
+        promoCode: 'REGALO10',
+        buyerName: 'Ana Pérez', buyerEmail: 'ana@example.com',
+      }),
+    }))
+    expect(res.status).toBe(200)
+    const lines = state.tables.order_items
+    expect(lines.find(l => l.gc_catalog_item_id === 'c1')).toMatchObject({ total_cents: 9000 })
+    expect(lines.find(l => l.gc_catalog_item_id !== 'c1')).toMatchObject({ unit_price_cents: 23005, total_cents: 23005 })
+    expect(state.cardAsks).toEqual([9000 + 23005])
+  })
   // The new order_items columns come from a migration not yet run on the shared database.
   it('sells a catalogue card exactly as before: no treatment reads, no new columns', async () => {
     state.tables.gc_catalog_items = [{ id: 'c1', kind: 'monetary', name_es: 'Gift Card $50', name_en: 'Gift Card $50',
