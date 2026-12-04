@@ -206,9 +206,9 @@ export async function GET(request: NextRequest) {
         outcome = await runPaidOrderPipeline(order.id, origin, { stopOnceCharged: true })
       } catch (e) {
         // The run stopped somewhere between here and an order marked as
-        // charged: on a read the database did not answer, or on a booking it
-        // could write nowhere (it throws for those, and the second it raises
-        // itself). The payment is verified and on record, and the order is
+        // charged: on a read the database did not answer, or on a booking or
+        // a charge it could write nowhere (it throws for those, and raises the
+        // last two itself). The payment is verified and on record, and the order is
         // one the orders cron runs again. The thank-you page shows what is
         // true of it when it is opened: "we are confirming your payment" until
         // it is charged, the order after that.

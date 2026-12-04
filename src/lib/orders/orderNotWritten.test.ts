@@ -128,7 +128,12 @@ const THANK_YOU_PAGE = /\/es\/checkout\/gracias\?o=MO-0004AB/
 // Which write is which. A buyer back from paying for a treatment: the callback
 // claims the order and records the payment, then the run books and captures.
 const CALLBACK = {
-  orders: { BOOKED: 2 },
+  orders: { BOOKED: 2, CHARGED: 3 },
+  order_payments: { CHARGED: 3 },
+}
+// A run of an order whose card was authorized, with nothing done yet.
+const RUN = {
+  order_payments: { CHARGED: 1 },
 }
 
 let errors: ReturnType<typeof vi.spyOn>
@@ -235,6 +240,61 @@ describe('a treatment that was booked, when neither the line nor the order could
     await bookedAndNotWritten()
 
     expect(logged()).toMatch(/ALARM: .*MO-0004AB.*501/)
+  })
+})
+
+describe('a treatment whose hold was captured, when neither its card row nor the order could be marked as charged', () => {
+  const chargedAndNotWritten = async () => {
+    treatmentBeingPaid()
+    lost('order_payments', CALLBACK.order_payments.CHARGED)
+    lost('orders', CALLBACK.orders.CHARGED)
+    const answer = await comeBack()
+    await afterTheResponse()
+    return answer
+  }
+
+  // The callback runs the order again as soon as it has answered. Nothing says
+  // the hold was captured, so that run captured it again: Tilopay refused, and
+  // an order charged a second earlier said "capture failed".
+  it('is not captured a second time in the same request', async () => {
+    await chargedAndNotWritten()
+
+    expect(asked('tilopay:capture')).toBe(1)
+    expect(order().failure_code).toBeNull()
+    expect(cardPayment().status).toBe('authorized')
+  })
+
+  it('raises an alarm that says the card was charged', async () => {
+    const answer = await chargedAndNotWritten()
+
+    expect(logged()).toMatch(/ALARM: .*MO-0004AB.*charged/)
+    expect(sentTo(answer)).toMatch(THANK_YOU_PAGE)
+  })
+})
+
+// One record of the charge is enough for the next run: the card row, or the
+// order's own date.
+describe('a treatment whose hold was captured, when one of the two records of the charge was lost', () => {
+  it('is not captured again when only its card row was not marked', async () => {
+    authorizedTreatment()
+    lost('order_payments', RUN.order_payments.CHARGED)
+
+    expect(await run()).toEqual({ ok: true })
+
+    expect(asked('tilopay:capture')).toBe(1)
+    expect(order()).toMatchObject({ status: 'fulfilled', mindbody_sale_id: 9001 })
+  })
+
+  it('is not captured again when only the order was not marked', async () => {
+    treatmentBeingPaid()
+    lost('orders', CALLBACK.orders.CHARGED)
+
+    await comeBack()
+    await afterTheResponse()
+
+    expect(asked('tilopay:capture')).toBe(1)
+    expect(order()).toMatchObject({ status: 'fulfilled', mindbody_sale_id: 9001 })
+    expect(order().captured_at).toBeTruthy()
   })
 })
 

@@ -306,6 +306,8 @@ export async function runPaidOrderPipeline(
   // into a "capture failed" one, so the row is put right instead.
   const alreadyCharged = rowNotCaptured && !!loaded.order.captured_at
   const needsCapture = rowNotCaptured && !alreadyCharged
+  // Whether the card row took an approved capture made by this run.
+  let cardRowMarked = true
   if (tp && alreadyCharged) {
     await supabase.from('order_payments')
       .update({ status: 'captured', updated_at: nowIso() }).eq('id', tp.id)
@@ -350,11 +352,28 @@ export async function runPaidOrderPipeline(
       // capture or cancel the appointment). Do NOT auto-cancel a real slot.
       return ended({ ok: false, reason: 'capture_failed' })
     }
-    await supabase.from('order_payments')
+    const { error: rowError } = await supabase.from('order_payments')
       .update({ status: 'captured', updated_at: nowIso() }).eq('id', tp.id)
+    cardRowMarked = !rowError
   }
   if (!loaded.order.captured_at) {
-    await setOrder(supabase, orderId, { status: 'captured', captured_at: nowIso(), failure_code: null, failure_detail: null })
+    const marked = await setOrder(supabase, orderId, { status: 'captured', captured_at: nowIso(), failure_code: null, failure_detail: null })
+    // A charge is written in two places, the card row and the order, and one
+    // is enough for the next run (see above). With neither, nothing says the
+    // hold was captured: the next run asks for the capture again, Tilopay
+    // refuses a hold it has already captured, and a charged order then says
+    // "capture failed". The callback is the nearest next run, right after its
+    // answer to the buyer, so the run stops here, and says what a person will
+    // need to know when that refusal shows up.
+    if (!marked && !cardRowMarked) {
+      console.error(
+        `ALARM: order ${orderNumber} was charged (Tilopay approved the capture) and that could not be written ` +
+        'on the order or on its card row. The next run will ask for the capture again and be refused, ' +
+        'and the order will then say "capture failed" although it is charged: ' +
+        `confirm it with "Ya está cobrado" in ${origin}/admin/pedidos.`
+      )
+      throw new Error(`order ${orderNumber} was charged and could not be marked as charged`)
+    }
   }
   if (opts.stopOnceCharged) return ended({ ok: true }, 'charged')
 
