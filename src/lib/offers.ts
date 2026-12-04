@@ -29,24 +29,40 @@ export interface MarketingOffer {
   sort_order: number
 }
 
-const getAllActiveOffers = unstable_cache(
+// The cached reader THROWS when the database did not answer. Next's data cache
+// keeps whatever a reader returns, so an empty list returned from inside it
+// would leave the offer pages without offers for the next hour. A reader that
+// throws leaves nothing in the cache: the function below answers with no offers
+// for that one call, and the next call reads again. Once a list is in the
+// cache, a later read that throws does not replace it: Next keeps handing out
+// the last good one. Supabase answers { data, error } instead of throwing,
+// hence the explicit checks.
+const readAllActiveOffers = unstable_cache(
   async (): Promise<MarketingOffer[]> => {
-    try {
-      const supabase = createClient(supabaseUrl, supabaseServiceKey)
-      const { data, error } = await supabase
-        .from('marketing_offers')
-        .select('*')
-        .eq('is_active', true)
-        .order('sort_order', { ascending: true })
-      if (error || !data) return []
-      return data as MarketingOffer[]
-    } catch {
-      return []
-    }
+    const supabase = createClient(supabaseUrl, supabaseServiceKey)
+    const { data, error } = await supabase
+      .from('marketing_offers')
+      .select('*')
+      .eq('is_active', true)
+      .order('sort_order', { ascending: true })
+    if (error) throw new Error(error.message)
+    // No active offers is an empty list, which is kept; no list at all is a failed read.
+    if (!data) throw new Error('marketing_offers answered without a list')
+    return data as MarketingOffer[]
   },
   ['marketing-offers-active'],
   { tags: [OFFERS_TAG], revalidate: 3600 }
 )
+
+/** Every active offer; none, for this call only, when the offers could not be read. */
+async function getAllActiveOffers(): Promise<MarketingOffer[]> {
+  try {
+    return await readAllActiveOffers()
+  } catch (e) {
+    console.error('marketing offers not read, none shown for this call:', e instanceof Error ? e.message : e)
+    return []
+  }
+}
 
 /** Active offers for one page ('parejas', 'club-mimosa', 'primera-visita', ...). */
 export async function getOffersForPage(page: string): Promise<MarketingOffer[]> {

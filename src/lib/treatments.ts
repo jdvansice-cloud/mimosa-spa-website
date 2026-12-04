@@ -22,27 +22,43 @@ export interface TreatmentRow {
 // Cached read of all publicly visible treatments. Source: treatment_settings,
 // which the admin flow keeps in sync with Mindbody (names/prices/durations
 // stored tax-stripped, exactly what the old client-side menu displayed).
-const getAllVisibleTreatments = unstable_cache(
+//
+// It THROWS when the database did not answer. Next's data cache keeps whatever
+// a reader returns, so an empty list returned from inside it would be the menu
+// for the next hour. A reader that throws leaves nothing in the cache: the
+// function below answers with no treatments for that one call, and the next
+// call reads again. Once a menu is in the cache, a later read that throws does
+// not replace it: Next keeps handing out the last good one. Supabase answers
+// { data, error } instead of throwing, hence the explicit checks.
+const readAllVisibleTreatments = unstable_cache(
   async (): Promise<TreatmentRow[]> => {
-    try {
-      const supabase = createClient(supabaseUrl, supabaseServiceKey)
-      const { data, error } = await supabase
-        .from('treatment_settings')
-        .select(
-          'mindbody_service_id, service_name, program_id, category, price, duration, description, show_booking_button, is_top_pick, sort_order'
-        )
-        .eq('is_visible', true)
-        .order('sort_order', { ascending: true })
-        .order('service_name', { ascending: true })
-      if (error || !data) return []
-      return data as TreatmentRow[]
-    } catch {
-      return []
-    }
+    const supabase = createClient(supabaseUrl, supabaseServiceKey)
+    const { data, error } = await supabase
+      .from('treatment_settings')
+      .select(
+        'mindbody_service_id, service_name, program_id, category, price, duration, description, show_booking_button, is_top_pick, sort_order'
+      )
+      .eq('is_visible', true)
+      .order('sort_order', { ascending: true })
+      .order('service_name', { ascending: true })
+    if (error) throw new Error(error.message)
+    // No visible treatments is an empty list, which is kept; no list at all is a failed read.
+    if (!data) throw new Error('treatment_settings answered without a list')
+    return data as TreatmentRow[]
   },
   ['treatments-visible'],
   { tags: [TREATMENTS_TAG], revalidate: 3600 }
 )
+
+/** Every visible treatment; none, for this call only, when the menu could not be read. */
+async function getAllVisibleTreatments(): Promise<TreatmentRow[]> {
+  try {
+    return await readAllVisibleTreatments()
+  } catch (e) {
+    console.error('treatment menu not read, none shown for this call:', e instanceof Error ? e.message : e)
+    return []
+  }
+}
 
 /** Visible treatments for the given Mindbody programs, de-duplicated by name. */
 export async function getVisibleTreatments(programIds: number[]): Promise<TreatmentRow[]> {
