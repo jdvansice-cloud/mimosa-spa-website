@@ -558,11 +558,18 @@ async function registerInMindbody(
     // (verified in sandbox), so the number printed on the card, the one the
     // front desk scans, and the one we track are all the same — instead of the
     // customer holding MO000002 while Mindbody knows it as 756806372052.
-    const { data: cardRow } = await supabase
+    const { data: cardRow, error: cardError } = await supabase
       .from('gift_cards')
       .select('serial, amount_cents')
       .eq('id', giftCardId)
       .single()
+    // Without the card there is no serial to post the sale under: Mindbody
+    // would give the card a number of its own, and the order would say it was
+    // sold. A read that was not answered is a failed attempt like any other
+    // (the catch below), posted by the cron's retry once the card can be read.
+    if (cardError || !cardRow) {
+      throw new Error(`the card could not be read for its sale: ${cardError?.message ?? 'no row'}`)
+    }
 
     const isTreatmentCard = order.item_kind === 'treatments'
     const result = await timer.step('Mindbody sale', () => purchaseGiftCard({

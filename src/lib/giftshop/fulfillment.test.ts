@@ -246,6 +246,62 @@ describe('a card already issued whose catalogue item was read and has no Mindbod
   })
 })
 
+// The serial is what the sale is posted under: it is the number printed on the
+// card and the one the front desk scans. A sale posted without it gets a number
+// of Mindbody's own, and the customer holds a card Mindbody does not know.
+describe('a card waiting for its Mindbody sale, when the card cannot be read for the sale', () => {
+  const waitingForItsSale = () => finishedOrder({ mindbody_status: 'pending', mindbody_registered_at: null })
+
+  it('is not sold without its serial: nothing is posted, and the sale is marked failed, which the cron retries', async () => {
+    seed(waitingForItsSale(), [issuedCard()])
+    world.failedReads = ['gift_cards']
+
+    await fulfillOrder('gc1')
+
+    expect(world.giftCardSaleBranches).toEqual([])
+    expect(order()).toMatchObject({ mindbody_status: 'failed', mindbody_attempts: 1, mindbody_registered_at: null })
+    expect(order().mindbody_error).toContain('the database did not answer')
+  })
+
+  it('is sold under its own serial when the cron retries it', async () => {
+    seed(waitingForItsSale(), [issuedCard()])
+    world.failedReads = ['gift_cards']
+    await fulfillOrder('gc1')
+
+    // What the cron asks for on a failed sale.
+    await fulfillOrder('gc1', undefined, { retryFailedSale: true })
+
+    expect(world.giftCardSaleBranches).toEqual([{ serial: 'MO000042', locationId: 2 }])
+    expect(order()).toMatchObject({ mindbody_status: 'registered', mindbody_attempts: 1 })
+  })
+
+  it('is failed again, with one more attempt counted, when the retry cannot read the card either', async () => {
+    seed(waitingForItsSale(), [issuedCard()])
+    world.failedReads = ['gift_cards']
+    await fulfillOrder('gc1')
+    world.failedReads = ['gift_cards']
+
+    await fulfillOrder('gc1', undefined, { retryFailedSale: true })
+
+    expect(world.giftCardSaleBranches).toEqual([])
+    expect(order()).toMatchObject({ mindbody_status: 'failed', mindbody_attempts: 2 })
+  })
+
+  // A first run reads the card twice before its emails: the look for a card
+  // already made for the order (there is none), then the read for the sale.
+  it('is still issued and mailed on a first run, with its sale left failed for the cron', async () => {
+    seed(shopOrder())
+    world.rowReadsAnswered = { gift_cards: [true, false] }
+
+    await fulfillOrder('gc1')
+
+    expect(world.tables.gift_cards).toHaveLength(1)
+    expect(world.giftCardSaleBranches).toEqual([])
+    expect(emails()).toEqual(['gift to luis@example.com', 'purchase to ana@example.com', 'purchase to ventas@mimosa.example'])
+    expect(order()).toMatchObject({ status: 'fulfilled', mindbody_status: 'failed', mindbody_attempts: 1 })
+  })
+})
+
 describe('a paid order, when the database answers the first read of the order and not the next', () => {
   // The next read is the one for the emails.
   const runWithTheOrderUnreadableForItsEmails = () => {
