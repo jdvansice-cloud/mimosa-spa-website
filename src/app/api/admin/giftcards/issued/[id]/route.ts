@@ -3,6 +3,7 @@ import { createClient, type SupabaseClient } from '@supabase/supabase-js'
 import { getGiftCardAdminContext } from '@/lib/giftcards/auth'
 import { mayDoCardAction, type CardAction } from '@/lib/giftcards/cardAccess'
 import { originLabel } from '@/lib/giftcards/cardOrigin'
+import { refundedCardOrders, type PickupOrderRow } from '@/lib/giftshop/pickupRows'
 import { PRIVILEGE_BEARER, PRIVILEGE_FORMAT, privilegeExpiresAt, privilegeValueError } from '@/lib/giftcards/privilege'
 
 const supabaseUrl = process.env.NEXT_PUBLIC_SUPABASE_URL!
@@ -143,6 +144,16 @@ export async function PATCH(
   if (!mayDoCardAction(ctx, card, 'edit')) {
     return printOptionsOnly(request, supabase, ctx, card)
   }
+  // A body of print options only, on a card to be picked up and not yet handed
+  // over, goes the same way for everyone who may edit too (the spec gives it to
+  // the pick-up spa's desk and a full admin): a synced online card is "sold",
+  // and the label is not money. Any other body is the whole edit, as before.
+  if (isPrintOnlyBody(await request.clone().json().catch(() => null))) {
+    const order = await pickupOrderOf(supabase, card.id)
+    if (order?.pickup_config_id && !order.pickup_delivered_at) {
+      return printOptionsOnly(request, supabase, ctx, card, order)
+    }
+  }
   if (card.sold_at || card.redeemed_at || card.voided_at) {
     return NextResponse.json(
       { error: 'La Gift Card ya fue vendida en Mindbody; ya no se puede editar.' },
@@ -224,11 +235,33 @@ export async function PATCH(
 
 const PRINT_KEYS = ['print_amount', 'print_message', 'print_recipient', 'print_treatments'] as const
 
+const isPrintOnlyBody = (body: unknown): boolean =>
+  !!body && typeof body === 'object' && !Array.isArray(body) &&
+  Object.keys(body).length > 0 &&
+  Object.keys(body).every(k => (PRINT_KEYS as readonly string[]).includes(k))
+
 /**
- * A desk that may not edit the card may still switch what its printed label
- * shows when the card is to be picked up at that desk's spa and has not been
- * handed over (mayDoCardAction 'print_options'). Only the four print fields:
- * a body with any other key is refused and nothing is written. An online card
+ * The card's online order (gc_orders), read with '*' because the pick-up
+ * columns may not exist yet. An order that cannot be read is "not a pick-up card".
+ */
+async function pickupOrderOf(supabase: SupabaseClient, cardId: string): Promise<PickupOrderRow | null> {
+  const { data, error } = await supabase
+    .from('gc_orders')
+    .select('*')
+    .eq('gift_card_id', cardId)
+    .limit(1)
+    .maybeSingle()
+  if (error) console.error('gc_orders read error:', error)
+  return (data as PickupOrderRow | null) ?? null
+}
+
+/**
+ * What a printed pick-up card shows (mayDoCardAction 'print_options'): open to
+ * a desk that may not edit the card when the card is to be picked up at that
+ * desk's spa and has not been handed over, and to anyone who may edit with a
+ * body of print options only. Only the four print fields: a body with any
+ * other key is refused and nothing is written. A desk is refused on a refunded
+ * purchase, as on the "Por entregar" list; a full admin is not. An online card
  * becomes "sold" as soon as its balance is synced with Mindbody, so the sold
  * card's 409 does not apply here (the label is not money); a voided card is
  * still refused.
@@ -238,19 +271,19 @@ async function printOptionsOnly(
   supabase: SupabaseClient,
   ctx: { locationConfigId: string | null },
   card: { id: string; gift_card_serial_config_id: string | null; voided_at: string | null },
+  known?: PickupOrderRow | null,
 ) {
-  // The pick-up columns may not exist yet ('*'); an order that cannot be read is "not a pick-up card".
-  const { data: order, error: orderError } = await supabase
-    .from('gc_orders')
-    .select('*')
-    .eq('gift_card_id', card.id)
-    .limit(1)
-    .maybeSingle()
-  if (orderError) console.error('gc_orders read error:', orderError)
-  const pickup = (order ?? {}) as { pickup_config_id?: string | null; pickup_delivered_at?: string | null }
-  const ref = { ...card, pickup_config_id: pickup.pickup_config_id ?? null, pickup_delivered_at: pickup.pickup_delivered_at ?? null }
+  const order = known === undefined ? await pickupOrderOf(supabase, card.id) : known
+  const ref = { ...card, pickup_config_id: order?.pickup_config_id ?? null, pickup_delivered_at: order?.pickup_delivered_at ?? null }
   if (!mayDoCardAction(ctx, ref, 'print_options')) {
     return NextResponse.json({ error: FOREIGN_CARD }, { status: 403 })
+  }
+  if (ctx.locationConfigId && order?.pickup_config_id) {
+    const refunded = await refundedCardOrders(supabase, [order])
+    if (!refunded) return NextResponse.json({ error: 'No se pudo comprobar si hubo reembolso.' }, { status: 500 })
+    if (refunded.has(order.id)) {
+      return NextResponse.json({ error: 'Con reembolso: consultar a la gerencia' }, { status: 403 })
+    }
   }
 
   let body: Record<string, unknown>

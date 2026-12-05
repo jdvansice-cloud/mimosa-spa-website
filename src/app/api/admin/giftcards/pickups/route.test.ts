@@ -197,9 +197,11 @@ describe('GET /api/admin/giftcards/pickups', () => {
   it('answers an empty list, not an error, before the migration has added the columns', async () => {
     as('cfg-cde')
     state.noPickupColumns = true
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
     const { status, body } = await list()
     expect(status).toBe(200)
     expect(body).toEqual({ rows: [], pending: 0 })
+    expect(warn).toHaveBeenCalledWith(expect.stringContaining('migration'), expect.anything())
   })
 
   it('answers 500 when the orders cannot be read', async () => {

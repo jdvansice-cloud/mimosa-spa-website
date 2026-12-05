@@ -49,7 +49,10 @@ export async function GET(request: NextRequest) {
 
   const pendingRead = await base().is('pickup_delivered_at', null).order('paid_at', { ascending: true })
   if (pendingRead.error) {
-    if (isMissingColumn(pendingRead.error)) return NextResponse.json({ rows: [], pending: 0 })
+    if (isMissingColumn(pendingRead.error)) {
+      console.warn('pick-up list: the pick-up columns are missing (migration not run yet); answering an empty list:', pendingRead.error.message)
+      return NextResponse.json({ rows: [], pending: 0 })
+    }
     console.error('pick-up list: gc_orders read error:', pendingRead.error)
     return NextResponse.json({ error: 'No se pudo leer la lista.' }, { status: 500 })
   }

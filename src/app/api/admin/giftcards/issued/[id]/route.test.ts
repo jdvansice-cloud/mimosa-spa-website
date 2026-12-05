@@ -167,7 +167,7 @@ describe('PATCH the print options of a card to be picked up at a spa', () => {
     // The online card 'web' is to be picked up at San Francisco.
     Object.assign(cardRow('web'), { print_amount: true, print_message: true, print_recipient: true, print_treatments: false })
     state.tables.gc_orders = [
-      { id: 'o1', gift_card_id: 'web', pickup_config_id: 'cfg-sf', pickup_delivered_at: null },
+      { id: 'o1', order_number: 'GC261205-ABCD', status: 'fulfilled', gift_card_id: 'web', pickup_config_id: 'cfg-sf', pickup_delivered_at: null },
     ]
   })
 
@@ -220,10 +220,40 @@ describe('PATCH the print options of a card to be picked up at a spa', () => {
     expect((await patch('web', { print_amount: false })).status).toBe(403)
   })
 
-  it('leaves a full admin exactly as before: a whole edit, refused on a sold card', async () => {
+  it('lets a full admin switch what prints on a synced pick-up card, and nothing else changes', async () => {
     as(null)
     cardRow('web').sold_at = '2026-12-05T10:05:00.000Z'
-    expect((await patch('web', { print_amount: false })).status).toBe(409)
+    expect((await patch('web', { print_amount: false })).status).toBe(200)
+    expect(cardRow('web')).toMatchObject({ print_amount: false, print_message: true, print_recipient: true, print_treatments: false, buyer_name: 'Ana', amount_cents: 5000 })
+  })
+
+  it('keeps a whole edit by a full admin of a synced card refused as before', async () => {
+    as(null)
+    cardRow('web').sold_at = '2026-12-05T10:05:00.000Z'
+    expect((await edit('web')).status).toBe(409)
+    expect(buyerOf('web')).toBe('Ana')
+  })
+
+  it('refuses the pick-up desk on a refunded purchase, and lets a full admin', async () => {
+    state.tables.gc_orders[0].order_number = 'MO-000300-G1'
+    state.tables.orders = [{ id: 'o300', order_number: 'MO-000300', status: 'refunded' }]
+    state.tables.order_payments = []
+    as('cfg-sf')
+    const res = await patch('web', { print_amount: false })
+    expect(res.status).toBe(403)
+    expect(await res.json()).toEqual({ error: 'Con reembolso: consultar a la gerencia' })
+    expect(cardRow('web').print_amount).toBe(true)
+    as(null)
+    expect((await patch('web', { print_amount: false })).status).toBe(200)
+    expect(cardRow('web').print_amount).toBe(false)
+  })
+
+  it('refuses the other spa on an online card that is not to be picked up', async () => {
+    state.tables.gc_orders[0].pickup_config_id = null
+    as('cfg-sf')
+    const res = await patch('web', { print_amount: false })
+    expect(res.status).toBe(403)
+    expect(cardRow('web').print_amount).toBe(true)
   })
 })
 

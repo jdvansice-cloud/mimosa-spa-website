@@ -39,6 +39,9 @@ export async function POST(request: NextRequest, { params }: { params: Promise<{
   } catch {
     return NextResponse.json({ error: 'Invalid JSON' }, { status: 400 })
   }
+  if (!body || typeof body !== 'object' || Array.isArray(body)) {
+    return NextResponse.json({ error: 'Invalid JSON' }, { status: 400 })
+  }
   const action = body.action as PickupAction
   if (!ACTIONS.includes(action)) return NextResponse.json({ error: 'Acción no válida' }, { status: 400 })
   if (body.deliveredTo != null && typeof body.deliveredTo !== 'string') {

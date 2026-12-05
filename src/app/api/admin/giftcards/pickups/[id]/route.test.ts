@@ -342,6 +342,18 @@ describe('POST who may', () => {
     expect((await act('nope', { action: 'ready' })).status).toBe(404)
   })
 
+  it('answers 400 to a body that is not an object', async () => {
+    as('cfg-cde')
+    for (const raw of ['null', '42', '"ready"', '[]']) {
+      const res = await POST(
+        new NextRequest('https://mimosa.example/api/admin/giftcards/pickups/g1', { method: 'POST', body: raw }),
+        { params: Promise.resolve({ id: 'g1' }) },
+      )
+      expect(res.status).toBe(400)
+    }
+    expect(row().pickup_ready_at).toBeNull()
+  })
+
   it('refuses an unknown action or a name that is not text', async () => {
     as('cfg-cde')
     expect((await act('g1', { action: 'void' })).status).toBe(400)
