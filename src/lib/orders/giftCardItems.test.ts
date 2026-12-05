@@ -290,3 +290,55 @@ describe('adminCardSummary', () => {
       .toEqual({ id: 'g2', order_number: 'MO-001234-G2', status: 'paid', mindbody_error: null, treatments: null, promotion_name: null })
   })
 })
+
+describe('a gift card picked up at a spa', () => {
+  const pickup = { pickupBranches: ['cfg-cde', 'cfg-sfc'] }
+  const card = (o: Partial<BagGiftCardInput> = {}): BagGiftCardInput => ({
+    catalogItemId: 'i1', recipientName: 'María', deliveryMethod: 'pickup', pickupConfigId: 'cfg-cde',
+    message: 'Feliz cumple', deliveryDate: '2026-12-20', recipientEmail: 'stale@x.co', recipientPhone: '50760000000', ...o })
+
+  it('keeps the name and message, takes the spa, and has no contact and no send day', () => {
+    const r = buildGiftCardLine(card(), item, { ...opts, ...pickup })
+    expect(r).toMatchObject({ ok: true, line: {
+      recipientName: 'María', message: 'Feliz cumple', deliveryMethod: 'pickup', pickupConfigId: 'cfg-cde',
+      recipientEmail: null, recipientPhone: null, deliveryEmail: false, deliveryWhatsapp: false, deliveryDate: null } })
+  })
+  it('is refused when the spa does not offer pick-up, or none does', () => {
+    const refused = { ok: false, error: 'Elige el spa donde se recoge la tarjeta' }
+    expect(buildGiftCardLine(card({ pickupConfigId: 'cfg-otra' }), item, { ...opts, ...pickup })).toEqual(refused)
+    expect(buildGiftCardLine(card(), item, opts)).toEqual(refused)
+    expect(buildGiftCardLine(card(), item, { ...opts, pickupBranches: [] })).toEqual(refused)
+  })
+  it('works for a treatment card too', () => {
+    const r = buildTreatmentCardLine(
+      { ...card(), catalogItemId: undefined, selection: { treatments: [{ id: 101, qty: 2 }, { id: 201, qty: 1 }] }, expectedTotalCents: 23005 },
+      options, { todayIso: '2026-12-03', ...pickup })
+    expect(r).toMatchObject({ ok: true, line: { kind: 'treatments', deliveryMethod: 'pickup', pickupConfigId: 'cfg-cde', recipientEmail: null, deliveryDate: null } })
+  })
+  it('every other card has no spa', () => {
+    const r = buildGiftCardLine({ catalogItemId: 'i1', recipientName: 'A', recipientEmail: 'a@b.co', deliveryMethod: 'email', pickupConfigId: 'cfg-cde' }, item, { ...opts, ...pickup })
+    expect(r.ok && r.line.pickupConfigId).toBe(null)
+  })
+  it('writes the spa on the order line only for a pick-up card (the column comes from a hand-run migration)', () => {
+    expect(giftCardItemExtras({ gcDeliveryMethod: 'pickup', gcPickupConfigId: 'cfg-cde' }))
+      .toEqual({ gc_delivery_method: 'pickup', gc_pickup_config_id: 'cfg-cde' })
+    expect(giftCardItemExtras({ gcDeliveryMethod: 'email' })).not.toHaveProperty('gc_pickup_config_id')
+  })
+  it('writes the spa on the card row only for a pick-up card, with no send day and no contact', () => {
+    const base = {
+      orderNumber: 'MO-001234', index: 0,
+      order: { buyer_name: 'Juan', buyer_email: 'juan@x.co', buyer_phone: null, locale: 'es', location_id: 2, hasServices: false },
+      item: { gc_catalog_item_id: 'i1', name_es: 'Gift Card $50', total_cents: 5000, tax_cents: 0, gc_recipient_name: 'María',
+        gc_recipient_email: null, gc_recipient_phone: null, gc_delivery_method: 'pickup', gc_message: 'Hola',
+        gc_delivery_date: null, gc_design_slug: 'general', gc_pickup_config_id: 'cfg-cde' },
+      catalog: { kind: 'monetary' as const }, payment: { tilopay_tpt: null, tilopay_method: null }, nowIso: '2026-12-05T15:00:00.000Z',
+    }
+    expect(giftCardChildRow(base)).toMatchObject({
+      pickup_config_id: 'cfg-cde', recipient_name: 'María', gift_message: 'Hola', recipient_email: null, recipient_phone: null,
+      delivery_email: false, delivery_whatsapp: false, scheduled_send_at: null, mindbody_location_id: null })
+    const email = giftCardChildRow({ ...base, item: { ...base.item, gc_delivery_method: 'email', gc_recipient_email: 'm@x.co', gc_pickup_config_id: null } })
+    expect(email).not.toHaveProperty('pickup_config_id')
+    const legacy = giftCardChildRow({ ...base, item: { ...base.item, gc_delivery_method: null, gc_pickup_config_id: undefined } })
+    expect(legacy).not.toHaveProperty('pickup_config_id')
+  })
+})

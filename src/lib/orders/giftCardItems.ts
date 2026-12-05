@@ -5,7 +5,7 @@
 //    prices its selection from the server's own lists (used by POST /api/checkout).
 //  - giftCardChildRow: maps a paid order_items gift-card row + its parent
 //    order into a gc_orders insert (used by the orders pipeline hand-off).
-import { lineDelivery, resolveDelivery } from '@/lib/giftshop/delivery'
+import { lineDelivery, resolveDelivery, type DeliveryMethod } from '@/lib/giftshop/delivery'
 import { itbmsCentsFor } from '@/lib/giftshop/data'
 import { formatTreatmentNames } from '@/lib/giftcards/treatments'
 import {
@@ -23,7 +23,9 @@ export interface BagGiftCardInput {
   recipientEmail?: string
   recipientPhone?: string
   /** undefined = legacy email rule in resolveDelivery */
-  deliveryMethod?: 'email' | 'whatsapp' | 'self'
+  deliveryMethod?: DeliveryMethod
+  /** A 'pickup' card: the spa (gift_card_serial_config id) chosen in the bag. Checked again here, never trusted. */
+  pickupConfigId?: string
   message?: string
   /** YYYY-MM-DD */
   deliveryDate?: string
@@ -60,9 +62,11 @@ export interface GiftCardLine {
   recipientName: string
   recipientEmail: string | null
   recipientPhone: string | null
-  deliveryMethod: 'email' | 'whatsapp' | 'self'
+  deliveryMethod: DeliveryMethod
   deliveryEmail: boolean
   deliveryWhatsapp: boolean
+  /** The spa where a 'pickup' card is collected; null for every other card. */
+  pickupConfigId: string | null
   message: string | null
   deliveryDate: string | null
   designSlug: string
@@ -93,16 +97,18 @@ export const TREATMENT_CARD_INVALID = 'Este regalo no es válido. Vuelve a armar
 export const TREATMENT_CARD_NO_WHATSAPP = 'Las gift cards de tratamientos se entregan por correo o a ti.'
 
 type Recipient = Pick<GiftCardLine,
-  'recipientName' | 'recipientEmail' | 'recipientPhone' | 'deliveryMethod' | 'deliveryEmail' | 'deliveryWhatsapp' | 'message' | 'deliveryDate'>
+  'recipientName' | 'recipientEmail' | 'recipientPhone' | 'deliveryMethod' | 'deliveryEmail' | 'deliveryWhatsapp' | 'pickupConfigId' | 'message' | 'deliveryDate'>
 
 /**
  * Who receives a gift card, how and when: the same rules for every kind of
  * card, in one place so the builders cannot drift apart. `whatsappRefusal` is
  * the answer when the card would go by WhatsApp and must not (null = allowed).
+ * `pickupBranches` are the spas that offer pick-up today (read by the caller);
+ * none means a pick-up card is refused.
  */
 function checkRecipient(
   input: BagGiftCardInput,
-  opts: { whatsappRefusal: string | null; todayIso: string }
+  opts: { whatsappRefusal: string | null; todayIso: string; pickupBranches?: readonly string[] }
 ): { ok: true; recipient: Recipient } | { ok: false; error: string } {
   const recipientName = trimmed(input.recipientName)
   if (recipientName.length < 1 || recipientName.length > 120) {
@@ -113,10 +119,9 @@ function checkRecipient(
     deliveryMethod: input.deliveryMethod,
     recipientEmail: input.recipientEmail,
     recipientPhone: input.recipientPhone,
-  })
+    pickupConfigId: input.pickupConfigId,
+  }, { pickupBranches: opts.pickupBranches ?? [] })
   if (!delivery.ok) return { ok: false, error: delivery.error }
-  // Pick-up is not wired through the bag yet (no spa list is passed, so resolveDelivery refuses it first).
-  if (delivery.method === 'pickup') return { ok: false, error: 'Método de entrega inválido' }
 
   if (delivery.method === 'whatsapp' && opts.whatsappRefusal) {
     return { ok: false, error: opts.whatsappRefusal }
@@ -146,6 +151,7 @@ function checkRecipient(
       deliveryMethod: delivery.method,
       deliveryEmail: delivery.deliveryEmail,
       deliveryWhatsapp: delivery.deliveryWhatsapp,
+      pickupConfigId: delivery.pickupConfigId,
       message: message || null,
       deliveryDate,
     },
@@ -155,13 +161,14 @@ function checkRecipient(
 export function buildGiftCardLine(
   input: BagGiftCardInput,
   item: CatalogItemLite | undefined,
-  opts: { whatsappEnabled: boolean; todayIso: string /* YYYY-MM-DD, Panama */ }
+  opts: { whatsappEnabled: boolean; todayIso: string /* YYYY-MM-DD, Panama */; pickupBranches?: readonly string[] }
 ): GiftCardLineResult {
   if (!item || !item.is_active) return { ok: false, error: 'Gift card no disponible' }
 
   const checked = checkRecipient(input, {
     whatsappRefusal: opts.whatsappEnabled ? null : 'La entrega por WhatsApp no está disponible todavía.',
     todayIso: opts.todayIso,
+    pickupBranches: opts.pickupBranches,
   })
   if (!checked.ok) return checked
 
@@ -215,14 +222,16 @@ function isSelectionShape(v: unknown): v is TreatmentSelection {
 export function buildTreatmentCardLine(
   input: BagGiftCardInput,
   options: TreatmentCardOptions,
-  opts: { todayIso: string /* YYYY-MM-DD, Panama */ }
+  opts: { todayIso: string /* YYYY-MM-DD, Panama */; pickupBranches?: readonly string[] }
 ): GiftCardLineResult {
   if (!isSelectionShape(input.selection)) return { ok: false, error: TREATMENT_CARD_INVALID }
   // Answered before anything else: no other answer would help a buyer who chose WhatsApp.
   if (input.deliveryMethod === 'whatsapp') return { ok: false, error: TREATMENT_CARD_NO_WHATSAPP }
 
   // The refusal again covers an old bag with no method and only a phone, which resolves to WhatsApp.
-  const checked = checkRecipient(input, { whatsappRefusal: TREATMENT_CARD_NO_WHATSAPP, todayIso: opts.todayIso })
+  const checked = checkRecipient(input, {
+    whatsappRefusal: TREATMENT_CARD_NO_WHATSAPP, todayIso: opts.todayIso, pickupBranches: opts.pickupBranches,
+  })
   if (!checked.ok) return checked
 
   const priced = priceTreatmentCard(input.selection, options)
@@ -262,6 +271,7 @@ export function giftCardItemExtras(l: {
   gcTreatmentNames?: string[]
   gcPromotionId?: string
   gcPromotionName?: string
+  gcPickupConfigId?: string
 }): Record<string, unknown> {
   const extras: Record<string, unknown> = {}
   if (l.gcDeliveryMethod) extras.gc_delivery_method = l.gcDeliveryMethod
@@ -272,6 +282,8 @@ export function giftCardItemExtras(l: {
   if (l.gcTreatmentNames && l.gcTreatmentNames.length > 0) extras.gc_treatment_names = l.gcTreatmentNames
   if (l.gcPromotionId) extras.gc_promotion_id = l.gcPromotionId
   if (l.gcPromotionName) extras.gc_promotion_name = l.gcPromotionName
+  // Only a pick-up card names its spa: until the pick-up migration is run, every other card inserts what it always did.
+  if (l.gcPickupConfigId) extras.gc_pickup_config_id = l.gcPickupConfigId
   return extras
 }
 
@@ -325,6 +337,8 @@ export function giftCardChildRow(args: {
     gc_treatment_names?: string[] | null
     gc_promotion_id?: string | null
     gc_promotion_name?: string | null
+    // Set only on a pick-up card (migration of the pick-up feature).
+    gc_pickup_config_id?: string | null
   }
   catalog: { kind: 'monetary' | 'experience' } | undefined
   payment: { tilopay_tpt: string | null; tilopay_method: string | null }
@@ -370,6 +384,8 @@ export function giftCardChildRow(args: {
     if (item.gc_promotion_id) row.promotion_id = item.gc_promotion_id
     if (item.gc_promotion_name) row.promotion_name = item.gc_promotion_name
   }
+  // Only a pick-up card names its spa, for the same reason: the column comes from a hand-run migration.
+  if (item.gc_delivery_method === 'pickup' && item.gc_pickup_config_id) row.pickup_config_id = item.gc_pickup_config_id
   return row
 }
 

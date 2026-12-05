@@ -58,6 +58,8 @@ export interface BagGiftCard {
   recipientPhone?: string
   /** How the card reaches the recipient (v1 items are migrated to email/self). */
   deliveryMethod: DeliveryMethod
+  /** The spa (gift_card_serial_config id) where a 'pickup' card is collected. The server checks it again. */
+  gcPickupConfigId?: string
   /** Card design chosen on the personalize step. */
   designSlug?: string
   message?: string

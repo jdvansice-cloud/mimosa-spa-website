@@ -16,6 +16,7 @@ import {
 } from '@/lib/orders/giftCardItems'
 import { loadTreatmentCardOptions, panamaToday, readTreatmentsCardId } from '@/lib/giftshop/treatmentOptions'
 import type { TreatmentCardOptions } from '@/lib/giftshop/treatmentCard'
+import { pickupBranches } from '@/lib/giftshop/pickupBranches'
 
 /**
  * POST /api/checkout — create a unified order (services + gift cards) and
@@ -57,6 +58,7 @@ function giftCardLineItem(line: GiftCardLine): OrderItemInput {
     gcDeliveryDate: line.deliveryDate ?? undefined,
     gcDesignSlug: line.designSlug,
     gcFaceValueCents: line.faceValueCents,
+    gcPickupConfigId: line.pickupConfigId ?? undefined,
   }
 }
 
@@ -215,6 +217,12 @@ export async function POST(request: NextRequest) {
     let treatmentOptions: TreatmentCardOptions | null = null
     // Panama's date, so a promotion bought on its last evening there still counts.
     const treatmentToday = panamaToday()
+    // The spas that offer pick-up, read again here (the bag's choice is not
+    // trusted) and only when a card asks for pick-up: a bag without one reads
+    // exactly what it did before pick-up existed. None = every pick-up refused.
+    const pickupIds = giftCards.some(g => g.deliveryMethod === 'pickup')
+      ? (await pickupBranches(supabase)).map(b => b.id)
+      : []
     for (const g of giftCards) {
       const designSlug = typeof g.designSlug === 'string' && /^[a-z0-9-]{1,40}$/.test(g.designSlug)
         ? g.designSlug : undefined
@@ -235,7 +243,7 @@ export async function POST(request: NextRequest) {
             return NextResponse.json({ error: 'Gift card no disponible' }, { status: 409 })
           }
         }
-        const built = buildTreatmentCardLine({ ...g, designSlug }, treatmentOptions, { todayIso: treatmentToday })
+        const built = buildTreatmentCardLine({ ...g, designSlug }, treatmentOptions, { todayIso: treatmentToday, pickupBranches: pickupIds })
         if (!built.ok) {
           const stale = built.error === TREATMENT_CARD_UNAVAILABLE || built.error === TREATMENT_CARD_PRICE_CHANGED
           return NextResponse.json({ error: built.error }, { status: stale ? 409 : 400 })
@@ -254,7 +262,7 @@ export async function POST(request: NextRequest) {
       const built = buildGiftCardLine(
         { ...g, designSlug },
         g.catalogItemId === undefined ? undefined : catalogById.get(g.catalogItemId),
-        { whatsappEnabled: gcSettings?.whatsapp_delivery_enabled === true, todayIso }
+        { whatsappEnabled: gcSettings?.whatsapp_delivery_enabled === true, todayIso, pickupBranches: pickupIds }
       )
       if (!built.ok) {
         return NextResponse.json(

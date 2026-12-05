@@ -103,6 +103,8 @@ export interface OrderItemRow {
   gc_treatment_names?: string[] | null
   gc_promotion_id?: string | null
   gc_promotion_name?: string | null
+  // A pick-up card's spa (pick-up migration).
+  gc_pickup_config_id?: string | null
   sort_order: number
 }
 
@@ -862,6 +864,7 @@ async function handoffGiftCardItems(
           gc_treatment_names: item.gc_treatment_names ?? null,
           gc_promotion_id: item.gc_promotion_id ?? null,
           gc_promotion_name: item.gc_promotion_name ?? null,
+          gc_pickup_config_id: item.gc_pickup_config_id ?? null,
         },
         catalog: cat ? { kind: cat.kind } : undefined,
         payment: { tilopay_tpt: tp?.tilopay_tpt ?? null, tilopay_method: tp?.tilopay_method ?? null },

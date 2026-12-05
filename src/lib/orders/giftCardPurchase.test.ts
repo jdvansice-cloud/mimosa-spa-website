@@ -175,6 +175,56 @@ describe('a purchase of two gift cards', () => {
   })
 })
 
+describe('a purchase of a card picked up at a spa and a card sent by email', () => {
+  /** Two $100 cards: the first for Luis, `first` its delivery; the second emailed to Eva. */
+  const seed = (first: Record<string, unknown>) => {
+    seedPaidCardPurchase(2)
+    Object.assign(world.tables.order_items[0], { gc_recipient_email: null, gc_message: 'Para ti', ...first })
+    Object.assign(world.tables.order_items[1], { gc_recipient_name: 'Eva', gc_recipient_email: 'eva@example.com', gc_delivery_method: 'email' })
+  }
+  const pickup = { gc_delivery_method: 'pickup', gc_pickup_config_id: 'cfg-cde' }
+
+  it('makes two cards, the first for pick-up at the spa and the second exactly as before', async () => {
+    seed(pickup)
+
+    expect(await run()).toEqual({ ok: true })
+
+    const [picked, mailed] = cards()
+    expect(picked).toMatchObject({ order_number: 'MO-0004AB-G1', status: 'fulfilled', pickup_config_id: 'cfg-cde',
+      recipient_name: 'Luis', gift_message: 'Para ti', recipient_email: null, recipient_phone: null,
+      delivery_email: false, delivery_whatsapp: false, scheduled_send_at: null, total_cents: 10000 })
+    expect(mailed).toMatchObject({ order_number: 'MO-0004AB-G2', status: 'fulfilled', recipient_email: 'eva@example.com',
+      delivery_email: true, total_cents: 10000 })
+    expect(mailed).not.toHaveProperty('pickup_config_id')
+  })
+
+  it('sends the gift email to the emailed card only, and the receipt and staff notice as usual', async () => {
+    seed(pickup)
+
+    await run()
+
+    expect(emails()).toEqual([
+      'gift to eva@example.com',
+      'purchase to ana@example.com',
+      'purchase to ventas@mimosa.example',
+    ])
+    expect(world.calls.filter((c) => c.startsWith('whatsapp:'))).toEqual([])
+  })
+
+  it('asks Mindbody for exactly what a purchase with no pick-up asks (same branch, same amounts)', async () => {
+    seed({ gc_delivery_method: 'self' })
+    await run()
+    const plain = { calls: mindbody(), sales: world.giftCardSales, branches: world.giftCardSaleBranches }
+
+    resetWorld()
+    seed(pickup)
+    await run()
+
+    expect({ calls: mindbody(), sales: world.giftCardSales, branches: world.giftCardSaleBranches }).toEqual(plain)
+    expect(plain.sales.map((s) => s.amount)).toEqual([100, 100])
+  })
+})
+
 describe('a massage and a gift card in one bag', () => {
   // The sale's dry run, the sale itself and the card all pay with the same tender.
   it('asks Mindbody for the payment methods once', async () => {

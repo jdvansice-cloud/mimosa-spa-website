@@ -5,6 +5,7 @@ import { createTilopayPayment, isTilopayConfigured } from '@/lib/payments/tilopa
 import { checkRateLimit, getClientIdentifier, RATE_LIMIT_AUTH } from '@/lib/booking/rate-limit'
 import { SITE_URL } from '@/lib/nav'
 import { resolveDelivery } from '@/lib/giftshop/delivery'
+import { pickupBranches } from '@/lib/giftshop/pickupBranches'
 
 function orderNumber(): string {
   const d = new Date()
@@ -52,17 +53,21 @@ export async function POST(request: NextRequest) {
   if (!buyerName || !recipientName) {
     return NextResponse.json({ error: 'Nombre del comprador y destinatario son requeridos' }, { status: 400 })
   }
+  const supabase = giftshopAdminClient()
+
+  // The spas that offer pick-up, read again here and only for a pick-up card:
+  // any other order reads exactly what it did before pick-up existed.
+  const pickupIds = body.deliveryMethod === 'pickup' ? (await pickupBranches(supabase)).map(b => b.id) : []
   const delivery = resolveDelivery({
     deliveryMethod: body.deliveryMethod,
     recipientEmail: body.recipientEmail,
     recipientPhone: body.recipientPhone,
-  })
+    pickupConfigId: body.pickupConfigId,
+  }, { pickupBranches: pickupIds })
   if (!delivery.ok) return NextResponse.json({ error: delivery.error }, { status: 400 })
   if (delivery.method === 'whatsapp' && !settings.whatsapp_delivery_enabled) {
     return NextResponse.json({ error: 'La entrega por WhatsApp no está disponible todavía.' }, { status: 400 })
   }
-
-  const supabase = giftshopAdminClient()
 
   // Abuse guard: ≤5 pending orders per buyer in 10 minutes.
   const tenMinAgo = new Date(Date.now() - 10 * 60 * 1000).toISOString()
@@ -111,6 +116,8 @@ export async function POST(request: NextRequest) {
       gift_message: body.message ? String(body.message).slice(0, 300) : null,
       delivery_email: delivery.deliveryEmail,
       delivery_whatsapp: delivery.deliveryWhatsapp,
+      // Only a pick-up card names its spa: the column comes from a hand-run migration.
+      ...(delivery.pickupConfigId ? { pickup_config_id: delivery.pickupConfigId } : {}),
       scheduled_send_at: scheduled,
       design_slug: typeof body.design === 'string' ? body.design.slice(0, 40) : 'general',
       locale,

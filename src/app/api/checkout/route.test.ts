@@ -326,3 +326,76 @@ describe('POST /api/checkout and a treatment gift card', () => {
     for (const col of ['gc_treatment_names', 'gc_promotion_id', 'gc_promotion_name', 'gc_kind']) expect(row).not.toHaveProperty(col)
   })
 })
+
+describe('POST /api/checkout and a gift card picked up at a spa', () => {
+  const catalogue = () => [{ id: 'c1', kind: 'monetary', name_es: 'Gift Card $50', name_en: 'Gift Card $50',
+    amount_cents: 5000, is_active: true, default_design_slug: 'general' }]
+  const withPickup = (enabled: boolean) => {
+    withTreatmentShop()
+    Object.assign(state.tables.gc_shop_settings[0], { pickup_enabled: enabled, serial_config_id: 'cfg-online' })
+    state.tables.gc_catalog_items = catalogue()
+    state.tables.gift_card_serial_config = [
+      { id: 'cfg-cde', location_name: 'Costa del Este', is_active: true },
+      { id: 'cfg-sfc', location_name: 'San Francisco', is_active: true },
+      { id: 'cfg-online', location_name: 'Online', is_active: true },
+    ]
+  }
+  const buy = (giftCards: Array<Record<string, unknown>>) =>
+    POST(new NextRequest('https://mimosa.example/api/checkout', {
+      method: 'POST',
+      headers: { 'x-forwarded-for': `203.0.113.${++caller}` },
+      body: JSON.stringify({ giftCards, buyerName: 'Ana Pérez', buyerEmail: 'ana@example.com' }),
+    }))
+  const pickupCard = (o: Record<string, unknown> = {}) => ({ catalogItemId: 'c1', recipientName: 'Luis', message: 'Para ti',
+    deliveryMethod: 'pickup', pickupConfigId: 'cfg-cde', ...o })
+  const emailCard = { catalogItemId: 'c1', recipientName: 'Eva', recipientEmail: 'eva@example.com', deliveryMethod: 'email' }
+
+  it('stores the spa on the pick-up line only, at the same price', async () => {
+    withPickup(true)
+    const res = await buy([pickupCard(), emailCard])
+    expect(res.status).toBe(200)
+    expect(state.cardAsks).toEqual([10000])
+    const [pick, mail] = state.tables.order_items
+    expect(pick).toMatchObject({ gc_delivery_method: 'pickup', gc_pickup_config_id: 'cfg-cde', gc_recipient_name: 'Luis',
+      gc_message: 'Para ti', gc_recipient_email: null, gc_delivery_date: null, unit_price_cents: 5000, total_cents: 5000 })
+    expect(pick).not.toHaveProperty('gc_recipient_phone')
+    expect(mail).toMatchObject({ gc_delivery_method: 'email', gc_recipient_email: 'eva@example.com', unit_price_cents: 5000 })
+    expect(mail).not.toHaveProperty('gc_pickup_config_id')
+  })
+  it('works for a treatment card too', async () => {
+    withPickup(true)
+    const res = await payForTreatmentCard({ deliveryMethod: 'pickup', pickupConfigId: 'cfg-sfc', recipientEmail: undefined })
+    expect(res.status).toBe(200)
+    expect(state.cardAsks).toEqual([23005])
+    expect(state.tables.order_items[0]).toMatchObject({ gc_delivery_method: 'pickup', gc_pickup_config_id: 'cfg-sfc', total_cents: 23005 })
+  })
+  it.each([
+    ['pick-up is switched off', false, 'cfg-cde'],
+    ['the spa is not one that offers it', true, 'cfg-online'],
+    ['no spa was chosen', true, undefined],
+  ])('refuses with 400, charges nothing and makes no order when %s', async (_why, enabled, spa) => {
+    withPickup(enabled)
+    const res = await buy([pickupCard({ pickupConfigId: spa }), emailCard])
+    expect(res.status).toBe(400)
+    expect((await res.json()).error).toBe('Elige el spa donde se recoge la tarjeta')
+    expect(state.cardAsks).toEqual([])
+    expect(state.tables.orders).toEqual([])
+    expect(state.tables.order_items).toEqual([])
+  })
+  it('refuses when the settings cannot be read (pick-up counts as off)', async () => {
+    withPickup(true)
+    state.failReads = ['gift_card_serial_config']
+    const res = await buy([pickupCard()])
+    expect(res.status).toBe(400)
+    expect(state.tables.orders).toEqual([])
+  })
+  // The pick-up columns come from a migration run by hand after this code ships.
+  it('a bag with no pick-up card reads and writes exactly what it did before', async () => {
+    withPickup(true)
+    const res = await buy([emailCard, { ...emailCard, deliveryMethod: 'self', recipientEmail: undefined, pickupConfigId: 'cfg-cde' }])
+    expect(res.status).toBe(200)
+    expect(state.reads).not.toContain('gift_card_serial_config')
+    expect(state.reads.filter(t => t === 'gc_shop_settings')).toHaveLength(1)
+    for (const row of state.tables.order_items) expect(row).not.toHaveProperty('gc_pickup_config_id')
+  })
+})
