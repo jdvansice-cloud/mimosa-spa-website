@@ -334,3 +334,59 @@ describe('the gift card cron, with more day-old shop orders than one run looks a
     expect(tilopay.asked[0]).toBe('GC261203-U25')
   })
 })
+
+describe('the last look before a day-old shop order is abandoned, when the order could not be read', () => {
+  it('does not abandon a charged order whose row was not answered', async () => {
+    chargedShopOrder(25 * HOUR)
+    world.rowReadsAnswered = { gc_orders: [false] }
+
+    const cron = await runCron()
+
+    expect(order().status).toBe('pending')
+    expect(cron.summary).toMatchObject({ abandoned: 0, paymentChecksFailed: 1 })
+    expect(tilopay.asked).toEqual([])
+    expect(logged()).toMatch(/gc1.*could not be read/)
+    expect(logged()).toMatch(new RegExp(`not abandoned.*${NUMBER}`))
+  })
+
+  it('finishes that order on the next run', async () => {
+    chargedShopOrder(25 * HOUR)
+    world.rowReadsAnswered = { gc_orders: [false] }
+    await runCron()
+    tenMinutesLater()
+
+    const cron = await runCron()
+
+    expect(order().status).toBe('fulfilled')
+    expect(cron.summary).toMatchObject({ paymentsRecovered: 1, abandoned: 0 })
+    expect(tilopay.asked).toEqual([NUMBER])
+    expect(world.giftCardSales).toHaveLength(1)
+  })
+
+  it('abandons it on the next run when Tilopay has no payment for it', async () => {
+    chargedShopOrder(25 * HOUR)
+    tilopay.transactions = []
+    world.rowReadsAnswered = { gc_orders: [false] }
+    await runCron()
+    expect(order().status).toBe('pending')
+    tenMinutesLater()
+
+    const cron = await runCron()
+
+    expect(order().status).toBe('abandoned')
+    expect(cron.summary).toMatchObject({ abandoned: 1 })
+  })
+
+  it('still abandons, on the same run, the other day-old orders nobody paid for', async () => {
+    chargedShopOrder(25 * HOUR)
+    addSecondOrder(24 * HOUR + 30 * MINUTE)
+    // The oldest order is looked at first: gc1 is the one that cannot be read.
+    world.rowReadsAnswered = { gc_orders: [false] }
+
+    const cron = await runCron()
+
+    expect(order('gc1').status).toBe('pending')
+    expect(order('gc2').status).toBe('abandoned')
+    expect(cron.summary).toMatchObject({ abandoned: 1 })
+  })
+})

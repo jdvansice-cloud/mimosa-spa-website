@@ -143,7 +143,7 @@ export async function GET(request: NextRequest) {
   const dayAgo = new Date(now - 24 * 3600 * 1000).toISOString()
   const { data: closing, error: closingError } = await supabase
     .from('gc_orders')
-    .select('id')
+    .select('id, order_number')
     .eq('status', 'pending')
     .lte('created_at', dayAgo)
     .order('created_at')
@@ -156,19 +156,33 @@ export async function GET(request: NextRequest) {
       closingError.message
     )
   }
-  const listed = (closing ?? []).map((o) => o.id as string)
-  if (listed.length > 0) {
+  // By id: the orders listed above and no other, each after its last look.
+  let abandoning: string[] = []
+  if (closing && closing.length > 0) {
     try {
-      addTally(await recoverPendingPayments(listed, recoverOne))
+      const lastLook = await recoverPendingPayments(closing.map((o) => o.id as string), recoverOne)
+      addTally(lastLook)
+      // An order whose own last look stopped before it learned anything (the
+      // order could not be read) is not abandoned on this run: it stays as it
+      // is, and the next run looks again.
+      const notLookedAt = closing.filter((o) => lastLook.threw.includes(o.id as string))
+      if (notLookedAt.length > 0) {
+        console.error(
+          'cron gift card orders: not abandoned on this run, their last payment check could not be made (the next run looks again):',
+          notLookedAt.map((o) => o.order_number).join(', ')
+        )
+      }
+      abandoning = closing.map((o) => o.id as string).filter((id) => !lastLook.threw.includes(id))
     } catch (e) {
-      console.error('cron last payment check before abandoning failed', e)
+      console.error('cron gift card orders: nothing was abandoned on this run, the last payment check before abandoning failed', e)
     }
-    // By id: the orders listed above and no other, each after its last look.
+  }
+  if (abandoning.length > 0) {
     // Still guarded by status, so one that was just completed is not abandoned.
     const { data: old } = await supabase
       .from('gc_orders')
       .update({ status: 'abandoned', updated_at: new Date().toISOString() })
-      .in('id', listed)
+      .in('id', abandoning)
       .eq('status', 'pending')
       .select('id')
     summary.abandoned = old?.length ?? 0
