@@ -801,6 +801,19 @@ describe('POST /api/admin/orders/[id] by gift card staff locked to a branch', ()
     expect(world.tables.order_payments[0].status).toBe('captured')
   })
 
+  it('refuses that desk the note that a refund was recorded in Mindbody: the whole refund is administration\'s', async () => {
+    seedGiftCardOrder(
+      { status: 'refunded', pos_refund_required: true, pos_refund_done_at: null },
+      { status: 'refunded', tilopay_tpt: '6590906' }
+    )
+    asDeskOf('sf')
+
+    const res = await act('pos_refund_done')
+
+    expect(res.status).toBe(403)
+    expect(order().pos_refund_done_at).toBeNull()
+  })
+
   it.each(['void', 'capture', 'hold_released', 'charge_confirmed', 'close_uncharged', 'no_charge_confirmed'])(
     'refuses that desk "%s"',
     async (action) => {

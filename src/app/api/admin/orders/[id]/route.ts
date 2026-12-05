@@ -57,9 +57,9 @@ function notDone(res: TilopayModificationResult, rejected: string) {
  *  no_charge_confirmed  the same, on the word of staff that Tilopay shows
  *                   neither a charge nor a hold, when Tilopay refused the release
  *
- * The desk of the branch online sales are recorded at may do `retry`,
- * `pos_refund_done` and `card_value_checked`. Whatever moves money or rests on
- * what the Tilopay portal shows stays with administration
+ * The desk of the branch online sales are recorded at may do `retry` and
+ * `card_value_checked`. A refund, `pos_refund_done` included, and whatever else
+ * moves money or rests on what the Tilopay portal shows stays with administration
  * (lib/giftcards/onlineSalesAccess.ts).
  */
 export async function POST(

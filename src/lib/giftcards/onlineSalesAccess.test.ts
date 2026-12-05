@@ -59,7 +59,7 @@ describe('mayDoOnlineSalesAction', () => {
   })
 
   it('lets branch staff run an order again and confirm what they did in Mindbody', () => {
-    for (const action of ['retry', 'pos_refund_done', 'card_value_checked']) {
+    for (const action of ['retry', 'card_value_checked']) {
       expect(mayDoOnlineSalesAction('branch', 'order', action)).toBe(true)
     }
     for (const action of ['resend', 'retry_mindbody']) {
@@ -72,6 +72,11 @@ describe('mayDoOnlineSalesAction', () => {
       expect(mayDoOnlineSalesAction('branch', 'order', action)).toBe(false)
     }
     expect(mayDoOnlineSalesAction('branch', 'card', 'mark_paid')).toBe(false)
+  })
+
+  it('keeps the whole refund for administration, the note that it was recorded in Mindbody included', () => {
+    expect(mayDoOnlineSalesAction('branch', 'order', 'pos_refund_done')).toBe(false)
+    expect(mayDoOnlineSalesAction('full', 'order', 'pos_refund_done')).toBe(true)
   })
 
   it('refuses branch staff an action it does not know, and everyone else everything', () => {

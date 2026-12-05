@@ -470,7 +470,7 @@ export default function AdminPedidosPage() {
         {access === 'branch' && (
           <p className="rounded-lg bg-beige/60 px-4 py-3 text-sm text-warm-gray-500">
             Estas ventas se registran en tu sucursal. Aquí puedes reintentar un pedido pagado que quedó incompleto y confirmar
-            lo que ya registraste en Mindbody. Reembolsos, anulaciones y cierres los hace administración.
+            el valor de una tarjeta que ya corregiste en Mindbody. Reembolsos, anulaciones y cierres los hace administración.
           </p>
         )}
         {actionError && (

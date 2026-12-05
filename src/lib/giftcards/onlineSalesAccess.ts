@@ -59,11 +59,12 @@ export async function onlineSalesAccess(
 }
 
 // What the desk of that branch may do. Everything else stays with
-// administration: a refund, releasing or capturing a hold, closing an order,
-// and whatever rests on what the Tilopay portal shows.
+// administration: the whole refund (the money back and the note that it was
+// recorded in Mindbody), releasing or capturing a hold, closing an order, and
+// whatever rests on what the Tilopay portal shows.
 const BRANCH_ACTIONS: Record<'order' | 'card', readonly string[]> = {
-  // Run a paid order again; confirm a refund or a card value they entered in Mindbody.
-  order: ['retry', 'pos_refund_done', 'card_value_checked'],
+  // Run a paid order again; confirm a card value they corrected in Mindbody.
+  order: ['retry', 'card_value_checked'],
   // Send the card's emails again; post a failed Mindbody sale again.
   card: ['resend', 'retry_mindbody'],
 }
