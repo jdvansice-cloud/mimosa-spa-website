@@ -66,6 +66,8 @@ const BRANCH_ACTIONS: Record<'order' | 'card', readonly string[]> = {
   // Run a paid order again; confirm a card value they corrected in Mindbody.
   order: ['retry', 'card_value_checked'],
   // Send the card's emails again; post a failed Mindbody sale again.
+  // ("resend" is also reachable by any gift card staff, whatever their access,
+  // through POST /api/admin/giftcards/orders/[id], from the card page.)
   card: ['resend', 'retry_mindbody'],
 }
 

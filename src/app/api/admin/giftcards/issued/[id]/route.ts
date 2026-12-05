@@ -70,10 +70,28 @@ export async function GET(
     shopSeriesId,
   )
 
+  // The online order this card was sold in, if any: the card page sends its email again.
+  // A read that fails is "none": the card still answers, without the button.
+  const { data: orderRow, error: orderError } = await supabase
+    .from('gc_orders')
+    .select('id, scheduled_send_at, email_sent_at')
+    .eq('gift_card_id', data.id)
+    .limit(1)
+    .maybeSingle()
+  if (orderError) console.error('gc_orders read error:', orderError)
+  const onlineOrder = orderRow
+    ? {
+        id: orderRow.id as string,
+        scheduled_send_at: (orderRow.scheduled_send_at as string | null) ?? null,
+        email_sent_at: (orderRow.email_sent_at as string | null) ?? null,
+      }
+    : null
+
   return NextResponse.json({
     data: { ...data, issued_by_email: issuedByEmail, location_label: locationName },
     may,
     origin,
+    onlineOrder,
   })
 }
 

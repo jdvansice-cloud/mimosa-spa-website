@@ -73,6 +73,26 @@ beforeEach(() => {
 })
 
 describe('GET one card', () => {
+  it('names the online order of a card sold on the site, and none for a card issued at a desk', async () => {
+    as('cfg-cde')
+    state.tables.gc_orders = [
+      { id: 'o1', gift_card_id: 'web', scheduled_send_at: '2026-12-25T12:00:00.000Z', email_sent_at: null },
+    ]
+    const online = await (await GET(new NextRequest('https://mimosa.example/x'), params('web'))).json()
+    expect(online.onlineOrder).toEqual({ id: 'o1', scheduled_send_at: '2026-12-25T12:00:00.000Z', email_sent_at: null })
+    const desk = await (await GET(new NextRequest('https://mimosa.example/x'), params('own'))).json()
+    expect(desk.onlineOrder).toBeNull()
+  })
+
+  it('still opens the card, with no online order, when the order cannot be read', async () => {
+    as('cfg-cde')
+    state.tables.gc_orders = [{ id: 'o1', gift_card_id: 'web', scheduled_send_at: null, email_sent_at: null }]
+    state.notRead = 'gc_orders'
+    const res = await GET(new NextRequest('https://mimosa.example/x'), params('web'))
+    expect(res.status).toBe(200)
+    expect((await res.json()).onlineOrder).toBeNull()
+  })
+
   it('opens a card of the other branch for a desk, read-only', async () => {
     as('cfg-cde')
     const res = await GET(new NextRequest('https://mimosa.example/x'), params('foreign'))

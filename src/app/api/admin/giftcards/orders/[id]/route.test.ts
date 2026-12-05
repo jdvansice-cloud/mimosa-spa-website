@@ -185,3 +185,81 @@ describe('the actions on a gift card order, for gift card staff locked to a bran
     expect(order()).toMatchObject({ mindbody_status: 'failed' })
   })
 })
+
+// Any gift card staff may send the email of an online card again from the card
+// page (the "Tarjetas online" screen stays closed to the desks without access).
+// A gift still waiting for its day is not sent early by a desk without access.
+describe('resending the email of an online card, for a desk with no access to the online sales', () => {
+  const asDeskOf = (branch: 'cde' | 'sf') => {
+    who.ctx = { userId: 'desk-1', email: null, locationConfigId: `cfg-${branch}` }
+    world.tables.gift_card_serial_config = [
+      { id: 'cfg-cde', mindbody_location_id: 1 },
+      { id: 'cfg-sf', mindbody_location_id: 2 },
+    ]
+  }
+  const tomorrow = () => new Date(Date.now() + 24 * 3600 * 1000).toISOString()
+
+  it('sends the email of a sent card again', async () => {
+    seedShop(finishedOrder(), [issuedCard()])
+    asDeskOf('cde')
+
+    const answer = await act({ action: 'resend' })
+
+    expect(answer).toEqual({ status: 200, body: { ok: true } })
+    expect(world.emails.some((mail) => mail.to === 'luis@example.com')).toBe(true)
+    expect(order().email_sent_at).not.toBeNull()
+  })
+
+  it('refuses a card scheduled for a later day that is not sent yet, and leaves it untouched', async () => {
+    seedShop(finishedOrder({ scheduled_send_at: tomorrow(), email_sent_at: null }), [issuedCard()])
+    asDeskOf('cde')
+
+    const answer = await act({ action: 'resend' })
+
+    expect(answer.status).toBe(409)
+    expect(answer.body.error).toMatch(/^Este regalo está programado para el .+\. Todavía no se ha enviado\.$/)
+    expect(order().email_sent_at).toBeNull()
+    expect(world.emails).toEqual([])
+  })
+
+  it('still refuses that desk every other action', async () => {
+    seedShop(failedSaleOrder(), [issuedCard()])
+    asDeskOf('cde')
+
+    const answer = await act({ action: 'retry_mindbody' })
+
+    expect(answer.status).toBe(403)
+    expect(world.giftCardSaleBranches).toEqual([])
+  })
+
+  it('leaves the desk of the shop branch as it was: a scheduled card is sent again', async () => {
+    seedShop(finishedOrder({ scheduled_send_at: tomorrow(), email_sent_at: null }), [issuedCard()])
+    asDeskOf('sf')
+
+    const answer = await act({ action: 'resend' })
+
+    expect(answer.status).toBe(200)
+  })
+
+  it('leaves a full admin as it was: a scheduled card is sent again', async () => {
+    seedShop(finishedOrder({ scheduled_send_at: tomorrow(), email_sent_at: null }), [issuedCard()])
+
+    const answer = await act({ action: 'resend' })
+
+    expect(answer.status).toBe(200)
+  })
+
+  it('does nothing, and says so, when the access could not be checked', async () => {
+    seedShop(finishedOrder(), [issuedCard()])
+    asDeskOf('cde')
+    world.failedReads = ['gift_card_serial_config']
+
+    const answer = await act({ action: 'resend' })
+
+    expect(answer.status).toBe(500)
+    expect(world.emails).toEqual([])
+  })
+})
+
+const failedSaleOrder = () =>
+  finishedOrder({ mindbody_status: 'failed', mindbody_error: 'x', mindbody_attempts: 5, mindbody_registered_at: null })

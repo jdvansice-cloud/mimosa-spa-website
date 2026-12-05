@@ -11,6 +11,9 @@ import { onlineSalesGate, otherBranchSale } from '@/lib/giftcards/onlineSalesGat
 //                   (lost-redirect case); requires typing the tpt id
 // The desk of the branch these sales are recorded at may do the first two;
 // mark_paid stays with administration (lib/giftcards/onlineSalesAccess.ts).
+// `resend` is also open to any gift card staff, from the card page: it touches
+// the email only. A desk with no access to the online sales does not send a
+// gift that is still waiting for its day.
 export async function POST(
   request: NextRequest,
   { params }: { params: Promise<{ id: string }> }
@@ -22,12 +25,34 @@ export async function POST(
   const body = await request.json().catch(() => ({}))
   const action = body.action as string
   const supabase = giftshopAdminClient()
-  const gate = await onlineSalesGate(supabase, ctx, { screen: 'card', action })
+  // Every desk may send an online card's email again; the other actions keep
+  // the gate. The access is read once, so a failed read is a refusal that says so.
+  let deskWithoutAccess = false
+  let gate = await onlineSalesGate(supabase, ctx, { screen: 'card', action })
+  if (gate.refused && action === 'resend' && gate.refused.status === 403) {
+    // Only a desk with no access is refused "resend" with a 403 (a failed read of the access is a 500).
+    deskWithoutAccess = true
+    gate = { refused: null, access: 'full' }
+  }
   if (gate.refused) return gate.refused
 
   const { data: order } = await supabase
-    .from('gc_orders').select('id, status, recipient_email, mindbody_location_id').eq('id', id).single()
+    .from('gc_orders')
+    .select('id, status, recipient_email, mindbody_location_id, scheduled_send_at, email_sent_at')
+    .eq('id', id).single()
   if (!order) return NextResponse.json({ error: 'Not found' }, { status: 404 })
+  if (
+    deskWithoutAccess && !order.email_sent_at && order.scheduled_send_at &&
+    new Date(order.scheduled_send_at).getTime() > Date.now()
+  ) {
+    const day = new Date(order.scheduled_send_at).toLocaleDateString('es', {
+      day: 'numeric', month: 'long', year: 'numeric', timeZone: 'America/Panama',
+    })
+    return NextResponse.json(
+      { error: `Este regalo está programado para el ${day}. Todavía no se ha enviado.` },
+      { status: 409 }
+    )
+  }
   // A card with no branch of its own is recorded at the shop's, which is the desk's.
   if (gate.access === 'branch' && order.mindbody_location_id != null && order.mindbody_location_id !== gate.locationId) {
     return otherBranchSale()
