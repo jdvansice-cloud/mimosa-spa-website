@@ -1,8 +1,10 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { getGiftCardAdminContext } from '@/lib/giftcards/auth'
 import { giftshopAdminClient } from '@/lib/giftshop/data'
+import { onlineSalesGate } from '@/lib/giftcards/onlineSalesGate'
 
-// GET /api/admin/giftcards/orders — online shop orders list.
+// GET /api/admin/giftcards/orders — online shop orders list. For a full
+// admin, and for the desk of the branch these sales are recorded at.
 export async function GET(request: NextRequest) {
   const ctx = await getGiftCardAdminContext()
   if (!ctx) return NextResponse.json({ error: 'Unauthorized' }, { status: 401 })
@@ -14,6 +16,9 @@ export async function GET(request: NextRequest) {
   const limit = Math.min(Number(searchParams.get('limit') || 100), 500)
 
   const supabase = giftshopAdminClient()
+  const gate = await onlineSalesGate(supabase, ctx)
+  if (gate.refused) return gate.refused
+
   let query = supabase
     .from('gc_orders')
     .select(
@@ -26,5 +31,6 @@ export async function GET(request: NextRequest) {
 
   const { data, error } = await query
   if (error) return NextResponse.json({ error: error.message }, { status: 500 })
-  return NextResponse.json({ data })
+  // `access` tells the screen which buttons this admin may use.
+  return NextResponse.json({ data, access: gate.access })
 }

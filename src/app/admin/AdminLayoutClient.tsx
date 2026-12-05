@@ -12,6 +12,8 @@ interface AdminLayoutClientProps {
   isLocationRestricted?: boolean
   locationName?: string | null
   isMobileManager?: boolean
+  /** A branch desk that also gets the online sales screens (lib/admin/scope.ts). */
+  onlineSales?: boolean
 }
 
 export function AdminLayoutClient({
@@ -19,6 +21,7 @@ export function AdminLayoutClient({
   isLocationRestricted = false,
   locationName = null,
   isMobileManager = false,
+  onlineSales = false,
 }: AdminLayoutClientProps) {
   const pathname = usePathname()
   const isLoginPage = pathname === '/admin/login'
@@ -51,9 +54,9 @@ export function AdminLayoutClient({
 
   // Name the current screen in the mobile bar — the page's own <h1> scrolls away.
   const activeLabel = useMemo(() => {
-    const nav = resolveNav({ isMobileManager, isLocationRestricted })
+    const nav = resolveNav({ isMobileManager, isLocationRestricted, onlineSales })
     return findActiveItem(pathname, nav)?.item.label ?? null
-  }, [pathname, isMobileManager, isLocationRestricted])
+  }, [pathname, isMobileManager, isLocationRestricted, onlineSales])
 
   return (
     <AuthProvider>
@@ -93,6 +96,7 @@ export function AdminLayoutClient({
               isLocationRestricted={isLocationRestricted}
               locationName={locationName}
               isMobileManager={isMobileManager}
+              onlineSales={onlineSales}
               isOpen={menuOpen}
               onClose={() => setMenuOpen(false)}
             />

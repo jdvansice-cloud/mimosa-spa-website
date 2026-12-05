@@ -3,8 +3,10 @@ import { getGiftCardAdminContext } from '@/lib/giftcards/auth'
 import { ordersAdminClient } from '@/lib/orders/pipeline'
 import { attentionFilterFor } from '@/lib/orders/attentionQuery'
 import { adminCardSummary, type AdminCardSummary } from '@/lib/orders/giftCardItems'
+import { onlineSalesGate } from '@/lib/giftcards/onlineSalesGate'
 
 // GET /api/admin/orders — unified checkout orders (services + gift cards).
+// For a full admin, and for the desk of the branch online sales are recorded at.
 export async function GET(request: NextRequest) {
   const ctx = await getGiftCardAdminContext()
   if (!ctx) return NextResponse.json({ error: 'Unauthorized' }, { status: 401 })
@@ -15,6 +17,11 @@ export async function GET(request: NextRequest) {
   const limit = Math.min(Number(searchParams.get('limit') || 100), 500)
 
   const supabase = ordersAdminClient()
+  const gate = await onlineSalesGate(supabase, ctx)
+  if (gate.refused) return gate.refused
+  // `access` tells the screen which buttons this admin may use.
+  const access = gate.access
+
   let query = supabase
     .from('orders')
     .select('*')
@@ -31,7 +38,7 @@ export async function GET(request: NextRequest) {
 
   const orders = (data ?? []) as Array<Record<string, unknown> & { id: string; order_number: string }>
   const ids = orders.map(o => o.id)
-  if (ids.length === 0) return NextResponse.json({ data: [] })
+  if (ids.length === 0) return NextResponse.json({ data: [], access })
 
   const [itemsRes, paymentsRes, childrenRes] = await Promise.all([
     supabase
@@ -58,6 +65,7 @@ export async function GET(request: NextRequest) {
   const payments = paymentsRes.data ?? []
 
   return NextResponse.json({
+    access,
     data: orders.map(o => ({
       ...o,
       items: items.filter(i => i.order_id === o.id),

@@ -119,6 +119,19 @@ export const LOCATION_ADMIN_ITEMS: NavItem[] = [
   { href: '/admin/giftcards/issued', label: 'Emitidas', icon: List },
 ]
 
+/**
+ * Two more for the branch the online shop records its sales at
+ * (lib/giftcards/onlineSalesAccess.ts): the orders paid on the site, and each
+ * gift card sold there. The first only while buying through the bag is on, as
+ * in the full menu.
+ */
+function onlineSalesItems(): NavItem[] {
+  return [
+    ...(FEATURES.bag ? [{ href: '/admin/pedidos', label: 'Ventas online', icon: ShoppingBag }] : []),
+    { href: '/admin/giftcards/orders', label: 'Tarjetas online', icon: Gift },
+  ]
+}
+
 export interface ResolvedNav {
   topItems: NavItem[]
   groups: NavGroup[]
@@ -127,10 +140,19 @@ export interface ResolvedNav {
 }
 
 export function resolveNav(
-  { isMobileManager, isLocationRestricted }: { isMobileManager: boolean; isLocationRestricted: boolean },
+  { isMobileManager, isLocationRestricted, onlineSales = false }: {
+    isMobileManager: boolean
+    isLocationRestricted: boolean
+    /** Location-restricted staff of the branch that manages the online sales. */
+    onlineSales?: boolean
+  },
 ): ResolvedNav {
   if (isLocationRestricted) {
-    return { topItems: [], groups: [], flatItems: LOCATION_ADMIN_ITEMS }
+    return {
+      topItems: [],
+      groups: [],
+      flatItems: onlineSales ? [...LOCATION_ADMIN_ITEMS, ...onlineSalesItems()] : LOCATION_ADMIN_ITEMS,
+    }
   }
 
   if (isMobileManager) {

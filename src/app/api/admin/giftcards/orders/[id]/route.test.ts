@@ -12,11 +12,20 @@ vi.mock('@/lib/email/resend', async () => (await import('@/lib/testing/orderPipe
 vi.mock('@/lib/booking/wati', async () => (await import('@/lib/testing/orderPipelineWorld')).watiModule)
 vi.mock('next/cache', async () => (await import('@/lib/testing/orderPipelineWorld')).nextCacheModule)
 vi.mock('@/lib/nav', () => ({ SITE_URL: 'https://mimosa.example' }))
-vi.mock('@/lib/giftcards/auth', () => ({
-  getGiftCardAdminContext: async () => ({ userId: 'admin-1', email: null, locationConfigId: null }),
-}))
+// Who is asking. A full admin unless a test says otherwise.
+const FULL_ADMIN = { userId: 'admin-1', email: null, locationConfigId: null as string | null }
+const who = vi.hoisted(() => ({ ctx: null as { userId: string; email: null; locationConfigId: string | null } | null }))
+vi.mock('@/lib/giftcards/auth', () => ({ getGiftCardAdminContext: async () => who.ctx }))
 
 import { POST } from './route'
+
+const act = async (body: Record<string, string>) => {
+  const res = await POST(
+    new NextRequest('https://mimosa.example/api/admin/giftcards/orders/gc1', { method: 'POST', body: JSON.stringify(body) }),
+    { params: Promise.resolve({ id: 'gc1' }) }
+  )
+  return { status: res.status, body: await res.json() }
+}
 
 const retryTheSale = async () => {
   const res = await POST(
@@ -33,6 +42,7 @@ const order = () => world.tables.gc_orders[0]
 
 beforeEach(() => {
   resetWorld()
+  who.ctx = { ...FULL_ADMIN }
   vi.spyOn(console, 'log').mockImplementation(() => {})
   vi.spyOn(console, 'error').mockImplementation(() => {})
 })
@@ -94,5 +104,72 @@ describe('retrying the Mindbody sale of a gift card order from the admin list', 
     expect(world.giftCardSaleBranches).toEqual([])
     // Still failed: the list still offers "retry", and the cron still sees it.
     expect(order()).toMatchObject({ mindbody_status: 'failed', mindbody_attempts: 5 })
+  })
+})
+
+// Gift card staff locked to a branch (the front desks). Online sales are
+// recorded at the branch the shop's setting names (2, San Francisco, in
+// seedShop), and only that branch's desk works on them.
+describe('the actions on a gift card order, for gift card staff locked to a branch', () => {
+  const failedSale = () =>
+    finishedOrder({
+      mindbody_status: 'failed',
+      mindbody_error: 'Mindbody API error: 500 - Internal Server Error',
+      mindbody_attempts: 5,
+      mindbody_registered_at: null,
+    })
+  /** Seed first: seedShop replaces every table. */
+  const asDeskOf = (branch: 'cde' | 'sf') => {
+    who.ctx = { userId: 'desk-1', email: null, locationConfigId: `cfg-${branch}` }
+    world.tables.gift_card_serial_config = [
+      { id: 'cfg-cde', mindbody_location_id: 1 },
+      { id: 'cfg-sf', mindbody_location_id: 2 },
+    ]
+  }
+
+  it('lets the desk of the branch the sales are recorded at post a failed sale again', async () => {
+    seedShop(failedSale(), [issuedCard()])
+    asDeskOf('sf')
+
+    const answer = await act({ action: 'retry_mindbody' })
+
+    expect(answer).toEqual({ status: 200, body: { ok: true } })
+    expect(world.giftCardSaleBranches).toEqual([{ serial: 'MO000042', locationId: 2 }])
+  })
+
+  it('refuses that desk "mark as paid", which rests on the Tilopay portal, and leaves the order as it was', async () => {
+    seedShop(finishedOrder({ status: 'pending', paid_at: null, tilopay_tpt: null }), [])
+    asDeskOf('sf')
+
+    const answer = await act({ action: 'mark_paid', tpt: '6590904' })
+
+    expect(answer.status).toBe(403)
+    expect(answer.body.error).toMatch(/administración/)
+    expect(order()).toMatchObject({ status: 'pending', paid_at: null, tilopay_tpt: null })
+    expect(world.giftCardSaleBranches).toEqual([])
+  })
+
+  it('refuses the desk of the other branch, and posts nothing', async () => {
+    seedShop(failedSale(), [issuedCard()])
+    asDeskOf('cde')
+
+    const answer = await act({ action: 'retry_mindbody' })
+
+    expect(answer.status).toBe(403)
+    expect(answer.body.error).toMatch(/ventas online/)
+    expect(world.giftCardSaleBranches).toEqual([])
+    expect(order()).toMatchObject({ mindbody_status: 'failed' })
+  })
+
+  it('does nothing, and says so, when the access could not be checked', async () => {
+    seedShop(failedSale(), [issuedCard()])
+    asDeskOf('sf')
+    world.failedReads = ['gift_card_serial_config']
+
+    const answer = await act({ action: 'retry_mindbody' })
+
+    expect(answer.status).toBe(500)
+    expect(answer.body.error).toMatch(/No se pudo comprobar/)
+    expect(world.giftCardSaleBranches).toEqual([])
   })
 })

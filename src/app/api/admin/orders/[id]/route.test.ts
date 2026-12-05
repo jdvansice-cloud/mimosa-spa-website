@@ -6,7 +6,9 @@ import {
 
 // The admin "Reintentar" button, through the real route and the real pipeline,
 // against an in-memory database (see lib/testing/orderPipelineWorld.ts).
-vi.mock('@/lib/giftcards/auth', () => ({ getGiftCardAdminContext: async () => ({ email: 'recepcion@example.com' }) }))
+// Who is asking. An admin with no branch lock unless a test says otherwise.
+const who = vi.hoisted(() => ({ ctx: null as { email: string; locationConfigId?: string | null } | null }))
+vi.mock('@/lib/giftcards/auth', () => ({ getGiftCardAdminContext: async () => who.ctx }))
 vi.mock('@/lib/nav', () => ({ SITE_URL: 'https://mimosa.example' }))
 vi.mock('@supabase/supabase-js', async () => (await import('@/lib/testing/orderPipelineWorld')).supabaseModule)
 vi.mock('@/lib/booking/mindbody', async () => (await import('@/lib/testing/orderPipelineWorld')).mindbodyModule)
@@ -30,6 +32,7 @@ const order = () => world.tables.orders[0]
 
 beforeEach(() => {
   resetWorld()
+  who.ctx = { email: 'recepcion@example.com' }
   vi.stubGlobal('fetch', bookRoute)
 })
 afterEach(() => vi.unstubAllGlobals())
@@ -743,5 +746,94 @@ describe('POST /api/admin/orders/[id] for an order the database did not answer f
     expect((await res.json()).ok).toBe(true)
     expect(order().status).toBe('fulfilled')
     expect(world.rowReadsAnswered.orders).toEqual([])
+  })
+})
+
+// Gift card staff locked to a branch (the front desks). Online sales are
+// recorded at the branch the shop's setting names, and only that branch's desk
+// works on them: it runs an order again, and leaves to administration whatever
+// moves money or rests on what the Tilopay portal shows.
+describe('POST /api/admin/orders/[id] by gift card staff locked to a branch', () => {
+  /** Seed the order first: the seeds replace every table. */
+  const asDeskOf = (branch: 'cde' | 'sf') => {
+    who.ctx = { email: 'desk@example.com', locationConfigId: `cfg-${branch}` }
+    world.tables.gift_card_serial_config = [
+      { id: 'cfg-cde', mindbody_location_id: 1 },
+      { id: 'cfg-sf', mindbody_location_id: 2 },
+    ]
+    world.tables.gc_shop_settings = [{ id: 1, default_mindbody_location_id: 2 }]
+  }
+  const paidAndUnfinished = () =>
+    seedGiftCardOrder(
+      { status: 'captured', captured_at: '2026-12-02T20:31:00.000Z', failure_code: 'posting_failed' },
+      { status: 'captured', tilopay_tpt: '6590904' }
+    )
+  const finished = () =>
+    seedGiftCardOrder(
+      { status: 'fulfilled', captured_at: '2026-12-02T20:31:05.000Z', fulfilled_at: '2026-12-02T20:31:09.000Z' },
+      { status: 'captured', tilopay_tpt: '6590905' }
+    )
+
+  it('lets the desk of the branch the sales are recorded at run a paid order again', async () => {
+    paidAndUnfinished()
+    asDeskOf('sf')
+
+    const res = await retry()
+
+    expect(res.status).toBe(200)
+    expect(world.calls).toContain('giftcard:issue MO-0004AB-G1')
+    expect(order().status).toBe('fulfilled')
+  })
+
+  it('refuses that desk a refund, and asks Tilopay for nothing', async () => {
+    finished()
+    asDeskOf('sf')
+
+    const res = await act('refund')
+
+    expect(res.status).toBe(403)
+    expect((await res.json()).error).toMatch(/administración/)
+    expect(world.calls).toEqual([])
+    expect(order().status).toBe('fulfilled')
+    expect(world.tables.order_payments[0].status).toBe('captured')
+  })
+
+  it.each(['void', 'capture', 'hold_released', 'charge_confirmed', 'close_uncharged', 'no_charge_confirmed'])(
+    'refuses that desk "%s"',
+    async (action) => {
+      finished()
+      asDeskOf('sf')
+
+      const res = await act(action)
+
+      expect(res.status).toBe(403)
+      expect(world.calls).toEqual([])
+      expect(order().status).toBe('fulfilled')
+    }
+  )
+
+  it('refuses the desk of the other branch, and issues nothing', async () => {
+    paidAndUnfinished()
+    asDeskOf('cde')
+
+    const res = await retry()
+
+    expect(res.status).toBe(403)
+    expect((await res.json()).error).toMatch(/ventas online/)
+    expect(world.calls).toEqual([])
+    expect(order().status).toBe('captured')
+  })
+
+  it('does nothing, and says so, when the access could not be checked', async () => {
+    paidAndUnfinished()
+    asDeskOf('sf')
+    world.failedReads = ['gc_shop_settings']
+
+    const res = await retry()
+
+    expect(res.status).toBe(500)
+    expect((await res.json()).error).toMatch(/No se pudo comprobar/)
+    expect(world.calls).toEqual([])
+    expect(order().status).toBe('captured')
   })
 })

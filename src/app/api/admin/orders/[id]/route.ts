@@ -12,6 +12,7 @@ import {
   type TilopayModificationResult,
 } from '@/lib/payments/tilopay'
 import { SITE_URL } from '@/lib/nav'
+import { onlineSalesGate } from '@/lib/giftcards/onlineSalesGate'
 
 /**
  * The answer for a capture, void or refund that was not done. "Tilopay
@@ -55,6 +56,11 @@ function notDone(res: TilopayModificationResult, rejected: string) {
  *                   not touched; the answer tells staff it is still booked
  *  no_charge_confirmed  the same, on the word of staff that Tilopay shows
  *                   neither a charge nor a hold, when Tilopay refused the release
+ *
+ * The desk of the branch online sales are recorded at may do `retry`,
+ * `pos_refund_done` and `card_value_checked`. Whatever moves money or rests on
+ * what the Tilopay portal shows stays with administration
+ * (lib/giftcards/onlineSalesAccess.ts).
  */
 export async function POST(
   request: NextRequest,
@@ -67,6 +73,9 @@ export async function POST(
   const body = await request.json().catch(() => ({}))
   const action = String(body.action ?? '')
   const supabase = ordersAdminClient()
+  const gate = await onlineSalesGate(supabase, ctx, { screen: 'order', action })
+  if (gate.refused) return gate.refused
+
   // Nothing has been done yet when the order cannot be read, and staff are
   // told so in words the page can show (a thrown error reaches it as an empty
   // answer it cannot read).

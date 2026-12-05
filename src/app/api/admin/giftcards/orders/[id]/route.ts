@@ -2,12 +2,15 @@ import { NextRequest, NextResponse } from 'next/server'
 import { getGiftCardAdminContext } from '@/lib/giftcards/auth'
 import { giftshopAdminClient } from '@/lib/giftshop/data'
 import { fulfillOrder, deliverOrder } from '@/lib/giftshop/fulfillment'
+import { onlineSalesGate } from '@/lib/giftcards/onlineSalesGate'
 
 // POST /api/admin/giftcards/orders/[id] { action }
 //   resend        → re-run delivery (emails/WhatsApp)
 //   retry_mindbody→ post a failed Mindbody sale again (re-runs fulfillment)
 //   mark_paid     → operator verified the payment in the Tilopay portal
 //                   (lost-redirect case); requires typing the tpt id
+// The desk of the branch these sales are recorded at may do the first two;
+// mark_paid stays with administration (lib/giftcards/onlineSalesAccess.ts).
 export async function POST(
   request: NextRequest,
   { params }: { params: Promise<{ id: string }> }
@@ -19,6 +22,8 @@ export async function POST(
   const body = await request.json().catch(() => ({}))
   const action = body.action as string
   const supabase = giftshopAdminClient()
+  const gate = await onlineSalesGate(supabase, ctx, { screen: 'card', action })
+  if (gate.refused) return gate.refused
 
   const { data: order } = await supabase.from('gc_orders').select('id, status, recipient_email').eq('id', id).single()
   if (!order) return NextResponse.json({ error: 'Not found' }, { status: 404 })

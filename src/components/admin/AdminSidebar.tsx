@@ -13,6 +13,8 @@ interface AdminSidebarProps {
   isLocationRestricted?: boolean
   locationName?: string | null
   isMobileManager?: boolean
+  /** A branch desk that also gets the online sales screens (lib/admin/scope.ts). */
+  onlineSales?: boolean
   /** Mobile drawer state — ignored on lg+ where the sidebar is always visible. */
   isOpen?: boolean
   onClose?: () => void
@@ -22,6 +24,7 @@ export function AdminSidebar({
   isLocationRestricted = false,
   locationName = null,
   isMobileManager = false,
+  onlineSales = false,
   isOpen = false,
   onClose,
 }: AdminSidebarProps) {
@@ -54,8 +57,8 @@ export function AdminSidebar({
 
   const effectiveMM = clientMM ?? isMobileManager
   const nav = useMemo(
-    () => resolveNav({ isMobileManager: effectiveMM, isLocationRestricted }),
-    [effectiveMM, isLocationRestricted],
+    () => resolveNav({ isMobileManager: effectiveMM, isLocationRestricted, onlineSales }),
+    [effectiveMM, isLocationRestricted, onlineSales],
   )
 
   // Which group the current route lives in. It isn't force-opened — the group

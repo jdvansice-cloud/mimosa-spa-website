@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useState } from 'react'
 import { AlertTriangle, Loader2, RefreshCw, ShoppingBag } from 'lucide-react'
 import { AdminPage } from '@/components/admin/AdminPage'
+import { mayDoOnlineSalesAction, type OnlineSalesAccess } from '@/lib/giftcards/onlineSalesAccess'
 import { AdminTable, CardField, StatusPill, type AdminColumn } from '@/components/admin/AdminTable'
 import {
   VALUE_MISMATCH_PREFIX, canRetryOrder, captureUnconfirmed, cardValueMismatch, currentFailure, failureIsOver, holdNotReleased,
@@ -105,6 +106,11 @@ export default function AdminPedidosPage() {
   const [releaseRefused, setReleaseRefused] = useState<string | null>(null)
   const [onlyAttention, setOnlyAttention] = useState(false)
   const [expanded, setExpanded] = useState<string | null>(null)
+  // What this admin may do here: everything, or what the desk of the branch
+  // online sales are recorded at may (lib/giftcards/onlineSalesAccess.ts). The
+  // API refuses the rest either way; this only keeps those buttons off screen.
+  const [access, setAccess] = useState<OnlineSalesAccess>('full')
+  const may = (action: string) => mayDoOnlineSalesAction(access, 'order', action)
 
   const load = useCallback(async () => {
     setLoading(true)
@@ -115,6 +121,7 @@ export default function AdminPedidosPage() {
       const json = await res.json()
       if (!res.ok) throw new Error(json.error || 'Error')
       setOrders(json.data ?? [])
+      setAccess(json.access ?? 'full')
     } catch (e) {
       setError(e instanceof Error ? e.message : 'Error')
     } finally {
@@ -265,7 +272,7 @@ export default function AdminPedidosPage() {
       {/* Only for a paid order with work left: "Reintentar" runs the paid-order
           pipeline, so it is never offered for a declined, abandoned, cancelled
           or refunded order, nor for a finished one with nothing owed. */}
-      {canRetryOrder(o) && !posRefundPending(o) && (
+      {canRetryOrder(o) && !posRefundPending(o) && may(o.failure_code === 'capture_failed' ? 'capture' : 'retry') && (
         <button
           onClick={() => act(o.id, o.failure_code === 'capture_failed' ? 'capture' : 'retry')}
           disabled={busyId === o.id}
@@ -278,7 +285,7 @@ export default function AdminPedidosPage() {
           again; this is for when the Tilopay portal already shows the charge
           (its answer was lost, or the hold had been captured before), and
           asking again only gets refused. */}
-      {captureUnconfirmed(o) && (
+      {captureUnconfirmed(o) && may('charge_confirmed') && (
         <button onClick={() => act(o.id, 'charge_confirmed')} disabled={busyId === o.id}
           className="min-h-[44px] rounded-lg border border-beige-400 px-3 text-xs disabled:opacity-50">
           Ya está cobrado
@@ -288,25 +295,25 @@ export default function AdminPedidosPage() {
           closed) and the charge is not in Tilopay: give the order up. Tilopay
           is asked to release the hold; only after it refuses is closing the
           order on the word of staff offered. */}
-      {captureUnconfirmed(o) && (
+      {captureUnconfirmed(o) && may('close_uncharged') && (
         <button onClick={() => act(o.id, 'close_uncharged')} disabled={busyId === o.id}
           className="min-h-[44px] rounded-lg border border-beige-400 px-3 text-xs text-red-600 disabled:opacity-50">
           Cerrar sin cobrar
         </button>
       )}
-      {captureUnconfirmed(o) && releaseRefused === o.id && (
+      {captureUnconfirmed(o) && releaseRefused === o.id && may('no_charge_confirmed') && (
         <button onClick={() => act(o.id, 'no_charge_confirmed')} disabled={busyId === o.id}
           className="min-h-[44px] rounded-lg border border-beige-400 px-3 text-xs text-red-600 disabled:opacity-50">
           Cerrar de todos modos
         </button>
       )}
-      {posRefundPending(o) && (
+      {posRefundPending(o) && may('pos_refund_done') && (
         <button onClick={() => act(o.id, 'pos_refund_done')} disabled={busyId === o.id}
           className="min-h-[44px] rounded-lg bg-dark px-3 text-xs font-medium text-cream disabled:opacity-50">
           {busyId === o.id ? <Loader2 className="h-3 w-3 animate-spin" /> : 'Ya registré el reembolso'}
         </button>
       )}
-      {o.status === 'authorized' && (
+      {o.status === 'authorized' && may('void') && (
         <button onClick={() => act(o.id, 'void')} disabled={busyId === o.id}
           className="min-h-[44px] rounded-lg border border-beige-400 px-3 text-xs disabled:opacity-50">
           Anular
@@ -315,7 +322,7 @@ export default function AdminPedidosPage() {
       {/* A lost slot whose hold was not released: try the release again at
           Tilopay, or confirm it is already gone there (it lapsed, or was
           released in the Tilopay portal). */}
-      {holdNotReleased(o) && (
+      {holdNotReleased(o) && may('void') && (
         <>
           <button onClick={() => act(o.id, 'void')} disabled={busyId === o.id}
             className="min-h-[44px] rounded-lg bg-dark px-3 text-xs font-medium text-cream disabled:opacity-50">
@@ -327,13 +334,13 @@ export default function AdminPedidosPage() {
           </button>
         </>
       )}
-      {cardValueMismatch(o) && (
+      {cardValueMismatch(o) && may('card_value_checked') && (
         <button onClick={() => act(o.id, 'card_value_checked')} disabled={busyId === o.id}
           className="min-h-[44px] rounded-lg border border-beige-400 px-3 text-xs disabled:opacity-50">
           Valor corregido en Mindbody
         </button>
       )}
-      {['captured', 'posted', 'invoiced', 'fulfilled'].includes(o.status) && (
+      {['captured', 'posted', 'invoiced', 'fulfilled'].includes(o.status) && may('refund') && (
         <button onClick={() => act(o.id, 'refund')} disabled={busyId === o.id}
           className="min-h-[44px] rounded-lg border border-beige-400 px-3 text-xs text-red-600 disabled:opacity-50">
           Reembolsar
@@ -459,6 +466,12 @@ export default function AdminPedidosPage() {
             <AlertTriangle className="h-4 w-4 shrink-0" />
             {attentionCount} pedido(s) necesitan atención (proceso incompleto, reembolso por registrar, retención sin liberar o gift card con valor distinto).
           </div>
+        )}
+        {access === 'branch' && (
+          <p className="rounded-lg bg-beige/60 px-4 py-3 text-sm text-warm-gray-500">
+            Estas ventas se registran en tu sucursal. Aquí puedes reintentar un pedido pagado que quedó incompleto y confirmar
+            lo que ya registraste en Mindbody. Reembolsos, anulaciones y cierres los hace administración.
+          </p>
         )}
         {actionError && (
           <div className="rounded-lg border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-700" role="alert">
