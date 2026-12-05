@@ -155,6 +155,78 @@ describe('PATCH one card', () => {
   })
 })
 
+describe('PATCH the print options of a card to be picked up at a spa', () => {
+  const patch = (id: string, body: Record<string, unknown>) =>
+    PATCH(
+      new NextRequest(`https://mimosa.example/api/admin/giftcards/issued/${id}`, { method: 'PATCH', body: JSON.stringify(body) }),
+      params(id),
+    )
+  const cardRow = (id: string) => state.tables.gift_cards.find(r => r.id === id)!
+
+  beforeEach(() => {
+    // The online card 'web' is to be picked up at San Francisco.
+    Object.assign(cardRow('web'), { print_amount: true, print_message: true, print_recipient: true, print_treatments: false })
+    state.tables.gc_orders = [
+      { id: 'o1', gift_card_id: 'web', pickup_config_id: 'cfg-sf', pickup_delivered_at: null },
+    ]
+  })
+
+  it('lets the pick-up spa switch what prints, and nothing else changes', async () => {
+    as('cfg-sf')
+    const res = await patch('web', { print_amount: false, print_message: false })
+    expect(res.status).toBe(200)
+    expect(cardRow('web')).toMatchObject({ print_amount: false, print_message: false, print_recipient: true, buyer_name: 'Ana', amount_cents: 5000 })
+  })
+
+  it('works on an online card Mindbody already counts as sold', async () => {
+    as('cfg-sf')
+    cardRow('web').sold_at = '2026-12-05T10:05:00.000Z'
+    expect((await patch('web', { print_amount: false })).status).toBe(200)
+    expect(cardRow('web').print_amount).toBe(false)
+  })
+
+  it('refuses any other field from the pick-up spa, and writes nothing', async () => {
+    as('cfg-sf')
+    const res = await patch('web', { print_amount: false, buyer_name: 'Otro' })
+    expect(res.status).toBe(403)
+    expect(cardRow('web')).toMatchObject({ print_amount: true, buyer_name: 'Ana' })
+  })
+
+  it('refuses the pick-up spa once the card was handed over', async () => {
+    as('cfg-sf')
+    state.tables.gc_orders[0].pickup_delivered_at = '2026-12-06T10:00:00.000Z'
+    const res = await patch('web', { print_amount: false })
+    expect(res.status).toBe(403)
+    expect(await res.json()).toEqual({ error: 'Esta tarjeta es de otra sede: solo consulta.' })
+    expect(cardRow('web').print_amount).toBe(true)
+  })
+
+  it('refuses the other spa', async () => {
+    as('cfg-cde')
+    expect((await patch('web', { print_amount: false })).status).toBe(403)
+    expect(cardRow('web').print_amount).toBe(true)
+  })
+
+  it('refuses a value that is not true or false', async () => {
+    as('cfg-sf')
+    expect((await patch('web', { print_amount: 'no' })).status).toBe(400)
+    expect((await patch('web', {})).status).toBe(400)
+    expect(cardRow('web').print_amount).toBe(true)
+  })
+
+  it('treats the card as a plain foreign card when its order cannot be read', async () => {
+    as('cfg-sf')
+    state.notRead = 'gc_orders'
+    expect((await patch('web', { print_amount: false })).status).toBe(403)
+  })
+
+  it('leaves a full admin exactly as before: a whole edit, refused on a sold card', async () => {
+    as(null)
+    cardRow('web').sold_at = '2026-12-05T10:05:00.000Z'
+    expect((await patch('web', { print_amount: false })).status).toBe(409)
+  })
+})
+
 describe('POST sync', () => {
   it('stays open to a desk on a card of another branch', async () => {
     as('cfg-cde')

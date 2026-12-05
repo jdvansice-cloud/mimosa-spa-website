@@ -1,5 +1,5 @@
 import { NextRequest, NextResponse } from 'next/server'
-import { createClient } from '@supabase/supabase-js'
+import { createClient, type SupabaseClient } from '@supabase/supabase-js'
 import { getGiftCardAdminContext } from '@/lib/giftcards/auth'
 import { mayDoCardAction, type CardAction } from '@/lib/giftcards/cardAccess'
 import { originLabel } from '@/lib/giftcards/cardOrigin'
@@ -141,7 +141,7 @@ export async function PATCH(
     return NextResponse.json({ error: loadError?.message || 'Not found' }, { status: 404 })
   }
   if (!mayDoCardAction(ctx, card, 'edit')) {
-    return NextResponse.json({ error: FOREIGN_CARD }, { status: 403 })
+    return printOptionsOnly(request, supabase, ctx, card)
   }
   if (card.sold_at || card.redeemed_at || card.voided_at) {
     return NextResponse.json(
@@ -217,6 +217,73 @@ export async function PATCH(
     .single()
   if (error) {
     console.error('gift_cards edit error:', error)
+    return NextResponse.json({ error: error.message }, { status: 500 })
+  }
+  return NextResponse.json({ data })
+}
+
+const PRINT_KEYS = ['print_amount', 'print_message', 'print_recipient', 'print_treatments'] as const
+
+/**
+ * A desk that may not edit the card may still switch what its printed label
+ * shows when the card is to be picked up at that desk's spa and has not been
+ * handed over (mayDoCardAction 'print_options'). Only the four print fields:
+ * a body with any other key is refused and nothing is written. An online card
+ * becomes "sold" as soon as its balance is synced with Mindbody, so the sold
+ * card's 409 does not apply here (the label is not money); a voided card is
+ * still refused.
+ */
+async function printOptionsOnly(
+  request: NextRequest,
+  supabase: SupabaseClient,
+  ctx: { locationConfigId: string | null },
+  card: { id: string; gift_card_serial_config_id: string | null; voided_at: string | null },
+) {
+  // The pick-up columns may not exist yet ('*'); an order that cannot be read is "not a pick-up card".
+  const { data: order, error: orderError } = await supabase
+    .from('gc_orders')
+    .select('*')
+    .eq('gift_card_id', card.id)
+    .limit(1)
+    .maybeSingle()
+  if (orderError) console.error('gc_orders read error:', orderError)
+  const pickup = (order ?? {}) as { pickup_config_id?: string | null; pickup_delivered_at?: string | null }
+  const ref = { ...card, pickup_config_id: pickup.pickup_config_id ?? null, pickup_delivered_at: pickup.pickup_delivered_at ?? null }
+  if (!mayDoCardAction(ctx, ref, 'print_options')) {
+    return NextResponse.json({ error: FOREIGN_CARD }, { status: 403 })
+  }
+
+  let body: Record<string, unknown>
+  try {
+    body = await request.json()
+  } catch {
+    return NextResponse.json({ error: 'Invalid JSON' }, { status: 400 })
+  }
+  if (!body || typeof body !== 'object' || Array.isArray(body)) {
+    return NextResponse.json({ error: 'Invalid JSON' }, { status: 400 })
+  }
+  const keys = Object.keys(body)
+  if (keys.some(k => !(PRINT_KEYS as readonly string[]).includes(k))) {
+    return NextResponse.json(
+      { error: 'En esta tarjeta solo se puede cambiar lo que se imprime.' },
+      { status: 403 }
+    )
+  }
+  if (keys.length === 0 || keys.some(k => typeof body[k] !== 'boolean')) {
+    return NextResponse.json({ error: 'Opciones de impresión no válidas' }, { status: 400 })
+  }
+  if (card.voided_at) {
+    return NextResponse.json({ error: 'La Gift Card está anulada.' }, { status: 409 })
+  }
+
+  const { data, error } = await supabase
+    .from('gift_cards')
+    .update(Object.fromEntries(keys.map(k => [k, body[k]])))
+    .eq('id', card.id)
+    .select()
+    .single()
+  if (error) {
+    console.error('gift_cards print options error:', error)
     return NextResponse.json({ error: error.message }, { status: 500 })
   }
   return NextResponse.json({ data })
