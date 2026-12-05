@@ -1,4 +1,4 @@
-import { describe, it, expect, vi, beforeEach } from 'vitest'
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 import { NextRequest } from 'next/server'
 import { fakeSupabase, type FakeTables } from '@/lib/testing/fakeSupabase'
 
@@ -35,6 +35,8 @@ const card = (id: string, serial: string, config: string | null, extra: Record<s
   ...extra,
 })
 
+afterEach(() => vi.restoreAllMocks())
+
 beforeEach(() => {
   state.ctx = null
   state.notRead = null
@@ -48,7 +50,7 @@ beforeEach(() => {
     gift_card_serial_config: [
       { id: 'cfg-cde', location_name: 'Mimosa Spa | Costa del Este' },
       { id: 'cfg-sf', location_name: 'Mimosa Spa | San Francisco' },
-      { id: 'cfg-online', location_name: 'Online' },
+      { id: 'cfg-online', location_name: 'Mimosa Spa | Tienda' },
     ],
     gc_shop_settings: [{ id: 1, serial_config_id: 'cfg-online' }],
   }
@@ -121,6 +123,7 @@ describe('GET /api/admin/giftcards/issued', () => {
       { id: 'cfg-sf', label: 'Mimosa Spa | San Francisco' },
       { id: 'cfg-online', label: 'Online' },
     ])
+    expect(body.data.find((r: { serial: string }) => r.serial === 'WEB-000001').origin).toBe('Online')
   })
 
   it('still answers, with Sin sede, when the series cannot be read, and logs it', async () => {
@@ -144,6 +147,7 @@ describe('GET /api/admin/giftcards/issued', () => {
 
     expect(status).toBe(200)
     expect(body.data.find((r: { serial: string }) => r.serial === 'PCE-000001').origin).toBe('Mimosa Spa | Costa del Este')
+    expect(body.data.find((r: { serial: string }) => r.serial === 'WEB-000001').origin).toBe('Mimosa Spa | Tienda')
     expect(console.error).toHaveBeenCalled()
   })
 
@@ -156,5 +160,13 @@ describe('GET /api/admin/giftcards/issued', () => {
     expect(paged.total).toBe(3)
     expect(paged.totalPages).toBe(2)
     expect(paged.data).toHaveLength(1)
+  })
+
+  it('keeps the kind filter: Privilege apart from every other card', async () => {
+    as(null)
+    state.tables.gift_cards[1].format = 'privilege'
+
+    expect(serials((await list('?kind=privilege')).body)).toEqual(['PSF-000001'])
+    expect(serials((await list('?kind=gift')).body)).toEqual(['PCE-000001', 'WEB-000001'])
   })
 })

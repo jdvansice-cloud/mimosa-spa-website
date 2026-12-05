@@ -104,19 +104,13 @@ export async function GET(request: NextRequest) {
 
   // Origin labels. If either read fails the list still answers: the cards
   // whose origin cannot be named read "Sin sede".
-  const { data: configRows, error: configError } = await supabase
-    .from('gift_card_serial_config')
-    .select('id, location_name')
-    .order('location_name', { ascending: true })
+  const [{ data: configRows, error: configError }, { data: shopRow, error: shopError }] = await Promise.all([
+    supabase.from('gift_card_serial_config').select('id, location_name').order('location_name', { ascending: true }),
+    supabase.from('gc_shop_settings').select('serial_config_id').limit(1).maybeSingle(),
+  ])
   if (configError) console.error('gift_card_serial_config read error:', configError)
-  const configs = (configRows ?? []) as { id: string; location_name: string }[]
-
-  const { data: shopRow, error: shopError } = await supabase
-    .from('gc_shop_settings')
-    .select('serial_config_id')
-    .limit(1)
-    .maybeSingle()
   if (shopError) console.error('gc_shop_settings read error:', shopError)
+  const configs = (configRows ?? []) as { id: string; location_name: string }[]
   const shopSeriesId = (shopRow as { serial_config_id: string | null } | null)?.serial_config_id ?? null
 
   const origins = configs.map(c => ({ id: c.id, label: originLabel(c.id, configs, shopSeriesId) }))
