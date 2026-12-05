@@ -1,10 +1,17 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { createClient } from '@supabase/supabase-js'
 import { getGiftCardAdminContext } from '@/lib/giftcards/auth'
+import { mayDoCardAction, type CardAction } from '@/lib/giftcards/cardAccess'
+import { originLabel } from '@/lib/giftcards/cardOrigin'
 import { PRIVILEGE_BEARER, PRIVILEGE_FORMAT, privilegeExpiresAt, privilegeValueError } from '@/lib/giftcards/privilege'
 
 const supabaseUrl = process.env.NEXT_PUBLIC_SUPABASE_URL!
 const supabaseServiceKey = process.env.SUPABASE_SERVICE_ROLE_KEY!
+
+const CARD_ACTIONS: CardAction[] = [
+  'view', 'print', 'sync', 'resend', 'edit', 'void', 'delete', 'mark_sold', 'print_options',
+]
+const FOREIGN_CARD = 'Esta tarjeta es de otra sede: solo consulta.'
 
 export async function GET(
   _request: NextRequest,
@@ -26,14 +33,10 @@ export async function GET(
     return NextResponse.json({ error: error?.message || 'Not found' }, { status: 404 })
   }
 
-  // Location-restricted admins can only view their own location's cards.
-  if (
-    ctx.locationConfigId &&
-    data.gift_card_serial_config_id &&
-    data.gift_card_serial_config_id !== ctx.locationConfigId
-  ) {
-    return NextResponse.json({ error: 'Forbidden' }, { status: 403 })
-  }
+  // Every desk may open any card; what it may change is in `may`.
+  const may = Object.fromEntries(
+    CARD_ACTIONS.map(action => [action, mayDoCardAction(ctx, data, action)]),
+  ) as Record<CardAction, boolean>
 
   // Resolve the two UUIDs the detail view would otherwise show raw: who
   // issued the card and which sede's serial series it belongs to.
@@ -53,7 +56,25 @@ export async function GET(
     locationName = cfg ? `${cfg.location_name} (${cfg.prefix})` : null
   }
 
-  return NextResponse.json({ data: { ...data, issued_by_email: issuedByEmail, location_label: locationName } })
+  // Origin label. If either read fails the card still answers: it reads "Sin sede".
+  const [{ data: configRows, error: configError }, { data: shopRow, error: shopError }] = await Promise.all([
+    supabase.from('gift_card_serial_config').select('id, location_name'),
+    supabase.from('gc_shop_settings').select('serial_config_id').limit(1).maybeSingle(),
+  ])
+  if (configError) console.error('gift_card_serial_config read error:', configError)
+  if (shopError) console.error('gc_shop_settings read error:', shopError)
+  const shopSeriesId = (shopRow as { serial_config_id: string | null } | null)?.serial_config_id ?? null
+  const origin = originLabel(
+    data.gift_card_serial_config_id,
+    (configRows ?? []) as { id: string; location_name: string }[],
+    shopSeriesId,
+  )
+
+  return NextResponse.json({
+    data: { ...data, issued_by_email: issuedByEmail, location_label: locationName },
+    may,
+    origin,
+  })
 }
 
 interface EditPayload {
@@ -101,12 +122,8 @@ export async function PATCH(
   if (loadError || !card) {
     return NextResponse.json({ error: loadError?.message || 'Not found' }, { status: 404 })
   }
-  if (
-    ctx.locationConfigId &&
-    card.gift_card_serial_config_id &&
-    card.gift_card_serial_config_id !== ctx.locationConfigId
-  ) {
-    return NextResponse.json({ error: 'Forbidden' }, { status: 403 })
+  if (!mayDoCardAction(ctx, card, 'edit')) {
+    return NextResponse.json({ error: FOREIGN_CARD }, { status: 403 })
   }
   if (card.sold_at || card.redeemed_at || card.voided_at) {
     return NextResponse.json(

@@ -145,9 +145,7 @@ export default function AdminGcOrdersPage() {
             Marcar pagada
           </button>
         )}
-        {/* A branch desk opens only the cards of its own series in "Emitidas":
-            the print page of an online card would answer it "not found". */}
-        {o.gift_card_id && access === 'full' && (
+        {o.gift_card_id && (
           <Link href={`/admin/giftcards/issued/${o.gift_card_id}/print`}
             className="inline-flex items-center min-h-[44px] rounded-lg border border-beige-400 px-3 text-warm-gray-500 hover:text-dark hover:bg-beige/50">
             Imprimir

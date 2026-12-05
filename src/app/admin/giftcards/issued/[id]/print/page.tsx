@@ -12,6 +12,7 @@ import {
   LabelCard,
   formatLabelMoney,
 } from '@/components/admin/giftcards/labels'
+import type { CardAction } from '@/lib/giftcards/cardAccess'
 import { printGiftCardLabel, printTestLabel, savePrinter, QzError } from '@/lib/qz/qzPrint'
 
 interface GiftCard extends LabelCard {
@@ -35,6 +36,8 @@ export default function GiftCardPrintPage() {
   const id = params?.id
   const [card, setCard] = useState<GiftCard | null>(null)
   const [error, setError] = useState<string | null>(null)
+  const [may, setMay] = useState<Partial<Record<CardAction, boolean>>>({})
+  const [origin, setOrigin] = useState<string | null>(null)
   const [syncing, setSyncing] = useState(false)
   const [syncMessage, setSyncMessage] = useState<string | null>(null)
   const [printing, setPrinting] = useState(false)
@@ -49,6 +52,8 @@ export default function GiftCardPrintPage() {
         const data = await res.json()
         if (!res.ok) throw new Error(data?.error || 'No encontrada')
         setCard(data.data)
+        setMay(data.may ?? {})
+        setOrigin(data.origin ?? null)
       } catch (e) {
         setError(e instanceof Error ? e.message : 'No encontrada')
       }
@@ -67,7 +72,7 @@ export default function GiftCardPrintPage() {
         setSyncMessage(data.message || 'No encontrada en Mindbody todavía.')
       } else {
         setSyncMessage('Sincronizada con Mindbody.')
-        setCard(data.data)
+        setCard(prev => (prev ? { ...prev, ...data.data } : data.data))
       }
     } catch (e) {
       setSyncMessage(e instanceof Error ? e.message : 'Error al sincronizar')
@@ -132,6 +137,15 @@ export default function GiftCardPrintPage() {
 
   return (
     <div>
+      {(origin || may.edit === false) && (
+        <div className="mb-4 no-print text-sm text-warm-gray">
+          {origin && <span>Origen: <span className="font-medium text-dark">{origin}</span></span>}
+          {may.edit === false && (
+            <span className="ml-3 text-amber-700">Tarjeta de otra sede: solo consulta</span>
+          )}
+        </div>
+      )}
+
       {/* Mindbody sync status */}
       <div className="mb-4 no-print">
         <div className="rounded-lg border border-beige-300 bg-white p-4 flex flex-wrap items-center gap-4">
@@ -180,7 +194,7 @@ export default function GiftCardPrintPage() {
           <Link href="/admin/giftcards/manual">
             <Button variant="outline" leftIcon={<BookOpen className="h-4 w-4" />}>Manual</Button>
           </Link>
-          {!card.sold_at && !card.redeemed_at && !card.voided_at && (
+          {may.edit !== false && !card.sold_at && !card.redeemed_at && !card.voided_at && (
             <Link href={`/admin/giftcards/issued/${card.id}/edit`}>
               <Button variant="outline" leftIcon={<Pencil className="h-4 w-4" />}>Editar</Button>
             </Link>

@@ -8,6 +8,7 @@ import { AdminPage } from '@/components/admin/AdminPage'
 import { GiftCardDetail, type GiftCardDetailData } from '@/components/admin/giftcards/GiftCardDetail'
 import { StatusPill } from '@/components/admin/AdminTable'
 import { Button } from '@/components/ui'
+import type { CardAction } from '@/lib/giftcards/cardAccess'
 
 /**
  * Standalone view of one gift card — the deep-linkable version of the inline
@@ -26,6 +27,8 @@ export default function GiftCardDetailPage() {
   const params = useParams<{ id: string }>()
   const id = params?.id
   const [card, setCard] = useState<GiftCardDetailData | null>(null)
+  const [may, setMay] = useState<Partial<Record<CardAction, boolean>>>({})
+  const [origin, setOrigin] = useState<string | null>(null)
   const [error, setError] = useState<string | null>(null)
   const [syncing, setSyncing] = useState(false)
   const [toast, setToast] = useState<string | null>(null)
@@ -37,6 +40,8 @@ export default function GiftCardDetailPage() {
       const data = await res.json()
       if (!res.ok) throw new Error(data?.error || 'No encontrada')
       setCard(data.data)
+      setMay(data.may ?? {})
+      setOrigin(data.origin ?? null)
     } catch (e) {
       setError(e instanceof Error ? e.message : 'No encontrada')
     }
@@ -89,21 +94,33 @@ export default function GiftCardDetailPage() {
       title={card.serial}
       icon={Gift}
       breadcrumb={{ href: '/admin/giftcards/issued', label: 'Emitidas' }}
-      description={<StatusPill tone={st.tone}>{st.label}</StatusPill>}
+      description={
+        <span className="inline-flex flex-wrap items-center gap-2">
+          <StatusPill tone={st.tone}>{st.label}</StatusPill>
+          {origin && <span className="text-sm text-warm-gray">Origen: {origin}</span>}
+          {may.edit === false && (
+            <span className="text-sm text-amber-700">Tarjeta de otra sede: solo consulta</span>
+          )}
+        </span>
+      }
       actions={
         <>
-          <Button variant="secondary" onClick={handleSync} disabled={syncing}
-            leftIcon={syncing ? <Loader2 className="h-4 w-4 animate-spin" /> : <RefreshCw className="h-4 w-4" />}>
-            Sincronizar
-          </Button>
-          {!card.sold_at && !card.redeemed_at && !card.voided_at && (
+          {may.sync !== false && (
+            <Button variant="secondary" onClick={handleSync} disabled={syncing}
+              leftIcon={syncing ? <Loader2 className="h-4 w-4 animate-spin" /> : <RefreshCw className="h-4 w-4" />}>
+              Sincronizar
+            </Button>
+          )}
+          {may.edit !== false && !card.sold_at && !card.redeemed_at && !card.voided_at && (
             <Link href={`/admin/giftcards/issued/${card.id}/edit`}>
               <Button variant="secondary" leftIcon={<Pencil className="h-4 w-4" />}>Editar</Button>
             </Link>
           )}
-          <Link href={`/admin/giftcards/issued/${card.id}/print`}>
-            <Button leftIcon={<Printer className="h-4 w-4" />}>Imprimir etiqueta</Button>
-          </Link>
+          {may.print !== false && (
+            <Link href={`/admin/giftcards/issued/${card.id}/print`}>
+              <Button leftIcon={<Printer className="h-4 w-4" />}>Imprimir etiqueta</Button>
+            </Link>
+          )}
         </>
       }
     >

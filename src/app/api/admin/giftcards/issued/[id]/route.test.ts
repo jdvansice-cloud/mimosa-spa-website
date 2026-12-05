@@ -1,0 +1,145 @@
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
+import { NextRequest } from 'next/server'
+import type { FakeTables } from '@/lib/testing/fakeSupabase'
+
+// One card: any desk may open and print it, only its own desk changes it.
+
+const state = vi.hoisted(() => ({
+  ctx: null as { userId: string; email: null; locationConfigId: string | null } | null,
+  tables: {} as Record<string, Array<Record<string, unknown>>>,
+  notRead: null as string | null,
+}))
+vi.mock('@/lib/giftcards/auth', () => ({ getGiftCardAdminContext: async () => state.ctx }))
+vi.mock('@supabase/supabase-js', async () => {
+  const { fakeSupabase: fake } = await import('@/lib/testing/fakeSupabase')
+  return {
+    createClient: () => fake(state.tables as FakeTables, { readFails: (table) => table === state.notRead }),
+  }
+})
+const mindbody = vi.hoisted(() => ({
+  getGiftCardBalance: vi.fn(async () => ({ BarcodeId: 'bar-1', RemainingBalance: 50 })),
+  findGiftCardSale: vi.fn(async () => null),
+}))
+vi.mock('@/lib/booking/mindbody', () => ({ getGiftCardBalance: mindbody.getGiftCardBalance }))
+vi.mock('@/lib/giftcards/saleLookup', () => ({ findGiftCardSale: mindbody.findGiftCardSale }))
+
+import { GET, PATCH } from './route'
+import { POST as SYNC } from './sync/route'
+
+const params = (id: string) => ({ params: Promise.resolve({ id }) })
+const as = (locationConfigId: string | null) => {
+  state.ctx = { userId: 'u1', email: null, locationConfigId }
+}
+const edit = (id: string) =>
+  PATCH(
+    new NextRequest(`https://mimosa.example/api/admin/giftcards/issued/${id}`, {
+      method: 'PATCH',
+      body: JSON.stringify({
+        buyer_name: 'Nuevo', recipient_name: 'Luis', amount_cents: 7000,
+        print_amount: true, print_message: false, print_recipient: true, print_treatments: false,
+      }),
+    }),
+    params(id),
+  )
+const buyerOf = (id: string) => state.tables.gift_cards.find(r => r.id === id)?.buyer_name
+
+const card = (id: string, serial: string, config: string | null) => ({
+  id, serial, format: 'gift', buyer_name: 'Ana', recipient_name: 'Luis', amount_cents: 5000,
+  gift_card_serial_config_id: config, issued_at: '2026-12-05T10:00:00.000Z',
+  sold_at: null, redeemed_at: null, voided_at: null, issued_by: null,
+})
+
+afterEach(() => vi.restoreAllMocks())
+
+beforeEach(() => {
+  state.ctx = null
+  state.notRead = null
+  mindbody.getGiftCardBalance.mockClear()
+  vi.spyOn(console, 'error').mockImplementation(() => {})
+  state.tables = {
+    gift_cards: [
+      card('own', 'PCE-000001', 'cfg-cde'),
+      card('foreign', 'PSF-000001', 'cfg-sf'),
+      card('web', 'WEB-000001', 'cfg-online'),
+    ],
+    gift_card_serial_config: [
+      { id: 'cfg-cde', location_name: 'Mimosa Spa | Costa del Este', prefix: 'PCE' },
+      { id: 'cfg-sf', location_name: 'Mimosa Spa | San Francisco', prefix: 'PSF' },
+      { id: 'cfg-online', location_name: 'Mimosa Spa | Tienda', prefix: 'WEB' },
+    ],
+    gc_shop_settings: [{ id: 1, serial_config_id: 'cfg-online' }],
+    profiles: [],
+  }
+})
+
+describe('GET one card', () => {
+  it('opens a card of the other branch for a desk, read-only', async () => {
+    as('cfg-cde')
+    const res = await GET(new NextRequest('https://mimosa.example/x'), params('foreign'))
+    const body = await res.json()
+    expect(res.status).toBe(200)
+    expect(body.data.serial).toBe('PSF-000001')
+    expect(body.may.edit).toBe(false)
+    expect(body.may.void).toBe(false)
+    expect(body.may.print).toBe(true)
+    expect(body.may.sync).toBe(true)
+    expect(body.origin).toBe('Mimosa Spa | San Francisco')
+  })
+
+  it('names the shop as Online and lets the desk open it', async () => {
+    as('cfg-cde')
+    const body = await (await GET(new NextRequest('https://mimosa.example/x'), params('web'))).json()
+    expect(body.origin).toBe('Online')
+    expect(body.may.view).toBe(true)
+  })
+
+  it('allows everything on its own card', async () => {
+    as('cfg-cde')
+    const body = await (await GET(new NextRequest('https://mimosa.example/x'), params('own'))).json()
+    expect(Object.values(body.may).every(v => v === true)).toBe(true)
+  })
+
+  it('still answers when the origin reads fail', async () => {
+    as('cfg-cde')
+    state.notRead = 'gc_shop_settings'
+    const res = await GET(new NextRequest('https://mimosa.example/x'), params('foreign'))
+    expect(res.status).toBe(200)
+  })
+
+  it('answers 401 to someone who is not an admin', async () => {
+    expect((await GET(new NextRequest('https://mimosa.example/x'), params('own'))).status).toBe(401)
+  })
+})
+
+describe('PATCH one card', () => {
+  it('refuses a desk on a card of another origin and leaves the row alone', async () => {
+    as('cfg-cde')
+    for (const id of ['foreign', 'web']) {
+      const res = await edit(id)
+      expect(res.status).toBe(403)
+      expect(await res.json()).toEqual({ error: 'Esta tarjeta es de otra sede: solo consulta.' })
+      expect(buyerOf(id)).toBe('Ana')
+    }
+  })
+
+  it('lets the desk edit its own card', async () => {
+    as('cfg-cde')
+    expect((await edit('own')).status).toBe(200)
+    expect(buyerOf('own')).toBe('Nuevo')
+  })
+
+  it('lets a full admin edit any card', async () => {
+    as(null)
+    expect((await edit('foreign')).status).toBe(200)
+    expect(buyerOf('foreign')).toBe('Nuevo')
+  })
+})
+
+describe('POST sync', () => {
+  it('stays open to a desk on a card of another branch', async () => {
+    as('cfg-cde')
+    const res = await SYNC(new NextRequest('https://mimosa.example/x', { method: 'POST' }), params('foreign'))
+    expect(res.status).toBe(200)
+    expect(mindbody.getGiftCardBalance).toHaveBeenCalledWith('PSF-000001')
+  })
+})
