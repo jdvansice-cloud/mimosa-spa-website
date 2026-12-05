@@ -225,6 +225,82 @@ describe('a purchase of a card picked up at a spa and a card sent by email', () 
   })
 })
 
+describe('the emails of a purchase with a card picked up at a spa', () => {
+  const seed = (spa: Record<string, unknown> = {}) => {
+    seedPaidCardPurchase(2)
+    Object.assign(world.tables.order_items[0], { gc_recipient_email: null, gc_delivery_method: 'pickup', gc_pickup_config_id: 'cfg-cde' })
+    Object.assign(world.tables.order_items[1], { gc_recipient_name: 'Eva', gc_recipient_email: 'eva@example.com', gc_delivery_method: 'email' })
+    world.tables.gift_card_serial_config = [
+      { id: 'cfg-cde', location_name: 'Costa del Este', is_active: true, pickup_notify_email: 'cde@mimosa.example', ...spa },
+    ]
+  }
+  const mail = (to: string) => world.emails.find((e) => e.to === to)!
+
+  it('tells the buyer where to pick it up, and still gives the link to the digital card', async () => {
+    seed()
+    await run()
+
+    const receipt = mail('ana@example.com').html
+    expect(receipt).toContain('Para recoger en Costa del Este: te avisaremos por correo cuando esté lista.')
+    expect(receipt).toContain(`https://mimosa.example/gift/${world.tables.gift_cards[0].view_token}`)
+  })
+
+  it('tells staff where it is picked up, and sends the spa its own notice', async () => {
+    seed()
+    await run()
+
+    expect(emails()).toEqual([
+      'gift to eva@example.com',
+      'purchase to ana@example.com',
+      'purchase to ventas@mimosa.example',
+      'purchase to cde@mimosa.example',
+    ])
+    expect(mail('ventas@mimosa.example').html).toContain('Luis (MW-000001) · Para recoger en Costa del Este')
+    const notice = mail('cde@mimosa.example')
+    expect(notice.subject).toBe('Para recoger en Costa del Este: 1 gift card · MO-0004AB')
+    expect(notice.html).toContain('Luis (MW-000001)')
+    expect(notice.html).not.toContain('Eva')
+  })
+
+  it('sends no spa notice when the spa has no address', async () => {
+    seed({ pickup_notify_email: null })
+    await run()
+    expect(emails()).toEqual(['gift to eva@example.com', 'purchase to ana@example.com', 'purchase to ventas@mimosa.example'])
+  })
+
+  it.each([
+    ['refused', () => { world.refusedEmailsTo = ['cde@mimosa.example'] }],
+    ['unreachable', () => { world.throwingEmailsTo = ['cde@mimosa.example'] }],
+  ])('finishes the purchase as usual when the spa notice is %s', async (_how, failIt) => {
+    seed()
+    failIt()
+
+    expect(await run()).toEqual({ ok: true })
+
+    expect(emails()).toEqual(['gift to eva@example.com', 'purchase to ana@example.com', 'purchase to ventas@mimosa.example'])
+    expect(world.tables.orders[0].status).toBe('fulfilled')
+    expect(cards().every((c) => c.receipt_sent_at)).toBe(true)
+  })
+
+  it('still sends the receipt, naming "el spa", when the spa cannot be read', async () => {
+    seed()
+    world.failedReads = ['gift_card_serial_config']
+
+    expect(await run()).toEqual({ ok: true })
+
+    expect(mail('ana@example.com').html).toContain('Para recoger en el spa: te avisaremos por correo cuando esté lista.')
+    expect(emails()).toEqual(['gift to eva@example.com', 'purchase to ana@example.com', 'purchase to ventas@mimosa.example'])
+  })
+
+  // The column comes from a migration run by hand after this code ships.
+  it('reads no spa for a purchase with no pick-up card', async () => {
+    seedPaidCardPurchase(2)
+    world.failedReads = Array.from({ length: 20 }, () => 'gift_card_serial_config')
+    await run()
+    expect(world.failedReads).toHaveLength(20)
+  })
+})
+
 describe('a massage and a gift card in one bag', () => {
   // The sale's dry run, the sale itself and the card all pay with the same tender.
   it('asks Mindbody for the payment methods once', async () => {

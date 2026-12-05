@@ -10,6 +10,7 @@ import { GIFT_SHOP_PATH } from '@/lib/nav'
 import { bagDisplayTotals, selectBagCount, useBagStore } from '@/lib/bag/store'
 import { usd, usdWhole } from '@/lib/money'
 import { formatTreatmentNames } from '@/lib/giftcards/treatments'
+import { bagDeliveryLine } from '@/lib/giftshop/recap'
 
 const money = usd
 /** "$120" for whole amounts: a card's value, as the campaign artwork writes it. */
@@ -47,17 +48,6 @@ export function BagDrawer({ locale }: { locale: string }) {
       alive = false
     }
   }, [])
-
-  const deliveryLine = (g: (typeof giftCards)[number]): string => {
-    if (g.deliveryMethod === 'email' && g.recipientEmail) {
-      return en ? `by email to ${g.recipientEmail}` : `por correo a ${g.recipientEmail}`
-    }
-    if (g.deliveryMethod === 'whatsapp' && g.recipientPhone) {
-      const p = `+${g.recipientPhone.replace(/\D/g, '')}`
-      return en ? `by WhatsApp to ${p}` : `por WhatsApp al ${p}`
-    }
-    return en ? 'delivered to you' : 'te la entregamos a ti'
-  }
 
   // ESC to close + body scroll lock while open
   useEffect(() => {
@@ -210,7 +200,7 @@ export function BagDrawer({ locale }: { locale: string }) {
                       ) : null}
                       <p className="text-xs text-gray-500">
                         {g.recipientName ? `${en ? 'For' : 'Para'} ${g.recipientName} · ` : ''}
-                        {deliveryLine(g)}
+                        {bagDeliveryLine(g, locale)}
                       </p>
                     </div>
                   </div>

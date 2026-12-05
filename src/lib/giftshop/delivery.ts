@@ -28,6 +28,9 @@ export interface DeliveryRejected {
   error: string
 }
 
+/** Pick-up is switched off, or the spas that offer it could not be read. */
+export const PICKUP_UNAVAILABLE = 'La recogida en el spa no está disponible en este momento.'
+
 const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/
 
 function cleanEmail(v: unknown): string {
@@ -72,6 +75,7 @@ export function resolveDelivery(
     case 'self':
       return { ok: true, method: 'self', recipientEmail: null, recipientPhone: null, deliveryEmail: false, deliveryWhatsapp: false, allowSchedule: false, pickupConfigId: null }
     case 'pickup': {
+      if (!opts.pickupBranches?.length) return { ok: false, error: PICKUP_UNAVAILABLE }
       const id = typeof input.pickupConfigId === 'string' ? input.pickupConfigId : ''
       if (!id || !opts.pickupBranches?.includes(id)) return { ok: false, error: 'Elige el spa donde se recoge la tarjeta' }
       return { ok: true, method: 'pickup', recipientEmail: null, recipientPhone: null, deliveryEmail: false, deliveryWhatsapp: false, allowSchedule: false, pickupConfigId: id }

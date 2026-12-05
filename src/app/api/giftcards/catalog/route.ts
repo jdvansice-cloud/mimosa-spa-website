@@ -25,6 +25,8 @@ export async function GET(request: NextRequest) {
     whatsappDeliveryEnabled: settings.whatsapp_delivery_enabled,
     occasion: settings.occasion_slug,
     treatmentCards: page === 'giftcards' && treatmentCardsEnabled(settings),
+    // The spas where a physical card can be picked up; none on the Privilege page.
+    pickupBranches: page === 'giftcards' ? settings.pickupBranches ?? [] : [],
     items: catalog
       .filter((i) => soldOnOf(i.sold_on) === page)
       .map((i) => {

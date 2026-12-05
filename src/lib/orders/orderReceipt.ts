@@ -6,6 +6,7 @@ import type { SupabaseClient } from '@supabase/supabase-js'
 import type { LoadedOrder } from './pipeline'
 import { sendEmail, isEmailConfigured } from '@/lib/email/resend'
 import { requireShopSettings } from '@/lib/giftshop/data'
+import { pickupSpas } from '@/lib/giftshop/pickupBranches'
 import {
   orderReceiptEmail,
   type OrderReceiptData,
@@ -14,7 +15,7 @@ import {
 } from '@/lib/email/templates/orderReceipt'
 import { esc } from '@/lib/email/templates/giftcard'
 import { paymentSummary } from '@/lib/giftshop/paymentSummary'
-import { cardValueLine, discountLine, giftForwardUrl, isSelfDelivery, longDateLabel } from '@/lib/giftshop/thankYou'
+import { cardValueLine, discountLine, giftForwardUrl, isPickup, isSelfDelivery, longDateLabel, pickupLine } from '@/lib/giftshop/thankYou'
 import { positionInPurchase } from '@/lib/giftshop/cardNumbering'
 import { validityMonthLabel } from '@/lib/giftshop/validity'
 import { SITE_URL } from '@/lib/nav'
@@ -58,6 +59,8 @@ export interface ReceiptChild {
   /** A treatment card: its treatments, a quantity as repetition. */
   treatment_names?: string[] | null
   gift_card_id: string | null
+  /** A physical card picked up at a spa (pick-up migration); absent on every other card. */
+  pickup_config_id?: string | null
 }
 
 export interface ReceiptCard {
@@ -65,9 +68,10 @@ export interface ReceiptCard {
   serial: string | null
 }
 
-/** How and when the card reaches its recipient, as a receipt line. */
-export function deliveryLine(c: ReceiptChild, locale: Locale, now: Date): string {
+/** How and when the card reaches its recipient, as a receipt line. `spaName` names a pick-up card's spa. */
+export function deliveryLine(c: ReceiptChild, locale: Locale, now: Date, spaName?: string | null): string {
   const en = locale === 'en'
+  if (isPickup(c)) return pickupLine(spaName, locale)
   if (isSelfDelivery(c)) return en ? 'you deliver it yourself' : 'la entregas tú'
   const channel = c.delivery_email
     ? { es: 'por correo a', en: 'by email to', contact: c.recipient_email ?? '' }
@@ -88,7 +92,8 @@ function cardLine(
   locale: Locale,
   siteUrl: string,
   now: Date,
-  fallbackName: string
+  fallbackName: string,
+  spaName?: string | null
 ): ReceiptCardLine {
   const giftUrl = card?.view_token ? `${siteUrl}/gift/${card.view_token}` : null
   const treatments = collapseTreatmentNames(child.treatment_names).map(formatTreatmentLine)
@@ -108,7 +113,7 @@ function cardLine(
     ...(treatments.length
       ? { treatments, valueLine: cardValueLine(child.face_value_cents ?? child.total_cents, locale) }
       : {}),
-    deliveryLine: deliveryLine(child, locale, now),
+    deliveryLine: deliveryLine(child, locale, now, spaName),
     serial: card?.serial ?? null,
     giftUrl,
     whatsappForwardUrl: giftUrl ? giftForwardUrl(giftUrl, locale) : null,
@@ -141,10 +146,12 @@ export function buildOrderReceiptData(input: {
   /** gift_cards rows by id. */
   cards: Map<string, ReceiptCard>
   bonusLabels?: string[]
+  /** Spa names by gift_card_serial_config id, for pick-up cards. */
+  spaNames?: Map<string, string>
   siteUrl: string
   now: Date
 }): OrderReceiptData {
-  const { loaded, children, cards, siteUrl, now } = input
+  const { loaded, children, cards, spaNames, siteUrl, now } = input
   const { order, items, payments } = loaded
   const locale: Locale = order.locale === 'en' ? 'en' : 'es'
   const en = locale === 'en'
@@ -160,7 +167,10 @@ export function buildOrderReceiptData(input: {
       const position = positionInPurchase(gcIndex - 1, gcTotal)
       if (child) {
         return {
-          ...cardLine(child, child.gift_card_id ? cards.get(child.gift_card_id) : undefined, locale, siteUrl, now, item.name_es),
+          ...cardLine(
+            child, child.gift_card_id ? cards.get(child.gift_card_id) : undefined, locale, siteUrl, now, item.name_es,
+            child.pickup_config_id ? spaNames?.get(child.pickup_config_id) : null
+          ),
           position,
         }
       }
@@ -236,6 +246,8 @@ export function buildSingleCardReceiptData(input: {
   }
   card: ReceiptCard
   bonusLabel?: string | null
+  /** A pick-up card: its spa's name. */
+  spaName?: string | null
   siteUrl: string
   now: Date
 }): OrderReceiptData {
@@ -248,7 +260,7 @@ export function buildSingleCardReceiptData(input: {
     dateLabel: purchaseDateLabel(order.paid_at ?? order.created_at ?? now.toISOString(), locale),
     buyerName: order.buyer_name || (en ? 'there' : 'Mimosa'),
     buyerEmail: order.buyer_email,
-    lines: [cardLine(order, card, locale, siteUrl, now, 'Gift Card')],
+    lines: [cardLine(order, card, locale, siteUrl, now, 'Gift Card', input.spaName)],
     // One gift card: the total paid, no subtotal and no ITBMS line.
     subtotalLabel: null,
     discountLabel: null,
@@ -270,10 +282,87 @@ export function noticeCardLabel(name: string | null | undefined, valueCents: num
   return label.split(/\s+/).includes(value) ? label : `${label} (vale ${value})`
 }
 
-/** One card of the staff notice, as plain text; the caller escapes it. */
-export function noticeCardLine(child: ReceiptChild, card: ReceiptCard | undefined): string {
+/** "Para recoger en {sede}", as staff read it. Never where the sale is recorded. */
+export function staffPickupLabel(spaName: string | null | undefined): string {
+  return `Para recoger en ${spaName?.trim() || 'el spa'}`
+}
+
+/** One card of the staff notice, as plain text; the caller escapes it. A pick-up card says where it is collected. */
+export function noticeCardLine(child: ReceiptChild, card: ReceiptCard | undefined, spaName?: string | null): string {
   const treatments = formatTreatmentNames(child.treatment_names)
-  return `${noticeCardLabel(child.item_name, child.face_value_cents ?? child.total_cents)} → ${child.recipient_name} (${card?.serial ?? 's/n'})${treatments ? `: ${treatments}` : ''}`
+  const pickup = isPickup(child) ? ` · ${staffPickupLabel(spaName)}` : ''
+  return `${noticeCardLabel(child.item_name, child.face_value_cents ?? child.total_cents)} → ${child.recipient_name} (${card?.serial ?? 's/n'})${treatments ? `: ${treatments}` : ''}${pickup}`
+}
+
+/**
+ * The notice to a spa that a physical card is to be picked up there: which
+ * cards, for whom, and the buyer to write to when it is ready. Staff text:
+ * it never says where the sale is recorded.
+ */
+export function pickupNoticeEmail(o: {
+  spaName: string
+  orderNumber: string
+  buyerName: string | null
+  buyerEmail: string
+  /** noticeCardLine of each card, without the pick-up part. */
+  cardLines: string[]
+}): { subject: string; html: string } {
+  const n = o.cardLines.length
+  const buyer = [o.buyerName, o.buyerEmail].filter(Boolean).join(' · ')
+  return {
+    subject: `${staffPickupLabel(o.spaName)}: ${n} gift card${n === 1 ? '' : 's'} · ${o.orderNumber}`,
+    html:
+      `<p><strong>${esc(staffPickupLabel(o.spaName))}</strong></p>` +
+      `<p>${o.cardLines.map(esc).join('<br/>')}</p>` +
+      `<p>Comprador: ${esc(buyer)}<br/>Pedido: ${esc(o.orderNumber)}</p>` +
+      `<p>Preparen la tarjeta física con su estuche y avisen al comprador por correo cuando esté lista.</p>`,
+  }
+}
+
+/**
+ * One notice per spa that has a notice address, for the pick-up cards of a
+ * purchase. Nothing for a spa without an address, or one that could not be read.
+ */
+export function pickupNotices(o: {
+  children: ReceiptChild[]
+  cards: Map<string, ReceiptCard>
+  spas: Map<string, { name: string; notifyEmail: string | null }>
+  orderNumber: string
+  buyerName: string | null
+  buyerEmail: string
+}): Array<{ to: string; subject: string; html: string }> {
+  const out: Array<{ to: string; subject: string; html: string }> = []
+  for (const [id, spa] of o.spas) {
+    if (!spa.notifyEmail) continue
+    const mine = o.children.filter(c => c.pickup_config_id === id)
+    if (mine.length === 0) continue
+    out.push({
+      to: spa.notifyEmail,
+      ...pickupNoticeEmail({
+        spaName: spa.name,
+        orderNumber: o.orderNumber,
+        buyerName: o.buyerName,
+        buyerEmail: o.buyerEmail,
+        cardLines: mine.map(c => noticeCardLine({ ...c, pickup_config_id: null }, o.cards.get(c.gift_card_id ?? ''))),
+      }),
+    })
+  }
+  return out
+}
+
+/**
+ * Send the spa notices. A notice that fails (or throws) is logged and never
+ * fails the purchase: the buyer's receipt and the staff notice already went.
+ */
+export async function sendPickupNotices(notices: Array<{ to: string; subject: string; html: string }>): Promise<void> {
+  for (const n of notices) {
+    try {
+      const sent = await sendEmail(n)
+      if (!sent.ok) console.error(`pick-up notice to ${n.to} was not accepted:`, sent.error)
+    } catch (e) {
+      console.error(`pick-up notice to ${n.to} failed:`, e instanceof Error ? e.message : e)
+    }
+  }
 }
 
 export type OrderReceiptOutcome =
@@ -388,7 +477,13 @@ export async function sendOrderReceipt(
     }
   }
 
-  const data = buildOrderReceiptData({ loaded, children, cards, bonusLabels, siteUrl: SITE_URL, now: new Date() })
+  // The spas of pick-up cards: their names for the receipt, their addresses for
+  // the spa notices. Read only when a card is picked up; a failed read never
+  // holds the receipt (it then says "el spa" and no spa notice goes).
+  const spas = await pickupSpas(supabase, children.map(c => c.pickup_config_id))
+  const spaNames = new Map([...spas].map(([id, spa]) => [id, spa.name]))
+
+  const data = buildOrderReceiptData({ loaded, children, cards, bonusLabels, spaNames, siteUrl: SITE_URL, now: new Date() })
   const sent = await sendEmail({ to: order.buyer_email, ...orderReceiptEmail(data), kind: 'purchase' })
   if (!sent.ok) {
     console.error(`order receipt for ${order.order_number} was not accepted:`, sent.error)
@@ -406,13 +501,20 @@ export async function sendOrderReceipt(
   // Internal notice: one per purchase, listing every card.
   if (settings.notify_email) {
     const list = children
-      .map(c => esc(noticeCardLine(c, cards.get(c.gift_card_id ?? ''))))
+      .map(c => esc(noticeCardLine(c, cards.get(c.gift_card_id ?? ''), c.pickup_config_id ? spaNames.get(c.pickup_config_id) : null)))
       .join('<br/>')
     await sendEmail({
       to: settings.notify_email,
       subject: `Venta online ${order.order_number}: ${children.length} gift card${children.length === 1 ? '' : 's'} · ${moneyLabel(order.total_cents)}`,
       html: `<p>Comprador: ${esc(order.buyer_email)}<br/>${list}</p>`,
     })
+  }
+  // Each spa with a notice address is told about the cards to pick up there
+  // (not again for a copy of the receipt staff asked for).
+  if (!opts.force) {
+    await sendPickupNotices(pickupNotices({
+      children, cards, spas, orderNumber: order.order_number, buyerName: order.buyer_name, buyerEmail: order.buyer_email,
+    }))
   }
   return { sent: true }
 }

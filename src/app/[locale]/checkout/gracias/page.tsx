@@ -8,6 +8,7 @@ import { WhatsAppBookingLink } from '@/components/shared/WhatsAppBookingLink'
 import { SITE_URL } from '@/lib/nav'
 import { isPaidStatus, giftForwardUrl } from '@/lib/giftshop/thankYou'
 import { PREPARING_WINDOW_MS, thankYouCards, type IssuedCard } from '@/lib/giftshop/thankYouCards'
+import { pickupSpas } from '@/lib/giftshop/pickupBranches'
 import { positionLabel } from '@/lib/giftshop/cardNumbering'
 import { usd, usdWhole } from '@/lib/money'
 import { formatTreatmentNames } from '@/lib/giftcards/treatments'
@@ -40,6 +41,7 @@ export default async function CheckoutGraciasPage({
     captured_at: string | null
   } | null = null
   let items: Array<{
+    id: string
     item_type: string
     name_es: string
     name_en: string | null
@@ -53,11 +55,13 @@ export default async function CheckoutGraciasPage({
     gc_delivery_method: string | null
     gc_delivery_date: string | null
     gc_face_value_cents: number | null
+    gc_pickup_config_id?: string | null
   }> = []
 
   let children: IssuedCard[] = []
   const tokens = new Map<string, string>()
   const treatments = new Map<string, string>()
+  const spaNames = new Map<string, string>()
   // The page reloads itself while cards are being issued, so it reads the
   // database many times over. A read that fails must not leave what it shows
   // then (an unconfirmed payment, no cards) standing: it asks again. A signed
@@ -78,11 +82,25 @@ export default async function CheckoutGraciasPage({
         .from('order_items')
         // tax_cents and gc_catalog_item_id predate the treatment-card migration:
         // a gift card line with no catalogue item is a treatment card, whose tax is shown.
-        .select('item_type, name_es, name_en, total_cents, tax_cents, gc_catalog_item_id, appointment_start, gc_recipient_name, gc_recipient_email, gc_recipient_phone, gc_delivery_method, gc_delivery_date, gc_face_value_cents')
+        .select('id, item_type, name_es, name_en, total_cents, tax_cents, gc_catalog_item_id, appointment_start, gc_recipient_name, gc_recipient_email, gc_recipient_phone, gc_delivery_method, gc_delivery_date, gc_face_value_cents')
         .eq('order_id', data.id)
         .order('sort_order')
       if (rowsError) readFailed = true
       items = rows ?? []
+      // A pick-up card's spa. Asked only when a card is picked up: the column
+      // comes from a hand-run migration, and an order without one reads what it
+      // always did. A failed read leaves the page saying "el spa", nothing more.
+      if (items.some(i => i.gc_delivery_method === 'pickup')) {
+        const { data: spaRows } = await supabase
+          .from('order_items')
+          .select('id, gc_pickup_config_id')
+          .eq('order_id', data.id)
+          .eq('gc_delivery_method', 'pickup')
+        const spaById = new Map((spaRows ?? []).map(r => [r.id as string, r.gc_pickup_config_id as string | null]))
+        items = items.map(i => (spaById.has(i.id) ? { ...i, gc_pickup_config_id: spaById.get(i.id) } : i))
+        const spas = await pickupSpas(supabase, [...spaById.values()])
+        for (const [id, spa] of spas) spaNames.set(id, spa.name)
+      }
       // Children are `<order>-G<n>`; escape LIKE wildcards in the number.
       const prefix = `${o}-G`.replace(/[\\%_]/g, c => `\\${c}`)
       const { data: kids, error: kidsError } = await supabase
@@ -126,6 +144,7 @@ export default async function CheckoutGraciasPage({
     issued: children,
     tokens,
     treatments,
+    spaNames,
     paidAt: order?.captured_at ?? null,
     now: new Date(),
     locale: loc,

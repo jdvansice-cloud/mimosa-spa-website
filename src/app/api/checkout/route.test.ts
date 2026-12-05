@@ -370,14 +370,14 @@ describe('POST /api/checkout and a gift card picked up at a spa', () => {
     expect(state.tables.order_items[0]).toMatchObject({ gc_delivery_method: 'pickup', gc_pickup_config_id: 'cfg-sfc', total_cents: 23005 })
   })
   it.each([
-    ['pick-up is switched off', false, 'cfg-cde'],
-    ['the spa is not one that offers it', true, 'cfg-online'],
-    ['no spa was chosen', true, undefined],
-  ])('refuses with 400, charges nothing and makes no order when %s', async (_why, enabled, spa) => {
+    ['pick-up is switched off', false, 'cfg-cde', 'La recogida en el spa no está disponible en este momento.'],
+    ['the spa is not one that offers it', true, 'cfg-online', 'Elige el spa donde se recoge la tarjeta'],
+    ['no spa was chosen', true, undefined, 'Elige el spa donde se recoge la tarjeta'],
+  ])('refuses with 400, charges nothing and makes no order when %s', async (_why, enabled, spa, answer) => {
     withPickup(enabled)
     const res = await buy([pickupCard({ pickupConfigId: spa }), emailCard])
     expect(res.status).toBe(400)
-    expect((await res.json()).error).toBe('Elige el spa donde se recoge la tarjeta')
+    expect((await res.json()).error).toBe(answer)
     expect(state.cardAsks).toEqual([])
     expect(state.tables.orders).toEqual([])
     expect(state.tables.order_items).toEqual([])
@@ -387,6 +387,7 @@ describe('POST /api/checkout and a gift card picked up at a spa', () => {
     state.failReads = ['gift_card_serial_config']
     const res = await buy([pickupCard()])
     expect(res.status).toBe(400)
+    expect((await res.json()).error).toBe('La recogida en el spa no está disponible en este momento.')
     expect(state.tables.orders).toEqual([])
   })
   // The pick-up columns come from a migration run by hand after this code ships.

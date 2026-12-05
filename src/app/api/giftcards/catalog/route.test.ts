@@ -118,3 +118,30 @@ describe('GET /api/giftcards/catalog, with the bag off', () => {
     expect(db.reads).not.toContain('checkout_settings')
   })
 })
+
+// The shop offers "Recoger en el spa" only when some spa offers it.
+describe('GET /api/giftcards/catalog and pick-up at a spa', () => {
+  const withPickup = () => {
+    Object.assign(db.tables.gc_shop_settings[0], { pickup_enabled: true, serial_config_id: 'cfg-online' })
+    db.tables.gift_card_serial_config = [
+      { id: 'cfg-cde', location_name: 'Costa del Este', is_active: true },
+      { id: 'cfg-online', location_name: 'Online', is_active: true },
+    ]
+  }
+  const pickupSays = async (query = '') =>
+    ((await (await GET(new NextRequest(`https://mimosa.example/api/giftcards/catalog${query}`))).json()) as { pickupBranches: unknown }).pickupBranches
+
+  it('lists the spas that offer pick-up to the shop page', async () => {
+    withPickup()
+    expect(await pickupSays()).toEqual([{ id: 'cfg-cde', name: 'Costa del Este' }])
+  })
+
+  it('lists none when pick-up is off', async () => {
+    expect(await pickupSays()).toEqual([])
+  })
+
+  it('lists none to the Privilege page', async () => {
+    withPickup()
+    expect(await pickupSays('?page=privilege')).toEqual([])
+  })
+})

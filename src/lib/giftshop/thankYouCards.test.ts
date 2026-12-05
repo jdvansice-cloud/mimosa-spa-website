@@ -211,3 +211,32 @@ describe('the value stated under a treatment gift card', () => {
     expect(isTreatmentCardLine({ item_type: 'gift_card', gc_catalog_item_id: null, tax_cents: 0 })).toBe(false)
   })
 })
+
+describe('thankYouCards for a card picked up at a spa', () => {
+  const pickupLine = line({ gc_delivery_method: 'pickup', gc_recipient_email: null, gc_pickup_config_id: 'cfg-cde' })
+  const spaNames = new Map([['cfg-cde', 'Costa del Este']])
+
+  it('says where it is picked up before the card exists, not that the buyer hands it over', () => {
+    const { cards } = page({ lines: [pickupLine], spaNames })
+    expect(cards[0]).toMatchObject({
+      sentence: 'Para recoger en Costa del Este: te avisaremos por correo cuando esté lista.',
+      selfDelivery: false,
+      token: null,
+    })
+  })
+
+  it('says the same once the card is issued, with its link', () => {
+    const row = issued(1, { recipient_email: null, delivery_email: false })
+    const { cards } = page({ lines: [pickupLine], issued: [row], tokens: new Map([['card1', 'tok-1']]), spaNames, now: secondsLater(5) })
+    expect(cards[0]).toMatchObject({
+      sentence: 'Para recoger en Costa del Este: te avisaremos por correo cuando esté lista.',
+      selfDelivery: false,
+      token: 'tok-1',
+    })
+  })
+
+  it('falls back to "the spa" when its name is not known', () => {
+    const { cards } = page({ lines: [pickupLine], locale: 'en' })
+    expect(cards[0].sentence).toBe('To pick up at the spa: we will let you know by email when it is ready.')
+  })
+})

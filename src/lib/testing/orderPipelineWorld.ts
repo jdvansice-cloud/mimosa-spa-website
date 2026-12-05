@@ -39,6 +39,10 @@ export const world = {
   salesLookups: [] as string[],
   /** Every email handed to the mail service, in order, with its body. */
   emails: [] as Array<{ to: string; subject: string; kind: string; html: string }>,
+  /** Addresses the mail service refuses (answers not ok, nothing recorded in `emails`). */
+  refusedEmailsTo: [] as string[],
+  /** Addresses whose send throws instead of answering. */
+  throwingEmailsTo: [] as string[],
   /** The clients Mindbody knows. Empty it for a buyer who is new to the spa. */
   mindbodyClients: [] as Array<{ Id: number; Email: string }>,
   /** How many of the next client searches Mindbody answers with an error. */
@@ -111,6 +115,8 @@ export function resetWorld(): void {
   world.mindbodySales = []
   world.salesLookups = []
   world.emails = []
+  world.refusedEmailsTo = []
+  world.throwingEmailsTo = []
   world.mindbodyClients = [{ Id: 4001, Email: 'ana@example.com' }]
   world.clientSearchFailures = 0
   world.emptyPaymentMethodAnswers = 0
@@ -222,6 +228,8 @@ export const mindbodyModule = {
 export const emailModule = {
   isEmailConfigured: () => true,
   sendEmail: async (mail: { to: string; subject: string; kind?: string; html?: string }) => {
+    if (world.throwingEmailsTo.includes(mail.to)) throw new Error('mail service unreachable')
+    if (world.refusedEmailsTo.includes(mail.to)) return { ok: false, error: 'refused' }
     world.emails.push({ to: mail.to, subject: mail.subject, kind: mail.kind ?? 'purchase', html: mail.html ?? '' })
     return { ok: true, id: `email-${world.emails.length}` }
   },

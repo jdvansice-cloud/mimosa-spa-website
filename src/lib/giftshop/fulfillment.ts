@@ -1,9 +1,10 @@
 import crypto from 'crypto'
 import { giftshopAdminClient, getShopSettings, requireShopSettings } from './data'
 import { sendEmail, isEmailConfigured } from '@/lib/email/resend'
-import { recipientGiftEmail } from '@/lib/email/templates/giftcard'
+import { esc, recipientGiftEmail } from '@/lib/email/templates/giftcard'
 import { orderReceiptEmail } from '@/lib/email/templates/orderReceipt'
-import { buildSingleCardReceiptData } from '@/lib/orders/orderReceipt'
+import { buildSingleCardReceiptData, pickupNotices, sendPickupNotices, staffPickupLabel } from '@/lib/orders/orderReceipt'
+import { pickupSpas } from '@/lib/giftshop/pickupBranches'
 import { isBagChildOrderNumber } from '@/lib/orders/giftCardItems'
 import { deliveryPlan } from '@/lib/giftshop/deliveryPlan'
 import { expiryDate, validityMonthLabel } from '@/lib/giftshop/validity'
@@ -897,9 +898,14 @@ export async function deliverOrder(
   }
 
   if (plan.sendReceipt && isEmailConfigured()) {
+    // A pick-up card's spa: its name for the receipt, its address for the spa
+    // notice. Read only for a pick-up card; a failed read never holds the
+    // receipt (it then says "el spa" and no spa notice goes).
+    const spas = await pickupSpas(supabase, [order.pickup_config_id])
+    const spa = order.pickup_config_id ? spas.get(order.pickup_config_id) : undefined
     // Buyer receipt — once, at purchase, also when the gift is scheduled.
     const receipt = orderReceiptEmail(
-      buildSingleCardReceiptData({ order, card, bonusLabel, siteUrl: SITE_URL, now: new Date() })
+      buildSingleCardReceiptData({ order, card, bonusLabel, spaName: spa?.name, siteUrl: SITE_URL, now: new Date() })
     )
     const sent = await sendEmail({ to: order.buyer_email, ...receipt, kind: 'purchase' })
     if (sent.ok) {
@@ -916,8 +922,16 @@ export async function deliverOrder(
         await sendEmail({
           to: settings.notify_email,
           subject: `Venta online: ${itemName} ${amountLabel} (${order.order_number})`,
-          html: `<p>Comprador: ${order.buyer_email}<br/>Destinatario: ${order.recipient_name}<br/>Serial: ${card.serial}<br/>Mindbody: ${order.mindbody_status}</p>`,
+          html: `<p>Comprador: ${order.buyer_email}<br/>Destinatario: ${order.recipient_name}<br/>Serial: ${card.serial}<br/>Mindbody: ${order.mindbody_status}${order.pickup_config_id ? `<br/>${esc(staffPickupLabel(spa?.name))}` : ''}</p>`,
         })
+      }
+      // The spa is told about a card to pick up there, when it has an address
+      // (not again for a copy of the receipt staff asked for).
+      if (!bagChild && !opts.forceReceipt) {
+        await sendPickupNotices(pickupNotices({
+          children: [order], cards: new Map([[order.gift_card_id, card]]), spas,
+          orderNumber: order.order_number, buyerName: order.buyer_name, buyerEmail: order.buyer_email,
+        }))
       }
     } else {
       console.error(`buyer receipt for ${order.order_number} was not accepted:`, sent.error)

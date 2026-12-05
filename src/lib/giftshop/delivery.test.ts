@@ -68,12 +68,18 @@ describe('resolveDelivery', () => {
       })
     })
 
-    it('a spa not in the list, no spa, or no list is refused', () => {
+    it('a spa not in the list, or no spa, is refused', () => {
       expect(resolveDelivery({ deliveryMethod: 'pickup', pickupConfigId: 'other' }, opts)).toEqual(WRONG)
       expect(resolveDelivery({ deliveryMethod: 'pickup' }, opts)).toEqual(WRONG)
       expect(resolveDelivery({ deliveryMethod: 'pickup', pickupConfigId: 42 }, opts)).toEqual(WRONG)
-      expect(resolveDelivery({ deliveryMethod: 'pickup', pickupConfigId: 'cfg-cde' }, { pickupBranches: [] })).toEqual(WRONG)
-      expect(resolveDelivery({ deliveryMethod: 'pickup', pickupConfigId: 'cfg-cde' })).toEqual(WRONG)
+    })
+
+    // Pick-up switched off, or a list that could not be read: no spa to choose from.
+    it('with no list, pick-up is refused as not available right now', () => {
+      const OFF = { ok: false, error: 'La recogida en el spa no está disponible en este momento.' }
+      expect(resolveDelivery({ deliveryMethod: 'pickup', pickupConfigId: 'cfg-cde' }, { pickupBranches: [] })).toEqual(OFF)
+      expect(resolveDelivery({ deliveryMethod: 'pickup', pickupConfigId: 'cfg-cde' })).toEqual(OFF)
+      expect(resolveDelivery({ deliveryMethod: 'pickup' })).toEqual(OFF)
     })
 
     it('other methods carry no pick-up spa', () => {

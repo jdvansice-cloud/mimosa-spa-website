@@ -60,6 +60,8 @@ export interface BagGiftCard {
   deliveryMethod: DeliveryMethod
   /** The spa (gift_card_serial_config id) where a 'pickup' card is collected. The server checks it again. */
   gcPickupConfigId?: string
+  /** That spa's name, for the bag's own line only (never sent to checkout). */
+  gcPickupName?: string
   /** Card design chosen on the personalize step. */
   designSlug?: string
   message?: string

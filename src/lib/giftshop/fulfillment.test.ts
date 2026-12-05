@@ -834,3 +834,72 @@ describe('sending an issued card’s emails when the shop settings cannot be rea
     expect(order()).toMatchObject({ whatsapp_sent_at: null, whatsapp_error: null })
   })
 })
+
+// The standalone shop: a physical card picked up at a spa. The buyer's receipt
+// names the spa and still carries the card's link; staff are told where it is
+// collected; the spa gets its own notice when it has an address. That notice,
+// or the read of the spa, failing never fails the delivery.
+describe('the emails of a standalone order picked up at a spa', () => {
+  const pickupOrder = () =>
+    finishedOrder({
+      email_sent_at: null, receipt_sent_at: null,
+      recipient_email: null, delivery_email: false, pickup_config_id: 'cfg-cde',
+    })
+  const seedPickup = (spa: Record<string, unknown> = {}) => {
+    seed(pickupOrder(), [issuedCard()])
+    world.tables.gift_card_serial_config = [
+      { id: 'cfg-cde', location_name: 'Costa del Este', is_active: true, pickup_notify_email: 'cde@mimosa.example', ...spa },
+    ]
+  }
+  const mail = (to: string) => world.emails.find((e) => e.to === to)!
+
+  it('sends no gift email, the receipt with the spa and the link, the staff notice and the spa notice', async () => {
+    seedPickup()
+
+    await deliverOrder('gc1')
+
+    expect(emails()).toEqual(['purchase to ana@example.com', 'purchase to ventas@mimosa.example', 'purchase to cde@mimosa.example'])
+    const receipt = mail('ana@example.com').html
+    expect(receipt).toContain('Para recoger en Costa del Este: te avisaremos por correo cuando esté lista.')
+    expect(receipt).toContain('https://mimosa.example/gift/tok-card1')
+    expect(mail('ventas@mimosa.example').html).toContain('Para recoger en Costa del Este')
+    expect(mail('cde@mimosa.example').subject).toBe('Para recoger en Costa del Este: 1 gift card · GC261204-A1B2C3')
+    expect(order().receipt_sent_at).not.toBeNull()
+  })
+
+  it('sends no spa notice when the spa has no address', async () => {
+    seedPickup({ pickup_notify_email: null })
+    await deliverOrder('gc1')
+    expect(emails()).toEqual(['purchase to ana@example.com', 'purchase to ventas@mimosa.example'])
+  })
+
+  it.each([
+    ['refused', () => { world.refusedEmailsTo = ['cde@mimosa.example'] }],
+    ['unreachable', () => { world.throwingEmailsTo = ['cde@mimosa.example'] }],
+  ])('does not fail when the spa notice is %s', async (_how, failIt) => {
+    seedPickup()
+    failIt()
+
+    await expect(deliverOrder('gc1')).resolves.toBeUndefined()
+
+    expect(emails()).toEqual(['purchase to ana@example.com', 'purchase to ventas@mimosa.example'])
+    expect(order().receipt_sent_at).not.toBeNull()
+  })
+
+  it('still sends the receipt, naming "el spa", when the spa cannot be read', async () => {
+    seedPickup()
+    world.failedReads = ['gift_card_serial_config']
+
+    await deliverOrder('gc1')
+
+    expect(mail('ana@example.com').html).toContain('Para recoger en el spa')
+    expect(emails()).toEqual(['purchase to ana@example.com', 'purchase to ventas@mimosa.example'])
+  })
+
+  it('reads no spa for an order that is not picked up', async () => {
+    seed(finishedOrder({ email_sent_at: null, receipt_sent_at: null }), [issuedCard()])
+    world.failedReads = Array.from({ length: 20 }, () => 'gift_card_serial_config')
+    await deliverOrder('gc1')
+    expect(world.failedReads).toHaveLength(20)
+  })
+})

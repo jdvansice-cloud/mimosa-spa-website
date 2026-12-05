@@ -10,6 +10,8 @@ const state = vi.hoisted(() => ({
   cardAsks: [] as number[],
   /** Every table the route read, in order. */
   reads: [] as string[],
+  /** Tables whose reads the database does not answer. */
+  failReads: [] as string[],
 }))
 
 vi.mock('@/lib/nav', () => ({ SITE_URL: 'https://mimosa.example' }))
@@ -26,7 +28,7 @@ vi.mock('@/lib/giftshop/data', async (original) => {
     ...(await original<typeof import('@/lib/giftshop/data')>()),
     getShopSettings: async () => ({ shop_enabled: true, whatsapp_delivery_enabled: false }),
     getActiveCatalog: async () => [{ id: 'c1', kind: 'monetary', name_es: 'Gift Card $50', name_en: 'Gift Card $50', amount_cents: 5000, is_active: true }],
-    giftshopAdminClient: () => fakeSupabase(state.tables, { readFails: (table) => { state.reads.push(table); return false } }),
+    giftshopAdminClient: () => fakeSupabase(state.tables, { readFails: (table) => { state.reads.push(table); return state.failReads.includes(table) } }),
   }
 })
 
@@ -54,6 +56,7 @@ const withPickup = (enabled: boolean) => {
 beforeEach(() => {
   state.cardAsks = []
   state.reads = []
+  state.failReads = []
 })
 
 describe('POST /api/giftcards/checkout and a card picked up at a spa', () => {
@@ -66,13 +69,23 @@ describe('POST /api/giftcards/checkout and a card picked up at a spa', () => {
       recipient_email: null, recipient_phone: null, delivery_email: false, delivery_whatsapp: false, scheduled_send_at: null, total_cents: 5000 })
   })
   it.each([
-    ['pick-up is switched off', false, 'cfg-cde'],
-    ['the spa does not offer it', true, 'cfg-online'],
-  ])('refuses with 400, charges nothing and makes no order when %s', async (_why, enabled, spa) => {
+    ['pick-up is switched off', false, 'cfg-cde', 'La recogida en el spa no está disponible en este momento.'],
+    ['the spa does not offer it', true, 'cfg-online', 'Elige el spa donde se recoge la tarjeta'],
+    ['no spa was chosen', true, undefined, 'Elige el spa donde se recoge la tarjeta'],
+  ])('refuses with 400, charges nothing and makes no order when %s', async (_why, enabled, spa, answer) => {
     withPickup(enabled)
     const res = await buy({ deliveryMethod: 'pickup', pickupConfigId: spa })
     expect(res.status).toBe(400)
-    expect((await res.json()).error).toBe('Elige el spa donde se recoge la tarjeta')
+    expect((await res.json()).error).toBe(answer)
+    expect(state.cardAsks).toEqual([])
+    expect(state.tables.gc_orders).toEqual([])
+  })
+  it('refuses as not available right now when the spa list cannot be read', async () => {
+    withPickup(true)
+    state.failReads = ['gift_card_serial_config']
+    const res = await buy({ deliveryMethod: 'pickup', pickupConfigId: 'cfg-cde' })
+    expect(res.status).toBe(400)
+    expect((await res.json()).error).toBe('La recogida en el spa no está disponible en este momento.')
     expect(state.cardAsks).toEqual([])
     expect(state.tables.gc_orders).toEqual([])
   })

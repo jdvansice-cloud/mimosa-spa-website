@@ -305,9 +305,10 @@ describe('a gift card picked up at a spa', () => {
   })
   it('is refused when the spa does not offer pick-up, or none does', () => {
     const refused = { ok: false, error: 'Elige el spa donde se recoge la tarjeta' }
+    const off = { ok: false, error: 'La recogida en el spa no está disponible en este momento.' }
     expect(buildGiftCardLine(card({ pickupConfigId: 'cfg-otra' }), item, { ...opts, ...pickup })).toEqual(refused)
-    expect(buildGiftCardLine(card(), item, opts)).toEqual(refused)
-    expect(buildGiftCardLine(card(), item, { ...opts, pickupBranches: [] })).toEqual(refused)
+    expect(buildGiftCardLine(card(), item, opts)).toEqual(off)
+    expect(buildGiftCardLine(card(), item, { ...opts, pickupBranches: [] })).toEqual(off)
   })
   it('works for a treatment card too', () => {
     const r = buildTreatmentCardLine(

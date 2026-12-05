@@ -1,6 +1,6 @@
 import { describe, it, expect } from 'vitest'
 import { fakeSupabase, type FakeTables } from '@/lib/testing/fakeSupabase'
-import { pickupBranches } from './pickupBranches'
+import { pickupBranches, pickupSpas } from './pickupBranches'
 
 // Which spas offer a physical card to pick up: the active branches, never the
 // shop's own series, and none unless the owner switched pick-up on.
@@ -24,9 +24,10 @@ describe('pickupBranches', () => {
     ])
   })
 
-  it('still lists them when no shop series is set', async () => {
+  // With no series of its own the shop cannot be told from a real spa: pick-up stays off.
+  it('lists none when no shop series is set', async () => {
     const t = tables({ pickup_enabled: true, serial_config_id: null })
-    expect((await pickupBranches(fakeSupabase(t))).map((b) => b.id)).toEqual(['cfg-cde', 'cfg-sf', 'cfg-online'])
+    expect(await pickupBranches(fakeSupabase(t))).toEqual([])
   })
 
   it('lists none when pick-up is off', async () => {
@@ -45,5 +46,43 @@ describe('pickupBranches', () => {
   it('lists none when the branches cannot be read', async () => {
     const db = fakeSupabase(tables({ pickup_enabled: true }), { readFails: (t) => t === 'gift_card_serial_config' })
     expect(await pickupBranches(db)).toEqual([])
+  })
+})
+
+// The spas named by pick-up cards: their name for the buyer's texts and the
+// address that tells each spa a card is waiting. The address column comes
+// from a migration run by hand, and nothing here may fail a purchase.
+describe('pickupSpas', () => {
+  const spas = (): FakeTables => ({
+    gift_card_serial_config: [
+      { id: 'cfg-cde', location_name: 'Costa del Este', is_active: true, pickup_notify_email: 'cde@mimosa.example' },
+      { id: 'cfg-sf', location_name: 'San Francisco', is_active: false, pickup_notify_email: null },
+      { id: 'cfg-x', location_name: 'Otra', is_active: true },
+    ],
+  })
+
+  it('names each spa asked for, with its notice address when it has one', async () => {
+    const got = await pickupSpas(fakeSupabase(spas()), ['cfg-cde', 'cfg-sf', 'cfg-cde', null])
+    expect([...got.entries()]).toEqual([
+      ['cfg-cde', { name: 'Costa del Este', notifyEmail: 'cde@mimosa.example' }],
+      ['cfg-sf', { name: 'San Francisco', notifyEmail: null }],
+    ])
+  })
+
+  it('gives no address when the column is not there yet', async () => {
+    const got = await pickupSpas(fakeSupabase(spas()), ['cfg-x'])
+    expect(got.get('cfg-x')).toEqual({ name: 'Otra', notifyEmail: null })
+  })
+
+  it('reads nothing when no spa is asked for', async () => {
+    const reads: string[] = []
+    const db = fakeSupabase(spas(), { readFails: (t) => { reads.push(t); return false } })
+    expect((await pickupSpas(db, [null, undefined, ''])).size).toBe(0)
+    expect(reads).toEqual([])
+  })
+
+  it('answers with none, and does not throw, when the read fails', async () => {
+    const db = fakeSupabase(spas(), { readFails: () => true })
+    expect((await pickupSpas(db, ['cfg-cde'])).size).toBe(0)
   })
 })

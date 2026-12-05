@@ -12,6 +12,7 @@ import { ShopStepHeader } from './ShopStepHeader'
 import { ShopBottomBar } from './ShopBottomBar'
 import { TreatmentCardBuilder, type BuiltTreatmentCard } from './TreatmentCardBuilder'
 import { recapLine } from '@/lib/giftshop/recap'
+import { chooseDelivery, deliveryOptions, pickupBagFields, pickupBranchError } from '@/lib/giftshop/deliveryChoice'
 import { treatmentCardName, promotionIdFromSearch, shownPickMode, type PickMode, type TreatmentCardOptions } from '@/lib/giftshop/treatmentCard'
 import { formatTreatmentNames } from '@/lib/giftcards/treatments'
 import { usd, usdWhole } from '@/lib/money'
@@ -37,15 +38,24 @@ interface CatalogResponse {
   shopEnabled: boolean
   whatsappDeliveryEnabled?: boolean
   treatmentCards?: boolean
+  /** Spas where a physical card can be picked up; empty = no pick-up. */
+  pickupBranches?: { id: string; name: string }[]
   items: CatalogItem[]
 }
 
 type Step = 'pick' | 'details' | 'pay'
 
-type DeliveryMethod = 'email' | 'whatsapp' | 'self'
-type FieldErrors = Partial<Record<'recipientName' | 'recipientEmail' | 'recipientPhone' | 'buyerName' | 'buyerEmail', string>>
+type DeliveryMethod = 'email' | 'whatsapp' | 'self' | 'pickup'
+type FieldErrors = Partial<Record<'recipientName' | 'recipientEmail' | 'recipientPhone' | 'pickupConfigId' | 'buyerName' | 'buyerEmail', string>>
 
 const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/
+
+const DELIVERY_LABEL = {
+  email: 'deliveryEmail',
+  whatsapp: 'deliveryWhatsapp',
+  self: 'deliverySelf',
+  pickup: 'deliveryPickup',
+} as const satisfies Record<DeliveryMethod, string>
 
 // Label above, control, then hint or error below. Errors are linked to the
 // control through aria-describedby so screen readers read them in place.
@@ -100,6 +110,7 @@ export function GiftShopClient({ locale }: { locale: string }) {
     recipientPhone: '',
     message: '',
     scheduledDate: '',
+    pickupConfigId: '',
     buyerName: '',
     buyerEmail: '',
     buyerPhone: '',
@@ -177,6 +188,8 @@ export function GiftShopClient({ locale }: { locale: string }) {
   const badge = (i: CatalogItem) => (en ? i.badge_en : i.badge_es)
   const money = usdWhole
   const whatsappAvailable = !!catalog?.whatsappDeliveryEnabled
+  const pickupBranches = catalog?.pickupBranches ?? []
+  const deliveryChoices = deliveryOptions({ whatsappAvailable, treatmentCard: !!custom, pickupOffered: pickupBranches.length > 0 })
   const todayIso = new Date().toISOString().slice(0, 10)
 
   // With the unified bag on, "details" hands off to the bag instead of a
@@ -201,8 +214,9 @@ export function GiftShopClient({ locale }: { locale: string }) {
         recipientName: form.recipientName.trim() || undefined,
         recipientEmail: method === 'email' ? form.recipientEmail.trim() || undefined : undefined,
         deliveryMethod: method,
+        ...pickupBagFields(form, pickupBranches),
         message: form.message || undefined,
-        deliveryDate: method !== 'self' ? form.scheduledDate || undefined : undefined,
+        deliveryDate: method !== 'self' && method !== 'pickup' ? form.scheduledDate || undefined : undefined,
       })
       // The Spanish name, the one the server stores, so analytics keeps one name per product.
       track('giftshop_add_to_bag', { locale, meta: { item: treatmentCardName(price, 'es'), delivery: method } })
@@ -230,9 +244,10 @@ export function GiftShopClient({ locale }: { locale: string }) {
       recipientEmail: method === 'email' ? form.recipientEmail.trim() || undefined : undefined,
       recipientPhone: method === 'whatsapp' ? form.recipientPhone || undefined : undefined,
       deliveryMethod: method,
+      ...pickupBagFields(form, pickupBranches),
       designSlug: item.default_design_slug ?? undefined,
       message: form.message || undefined,
-      deliveryDate: method !== 'self' ? form.scheduledDate || undefined : undefined,
+      deliveryDate: method !== 'self' && method !== 'pickup' ? form.scheduledDate || undefined : undefined,
     })
     track('giftshop_add_to_bag', { locale, meta: { item: item.name_es, delivery: method } })
     setItem(null)
@@ -247,6 +262,7 @@ export function GiftShopClient({ locale }: { locale: string }) {
     if (!form.recipientName.trim()) errs.recipientName = t('errRecipientName')
     if (form.deliveryMethod === 'email' && !EMAIL_RE.test(form.recipientEmail.trim())) errs.recipientEmail = t('errRecipientEmail')
     if (form.deliveryMethod === 'whatsapp' && form.recipientPhone.replace(/\D/g, '').length < 8) errs.recipientPhone = t('errRecipientPhone')
+    if (pickupBranchError(form, pickupBranches)) errs.pickupConfigId = t('errPickupBranch')
     setFieldErrors(errs)
     return Object.keys(errs).length === 0
   }
@@ -528,41 +544,52 @@ export function GiftShopClient({ locale }: { locale: string }) {
 
           <fieldset>
             <legend className="text-sm font-medium text-dark mb-2">{t('deliveryTitle')}</legend>
-            <div className="grid grid-cols-1 sm:grid-cols-3 gap-2" role="radiogroup" aria-label={t('deliveryTitle')}>
-              {(
-                [
-                  { key: 'email', label: t('deliveryEmail'), show: true },
-                  { key: 'whatsapp', label: t('deliveryWhatsapp'), show: whatsappAvailable && !custom },
-                  { key: 'self', label: t('deliverySelf'), show: true },
-                ] as Array<{ key: DeliveryMethod; label: string; show: boolean }>
-              )
-                .filter((o) => o.show)
-                .map((o) => (
-                  <button
-                    key={o.key}
-                    type="button"
-                    role="radio"
-                    aria-checked={form.deliveryMethod === o.key}
-                    onClick={() => {
-                      setFieldErrors({})
-                      setForm({ ...form, deliveryMethod: o.key })
-                    }}
-                    className={`rounded-lg border px-3 py-3 min-h-[44px] text-sm transition-colors ${
-                      form.deliveryMethod === o.key
-                        ? 'border-gold bg-gold/15 text-dark font-semibold'
-                        : 'border-beige bg-white text-warm-gray hover:border-gold/60'
-                    }`}
-                  >
-                    {o.label}
-                  </button>
-                ))}
+            <div className={`grid grid-cols-1 ${deliveryChoices.length === 4 ? 'sm:grid-cols-2' : 'sm:grid-cols-3'} gap-2`} role="radiogroup" aria-label={t('deliveryTitle')}>
+              {deliveryChoices.map((key) => (
+                <button
+                  key={key}
+                  type="button"
+                  role="radio"
+                  aria-checked={form.deliveryMethod === key}
+                  onClick={() => {
+                    setFieldErrors({})
+                    setForm(chooseDelivery(form, key))
+                  }}
+                  className={`rounded-lg border px-3 py-3 min-h-[44px] text-sm transition-colors ${
+                    form.deliveryMethod === key
+                      ? 'border-gold bg-gold/15 text-dark font-semibold'
+                      : 'border-beige bg-white text-warm-gray hover:border-gold/60'
+                  }`}
+                >
+                  {t(DELIVERY_LABEL[key])}
+                </button>
+              ))}
             </div>
             <p className="text-xs text-warm-gray mt-2">
               {form.deliveryMethod === 'email' && t('deliveryEmailHint')}
               {form.deliveryMethod === 'whatsapp' && t('deliveryWhatsappHint')}
               {form.deliveryMethod === 'self' && t('deliverySelfHint')}
+              {form.deliveryMethod === 'pickup' && t('deliveryPickupHint')}
             </p>
           </fieldset>
+
+          {form.deliveryMethod === 'pickup' && (
+            <Field id="pickupConfigId" label={t('labelPickupBranch')} required error={fieldErrors.pickupConfigId}>
+              <select
+                id="pickupConfigId"
+                className={inputCls}
+                value={form.pickupConfigId}
+                aria-invalid={!!fieldErrors.pickupConfigId}
+                aria-describedby={fieldErrors.pickupConfigId ? 'pickupConfigId-error' : undefined}
+                onChange={(e) => setField('pickupConfigId', e.target.value)}
+              >
+                <option value="">{t('phPickupBranch')}</option>
+                {pickupBranches.map((b) => (
+                  <option key={b.id} value={b.id}>{b.name}</option>
+                ))}
+              </select>
+            </Field>
+          )}
 
           {form.deliveryMethod === 'email' && (
             <Field id="recipientEmail" label={t('labelRecipientEmail')} required error={fieldErrors.recipientEmail}>
@@ -600,7 +627,7 @@ export function GiftShopClient({ locale }: { locale: string }) {
             <textarea id="message" className={inputCls} rows={2} maxLength={300} value={form.message} onChange={(e) => setForm({ ...form, message: e.target.value })} />
           </Field>
 
-          {form.deliveryMethod !== 'self' && (
+          {form.deliveryMethod !== 'self' && form.deliveryMethod !== 'pickup' && (
             <Field id="scheduledDate" label={`${t('labelSendDate')} ${t('optional')}`} hint={t('sendDateHint')}>
               <input id="scheduledDate" className={inputCls} type="date" min={todayIso} value={form.scheduledDate} onChange={(e) => setForm({ ...form, scheduledDate: e.target.value })} />
             </Field>
@@ -612,7 +639,10 @@ export function GiftShopClient({ locale }: { locale: string }) {
       {step === 'pay' && item && (
         <div className="bg-white rounded-2xl shadow-card p-6 space-y-5">
           <p className="text-sm text-dark bg-beige/60 rounded-xl px-4 py-3">
-            {recapLine(form, en ? 'en' : 'es')}
+            {recapLine(
+              { ...form, pickupSpaName: pickupBranches.find((b) => b.id === form.pickupConfigId)?.name },
+              en ? 'en' : 'es'
+            )}
           </p>
           <Field id="buyerName" label={t('labelBuyerName')} required error={fieldErrors.buyerName}>
             <input
