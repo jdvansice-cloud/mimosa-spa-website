@@ -127,6 +127,21 @@ beforeEach(() => {
 })
 afterEach(() => vi.restoreAllMocks())
 
+describe('getShopSettings pick-up', () => {
+  it('has no pick-up spas while the pick-up column is missing from the row', async () => {
+    expect((await getShopSettings()).pickupBranches).toEqual([])
+  })
+
+  it('lists the active spas other than the shop series once pick-up is on', async () => {
+    db.tables.gc_shop_settings = [{ ...settingsRow(), pickup_enabled: true }]
+    db.tables.gift_card_serial_config = [
+      { id: 'cfg-cde', location_name: 'Costa del Este', is_active: true },
+      { id: 'cfg-online', location_name: 'Tienda', is_active: true },
+    ]
+    expect((await getShopSettings()).pickupBranches).toEqual([{ id: 'cfg-cde', name: 'Costa del Este' }])
+  })
+})
+
 describe('getShopSettings', () => {
   it.each([
     ...failedReads,
@@ -147,6 +162,8 @@ describe('getShopSettings', () => {
       notify_email: null,
       // No card to sell them as: treatment gift cards are off.
       treatments_mindbody_giftcard_id: null,
+      // And no spa offers pick-up.
+      pickupBranches: [],
     })
 
     recover()

@@ -15,6 +15,8 @@ interface LocationConfig extends PrivilegeSeries {
   serial_length: number
   next_sequence_value: number
   is_active: boolean
+  /** Present only once the pick-up migration has run. */
+  pickup_notify_email?: string | null
 }
 
 function previewNext(c: LocationConfig): string {
@@ -29,6 +31,8 @@ export default function GiftCardConfigPage() {
   const [savingId, setSavingId] = useState<string | null>(null)
   const [creating, setCreating] = useState(false)
   const [showAddForm, setShowAddForm] = useState(false)
+  // Only full administration changes the pick-up notice address.
+  const [isFullAdmin, setIsFullAdmin] = useState(false)
   const [newLocation, setNewLocation] = useState({
     mindbody_location_id: '',
     location_name: '',
@@ -50,6 +54,12 @@ export default function GiftCardConfigPage() {
   }
 
   useEffect(() => { load() }, [])
+  useEffect(() => {
+    fetch('/api/admin/giftcards/me')
+      .then(r => (r.ok ? r.json() : null))
+      .then(me => setIsFullAdmin(!!me && !me.locationConfigId))
+      .catch(() => setIsFullAdmin(false))
+  }, [])
 
   const showToast = (msg: string) => {
     setToast(msg)
@@ -228,6 +238,34 @@ export default function GiftCardConfigPage() {
       onChange={e => updateLocal(row.id, { privilege_next_sequence_value: Number(e.target.value) })}
       onBlur={() => saveRow(row, { privilege_next_sequence_value: row.privilege_next_sequence_value ?? 1 })}
     />
+  )
+
+  const pickupReady = rows.length > 0 && rows.every(r => 'pickup_notify_email' in r)
+
+  const pickupEmailInput = (row: LocationConfig) => (
+    <input
+      type="email"
+      className="input w-72"
+      placeholder="recepcion@…"
+      aria-label={`Correo de aviso de entrega en el spa de ${row.location_name}`}
+      value={row.pickup_notify_email ?? ''}
+      onChange={e => updateLocal(row.id, { pickup_notify_email: e.target.value })}
+      onBlur={() => saveRow(row, { pickup_notify_email: (row.pickup_notify_email ?? '').trim() || null })}
+    />
+  )
+
+  const pickupColumns: Array<AdminColumn<LocationConfig>> = [
+    { key: 'name', header: 'Ubicación', render: row => row.location_name },
+    { key: 'pickupEmail', header: 'Correo de aviso', render: pickupEmailInput },
+  ]
+
+  const pickupMobileCard = (row: LocationConfig) => (
+    <>
+      <div className="font-semibold text-dark">{row.location_name}</div>
+      <dl className="mt-3 space-y-2">
+        <CardField label="Correo de aviso">{pickupEmailInput(row)}</CardField>
+      </dl>
+    </>
   )
 
   const privilegePreview = (row: LocationConfig) =>
@@ -416,6 +454,33 @@ export default function GiftCardConfigPage() {
           />
         )}
       </section>
+
+      {/* Pick-up at a spa */}
+      {isFullAdmin && (
+        <section className="mt-10" aria-labelledby="pickup-heading">
+          <h2 id="pickup-heading" className="text-2xl font-display font-semibold text-dark mb-2">Entrega en el spa</h2>
+          <p className="text-warm-gray-500 mb-4 max-w-3xl">
+            Cuando alguien compra una tarjeta para recoger en un spa, este correo avisa a esa ubicación de que debe
+            tenerla lista. Déjalo vacío si no quieres aviso por correo.
+          </p>
+          {loading ? null : !pickupReady ? (
+            <div className="rounded-lg border border-amber-300 bg-amber-50 px-4 py-3 text-sm text-dark max-w-3xl">
+              Falta aplicar la migración de entrega en el spa en Supabase (SQL editor). Al aplicarla aparece aquí el
+              correo de cada ubicación.
+            </div>
+          ) : (
+            <AdminTable
+              rows={rows}
+              columns={pickupColumns}
+              rowKey={row => `pickup-${row.id}`}
+              mobileCard={pickupMobileCard}
+              loading={false}
+              error={null}
+              empty="No hay ubicaciones todavía."
+            />
+          )}
+        </section>
+      )}
 
     </div>
   )

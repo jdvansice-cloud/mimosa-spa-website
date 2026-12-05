@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { revalidateTag } from 'next/cache'
 import { requireAdmin } from '@/lib/auth/require-admin'
+import { getGiftCardAdminContext } from '@/lib/giftcards/auth'
 import { giftshopAdminClient, GIFTSHOP_TAG } from '@/lib/giftshop/data'
 import { getGiftCardProducts } from '@/lib/booking/mindbody'
 import {
@@ -140,6 +141,26 @@ export async function PUT(request: NextRequest) {
         treatmentsCard = { treatments_mindbody_giftcard_id: checked.value }
       }
     }
+    // Pick-up at a spa: full admins only (a branch desk is also role 'admin'),
+    // and written only when the page sent it, so a database without the column
+    // (migration pending) keeps saving everything else. When the key is sent
+    // and the stored row has no such column, nothing at all is saved: a clear
+    // answer beats half a save.
+    let pickup: { pickup_enabled?: boolean } = {}
+    if ('pickup_enabled' in s) {
+      const ctx = await getGiftCardAdminContext()
+      if (!ctx || ctx.locationConfigId) {
+        return NextResponse.json({ error: 'Solo administración cambia la entrega en el spa.' }, { status: 403 })
+      }
+      const { data: stored } = await supabase.from('gc_shop_settings').select('*').eq('id', 1).single()
+      if (!stored || !('pickup_enabled' in stored)) {
+        return NextResponse.json(
+          { error: 'Falta aplicar la migración de entrega en el spa en Supabase (columna pickup_enabled). No se guardó ningún cambio.' },
+          { status: 409 }
+        )
+      }
+      pickup = { pickup_enabled: !!s.pickup_enabled }
+    }
     const { error } = await supabase
       .from('gc_shop_settings')
       .update({
@@ -152,6 +173,7 @@ export async function PUT(request: NextRequest) {
         whatsapp_delivery_enabled: !!s.whatsapp_delivery_enabled,
         notify_email: s.notify_email ?? null,
         ...treatmentsCard,
+        ...pickup,
         updated_at: new Date().toISOString(),
       })
       .eq('id', 1)

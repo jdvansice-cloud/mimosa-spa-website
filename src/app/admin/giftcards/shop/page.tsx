@@ -15,6 +15,8 @@ interface ShopSettings {
   notify_email: string | null
   /** Present only once the treatment gift cards migration has run. */
   treatments_mindbody_giftcard_id?: number | null
+  /** Present only once the pick-up migration has run. */
+  pickup_enabled?: boolean
 }
 
 interface CatalogItem {
@@ -104,7 +106,12 @@ export default function AdminGcShopPage() {
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ settings }),
       })
-      setStatus(res.ok ? 'Guardado' : 'Error al guardar')
+      if (res.ok) {
+        setStatus('Guardado')
+      } else {
+        const body = await res.json().catch(() => null)
+        setStatus(typeof body?.error === 'string' ? body.error : 'Error al guardar')
+      }
     } finally {
       setIsSaving(false)
     }
@@ -390,6 +397,22 @@ export default function AdminGcShopPage() {
             />
             Entrega por WhatsApp activa (requiere plantilla WATI aprobada)
           </label>
+          {'pickup_enabled' in settings && (
+            <label className="flex items-center gap-3 text-sm">
+              <input
+                type="checkbox"
+                checked={!!settings.pickup_enabled}
+                onChange={(e) => setSettings({ ...settings, pickup_enabled: e.target.checked })}
+              />
+              <span>
+                Recoger en el spa activo
+                <span className="block text-xs text-warm-gray-500">
+                  Quien compra puede elegir recoger una tarjeta física en cualquiera de las ubicaciones activas
+                  (menos la serie de la tienda). El correo que avisa a cada spa se pone en Gift Cards → Configuración.
+                </span>
+              </span>
+            </label>
+          )}
           <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
             <div>
               <label className="label">Campaña de temporada</label>
