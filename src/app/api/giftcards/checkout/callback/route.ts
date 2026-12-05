@@ -7,6 +7,38 @@ import { signOrderNumber as sig } from '@/lib/giftshop/sign'
 import { claimCallbackCheck, recoverGiftCardOrderPayment } from '@/lib/orders/paymentRecovery'
 import { recoveryServices } from '@/lib/orders/paymentRecoveryServices'
 
+type OrderRow = { id: string; order_number: string; status: string; total_cents: number; buyer_email: string; locale: string }
+
+/** Postgres: "invalid input syntax for type uuid". */
+const NOT_A_UUID = '22P02'
+
+/**
+ * One read of the order: its row, null when the database answers that there is
+ * no such order, or why the read was not answered. Supabase answers
+ * `{ data, error }` instead of throwing, and a read that was not answered is
+ * not "no such order". maybeSingle, not single: no row is then an answer with
+ * no error, which an error can be told from.
+ */
+async function readOrder(
+  supabase: ReturnType<typeof giftshopAdminClient>,
+  column: 'id' | 'order_number',
+  value: string
+): Promise<{ row: OrderRow | null; notAnswered: string | null }> {
+  try {
+    const { data, error } = await supabase
+      .from('gc_orders')
+      .select('id, order_number, status, total_cents, buyer_email, locale')
+      .eq(column, value)
+      .maybeSingle()
+    // Asked for by something that is not an id at all (a mangled link): the
+    // database says so with an error, and that is an answer. No order has it.
+    if (error && !(column === 'id' && error.code === NOT_A_UUID)) return { row: null, notAnswered: error.message }
+    return { row: data, notAnswered: null }
+  } catch (e) {
+    return { row: null, notAnswered: e instanceof Error ? e.message : String(e) }
+  }
+}
+
 // GET /api/giftcards/checkout/callback — Tilopay browser redirect.
 // Hash-verified, idempotent: refreshes and double-hits are safe.
 export async function GET(request: NextRequest) {
@@ -14,28 +46,39 @@ export async function GET(request: NextRequest) {
   const supabase = giftshopAdminClient()
 
   // Locate the order (returnData carries our order id; `order` carries order_number).
-  let orderRow: { id: string; order_number: string; status: string; total_cents: number; buyer_email: string; locale: string } | null = null
+  // A read by id that was not answered still leaves the look-up by number to
+  // find the order.
+  let orderRow: OrderRow | null = null
+  const notAnswered: string[] = []
   const returnData = q.get('returnData')
-  if (returnData) {
-    try {
-      const id = Buffer.from(returnData, 'base64url').toString('utf8')
-      const { data } = await supabase
-        .from('gc_orders')
-        .select('id, order_number, status, total_cents, buyer_email, locale')
-        .eq('id', id)
-        .single()
-      orderRow = data
-    } catch {
-      orderRow = null
-    }
+  const orderId = returnData ? Buffer.from(returnData, 'base64url').toString('utf8') : null
+  if (orderId) {
+    const byId = await readOrder(supabase, 'id', orderId)
+    orderRow = byId.row
+    if (byId.notAnswered) notAnswered.push(byId.notAnswered)
   }
-  if (!orderRow && q.get('order')) {
-    const { data } = await supabase
-      .from('gc_orders')
-      .select('id, order_number, status, total_cents, buyer_email, locale')
-      .eq('order_number', q.get('order'))
-      .single()
-    orderRow = data
+  const orderNumber = q.get('order')
+  if (!orderRow && orderNumber) {
+    const byNumber = await readOrder(supabase, 'order_number', orderNumber)
+    orderRow = byNumber.row
+    if (byNumber.notAnswered) notAnswered.push(byNumber.notAnswered)
+  }
+  if (!orderRow && notAnswered.length > 0) {
+    // The database did not answer for the order, which is not an order that
+    // does not exist, and the buyer may have just paid: "we could not find the
+    // order" would tell them nothing true. Nothing is done on an order nobody
+    // could read: it is left as it was, and the gift card cron asks Tilopay
+    // about it and finishes it. The redirect cannot be checked without the
+    // order either, so what it claims only picks between two fixed pages, as
+    // for a signature that does not validate: "we are verifying your payment,
+    // do not pay again", or "we could not verify it". Neither shows anything
+    // about the order, and the language is not known.
+    console.error(
+      'Tilopay callback: the order could not be read, nothing was done (the cron asks Tilopay):',
+      orderNumber ?? orderId, '-', notAnswered.join('; ')
+    )
+    const page = q.get('code') === '1' ? 'verifying' : 'invalid'
+    return NextResponse.redirect(`${SITE_URL}/es/giftcards/error?reason=${page}`, 303)
   }
   if (!orderRow) {
     return NextResponse.redirect(`${SITE_URL}/es/giftcards/error?reason=notfound`, 303)
@@ -103,7 +146,7 @@ export async function GET(request: NextRequest) {
 
   if (approved) {
     // Idempotent claim: only one request flips pending → paid.
-    const { data: claimed } = await supabase
+    const { data: claimed, error: claimError } = await supabase
       .from('gc_orders')
       .update({
         status: 'paid',
@@ -130,6 +173,18 @@ export async function GET(request: NextRequest) {
       .eq('id', orderRow.id)
       .eq('status', 'pending')
       .select('id')
+    // A claim the database did not answer brings no row back, like a claim
+    // another request won, but nothing took the order: no card is issued here.
+    // The redirect is verified and approved, so the buyer still goes to the
+    // thank-you page; the same link opened again claims the order, and the
+    // cron's payment check takes it from Tilopay's own record. Said in the
+    // log, so it is not passed over in silence.
+    if (claimError) {
+      console.error(
+        `Tilopay callback: ${orderRow.order_number} could not be taken as paid, nothing was issued (the cron asks Tilopay):`,
+        claimError.message
+      )
+    }
 
     if (claimed && claimed.length > 0) {
       // Fulfillment errors never lose the paid state — the cron completes it.
