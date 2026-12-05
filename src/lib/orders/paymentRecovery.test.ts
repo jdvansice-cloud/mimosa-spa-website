@@ -413,6 +413,29 @@ describe('recoverGiftCardOrderPayment — an order the database did not answer f
   })
 })
 
+// Marking the order paid is a guarded write: no row changed means the redirect
+// (or another run) took the order first. A write that was not answered changes
+// no row either, and on the last look "taken elsewhere" let the order be
+// abandoned with the card charged.
+describe('recoverGiftCardOrderPayment — a paid order the database would not mark as paid', () => {
+  it('does not take a write that was not answered for an order something else took', async () => {
+    const tables = gcTables()
+    let left = 1
+    const db = fakeSupabase(tables, { writeFails: (table) => table === 'gc_orders' && left-- > 0 })
+    const { svc, calls, sent } = services(tables, { consult: { ok: true, transactions: [gcTx()] } })
+
+    await expect(recoverGiftCardOrderPayment(db, 'g1', svc)).rejects.toThrow(
+      'gift card order g1 could not be marked as paid: the database did not take the write'
+    )
+
+    expect(calls.fulfill).toEqual([])
+    expect(sent).toEqual([])
+    expect(tables.gc_orders[0].status).toBe('pending')
+    // Asked about again, it is finished.
+    expect(await recoverGiftCardOrderPayment(db, 'g1', svc)).toMatchObject({ result: 'completed' })
+  })
+})
+
 describe('pendingOrderIds', () => {
   const order = (id: string, minutesOld: number, over: Record<string, unknown> = {}) =>
     ({ id, status: 'totals_verified', failure_detail: null, created_at: ago(minutesOld), ...over })

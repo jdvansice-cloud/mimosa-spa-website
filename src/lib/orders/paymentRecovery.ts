@@ -181,7 +181,7 @@ export async function recoverGiftCardOrderPayment(
 
     async claimPaid(tx, method) {
       const now = svc.now().toISOString()
-      const { data: claimed } = await supabase
+      const { data: claimed, error } = await supabase
         .from('gc_orders')
         .update({
           status: 'paid',
@@ -196,6 +196,10 @@ export async function recoverGiftCardOrderPayment(
         .eq('id', row.id)
         .eq('status', 'pending')
         .select('id')
+      // As for a bag order: no row changed is "something else took the order",
+      // and a write that was not answered is not that. Tilopay has the money,
+      // and on the last look "taken elsewhere" let the order be abandoned.
+      if (error) throw new Error(`gift card order ${row.id} could not be marked as paid: ${error.message}`)
       return !!claimed && claimed.length > 0
     },
 

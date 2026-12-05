@@ -390,3 +390,49 @@ describe('the last look before a day-old shop order is abandoned, when the order
     expect(cron.summary).toMatchObject({ abandoned: 1 })
   })
 })
+
+// Taking a paid order is a guarded write: it changes no row when the redirect
+// (or another run) took the order first, and the recovery then stands down.
+// A write the database did not answer changes no row either, and is not that.
+describe('the gift card cron, when marking a shop order paid was not answered', () => {
+  // The first write to the order on the run: Tilopay confirmed the payment, the order is marked paid.
+  const markingItPaidIsNotAnswered = () => {
+    world.writesTaken = { gc_orders: [false] }
+  }
+
+  it('does not abandon the day-old order Tilopay was paid for', async () => {
+    chargedShopOrder(25 * HOUR)
+    markingItPaidIsNotAnswered()
+
+    const cron = await runCron()
+
+    expect(order().status).toBe('pending')
+    expect(cron.summary).toMatchObject({ abandoned: 0, paymentChecksFailed: 1 })
+    expect(logged()).toMatch(/gc1.*could not be marked as paid/)
+    expect(logged()).toMatch(new RegExp(`not abandoned.*${NUMBER}`))
+  })
+
+  it('finishes it on the next run', async () => {
+    chargedShopOrder(25 * HOUR)
+    markingItPaidIsNotAnswered()
+    await runCron()
+    tenMinutesLater()
+
+    const cron = await runCron()
+
+    expect(order().status).toBe('fulfilled')
+    expect(cron.summary).toMatchObject({ paymentsRecovered: 1, abandoned: 0 })
+    expect(world.giftCardSales).toHaveLength(1)
+  })
+
+  it('counts the check of a ten-minute-old order as failed, and says which order', async () => {
+    chargedShopOrder(10 * MINUTE)
+    markingItPaidIsNotAnswered()
+
+    const cron = await runCron()
+
+    expect(order().status).toBe('pending')
+    expect(cron.summary).toMatchObject({ paymentsChecked: 1, paymentChecksFailed: 1, paymentsRecovered: 0 })
+    expect(logged()).toMatch(/gc1.*could not be marked as paid/)
+  })
+})
