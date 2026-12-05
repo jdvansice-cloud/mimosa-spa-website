@@ -12,6 +12,7 @@ import { readBuyerDraft, writeBuyerDraft } from '@/lib/bag/buyerDraft'
 import { PhoneInput } from '@/components/shared/PhoneInput'
 import { usd as money, usdWhole } from '@/lib/money'
 import { formatTreatmentNames } from '@/lib/giftcards/treatments'
+import { codeBoxFor } from '@/lib/orders/promo'
 
 interface CheckoutConfig {
   enabled: boolean
@@ -229,13 +230,9 @@ export function CheckoutClient({ locale }: { locale: string }) {
     [session, giftCards]
   )
 
-  // Privilege and seasonal cards are worth more than they cost, and a treatment
-  // card is worth exactly what is paid: neither takes a discount code. A bag
-  // holding nothing else has no use for the code field.
-  const holdsTreatmentCard = giftCards.some(g => g.selection)
-  const codesCanApply =
-    hasServices ||
-    giftCards.some(g => !g.selection && !(g.faceValueCents && g.faceValueCents > g.amountCents))
+  // No discount code takes anything off a gift card (takesNoDiscountCode says
+  // why), so a bag holding nothing else has no use for the code box.
+  const codeBox = codeBoxFor({ services: session?.services.length ?? 0, giftCards: giftCards.length })
 
   const applyPromo = useCallback(async () => {
     const code = promoInput.trim()
@@ -551,7 +548,7 @@ export function CheckoutClient({ locale }: { locale: string }) {
           </section>
         )}
 
-        {(codesCanApply || promo) && (
+        {(codeBox.shown || promo) && (
         <section className="rounded-2xl bg-white p-6 shadow-card">
           {!promoOpen && !promo ? (
             <button
@@ -601,8 +598,8 @@ export function CheckoutClient({ locale }: { locale: string }) {
           )}
         </section>
         )}
-        {holdsTreatmentCard && (
-          <p className="px-2 text-xs text-gray-500">{tShop('noCodeOnTreatments')}</p>
+        {codeBox.giftCardNote && (
+          <p className="px-2 text-xs text-gray-500">{tShop('noCodeOnGiftCards')}</p>
         )}
       </div>
 

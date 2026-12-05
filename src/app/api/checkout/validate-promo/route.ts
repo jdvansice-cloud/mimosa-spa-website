@@ -24,7 +24,7 @@ export async function POST(request: NextRequest) {
       sessionTypeId?: number
       /** Gift cards: what the card is worth, when that is more than its price. */
       faceValueCents?: number
-      /** Gift cards: a treatment card, which takes no discount code. */
+      /** Gift cards: a treatment card. No gift card takes a discount code (promo.ts). */
       treatments?: boolean
     }>
   }
@@ -46,8 +46,8 @@ export async function POST(request: NextRequest) {
     taxRateCode: i.itemType === 'gift_card' ? '00' : '01',
     mindbodySessionTypeId: i.sessionTypeId,
     programId: i.programId,
-    // Lets the preview skip Privilege and seasonal cards like the real charge
-    // does. The charge itself takes this value from the catalogue, not from here.
+    // What the card is worth. No gift card takes a code, in the preview as in the
+    // real charge, which takes this value from the catalogue and not from here.
     ...(i.itemType === 'gift_card' && Number(i.faceValueCents) > 0
       ? { gcFaceValueCents: Math.round(Number(i.faceValueCents)) }
       : {}),

@@ -620,12 +620,15 @@ async function registerInMindbody(
         .update({ mindbody_barcode_id: result.BarcodeId })
         .eq('id', giftCardId)
     }
-    // Mindbody issues the card at ITS product's value, whatever we charged. If
-    // that is not the value our card shows, the buyer holds a card that says one
-    // amount and redeems for another: flag it loudly. (The admin picker prevents
-    // it by taking value and price from Mindbody.) The open-value card a
-    // treatment card is sold as is the exception: it takes the amount paid
-    // (spec 7.1), which is why its sale is always for the card's full total.
+    // Mindbody decides what the card is worth. If that is not the value our card
+    // shows, the buyer holds a card that says one amount and redeems for
+    // another: flag it loudly. Two things keep them equal: the admin picker
+    // takes value and price from Mindbody's product, and the sale is always for
+    // the product's full price, because Mindbody sets the value from the amount
+    // paid. The open-value card a treatment card is sold as does so by design
+    // (spec 7.1), and a fixed $50 card posted for $45 came back worth $45 (test
+    // order MO-000405, 2026-12-05), which is why no discount code applies to a
+    // gift card (takesNoDiscountCode in lib/orders/promo.ts).
     let valueNote: string | null = null
     if (typeof result?.Value === 'number' && typeof cardRow?.amount_cents === 'number') {
       const mindbodyCents = Math.round(result.Value * 100)

@@ -285,11 +285,11 @@ describe('POST /api/checkout and a treatment gift card', () => {
     expect(state.cardAsks).toEqual([])
     expect(state.tables.orders).toEqual([])
   })
-  // A code for gift cards lowers the catalogue card and leaves the treatment card at its full total.
-  it('takes a code off a catalogue card in the same purchase but not off the treatment card', async () => {
+  // No code takes anything off a gift card (owner, 2026-12-05): Mindbody would issue the card for less than it says.
+  it.each(['gift_cards', 'all'])('refuses a "%s" code on a bag of gift cards: nothing is charged, no order is made', async (scope) => {
     state.tables.gc_catalog_items = [{ id: 'c1', kind: 'monetary', name_es: 'Gift Card $100', name_en: 'Gift Card $100',
       amount_cents: 10000, is_active: true, default_design_slug: 'general' }]
-    state.tables.promo_codes = [{ id: 'pc1', code: 'REGALO10', kind: 'percent', value: 10, scope: 'gift_cards', program_ids: [],
+    state.tables.promo_codes = [{ id: 'pc1', code: 'REGALO10', kind: 'percent', value: 10, scope, program_ids: [],
       min_subtotal_cents: 0, starts_at: null, ends_at: null, max_uses: null, max_uses_per_customer: null, is_active: true }]
     state.tables.promo_redemptions = []
     const res = await POST(new NextRequest('https://mimosa.example/api/checkout', {
@@ -305,11 +305,11 @@ describe('POST /api/checkout and a treatment gift card', () => {
         buyerName: 'Ana Pérez', buyerEmail: 'ana@example.com',
       }),
     }))
-    expect(res.status).toBe(200)
-    const lines = state.tables.order_items
-    expect(lines.find(l => l.gc_catalog_item_id === 'c1')).toMatchObject({ total_cents: 9000 })
-    expect(lines.find(l => l.gc_catalog_item_id !== 'c1')).toMatchObject({ unit_price_cents: 23005, total_cents: 23005 })
-    expect(state.cardAsks).toEqual([9000 + 23005])
+    expect(res.status).toBe(422)
+    expect(await res.json()).toMatchObject({ promoRejection: 'no_eligible_items' })
+    expect(state.cardAsks).toEqual([])
+    expect(state.tables.orders).toEqual([])
+    expect(state.tables.order_items ?? []).toEqual([])
   })
   // The new order_items columns come from a migration not yet run on the shared database.
   it('sells a catalogue card exactly as before: no treatment reads, no new columns', async () => {

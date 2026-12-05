@@ -9,28 +9,31 @@ import type { OrderItemInput, PromoCode, PromoResult } from './types'
  */
 
 /**
- * A gift card worth more than it costs: the Privilege cards ("compra 1,000,
- * recibe 1,350") and the seasonal ones ("compra 100, recibe 120"). Its extra
- * value IS the offer, so no discount code applies to it, whatever the code's
- * scope (owner, 2026-12-02). A regular card and an experience are worth what
- * they cost and stay eligible.
+ * No discount code takes anything off a gift card (owner, 2026-12-05).
+ *
+ * Mindbody sets a card's value from the amount paid, and its gift card sale
+ * has no place for a discount. With a code, the buyer's card and receipt said
+ * the full value while Mindbody answered the discounted one: a $50 card bought
+ * with $5 off came back worth $45 (test order MO-000405, "Valor distinto").
+ * The front desk redeems what Mindbody holds, so the card would have been
+ * worth less than it says.
+ *
+ * This covers every kind of card: regular, experience, treatment, and the ones
+ * worth more than they cost (Privilege, seasonal), whose extra value is
+ * already the offer.
  */
-export function isBonusGiftCard(item: OrderItemInput): boolean {
-  return (
-    item.itemType === 'gift_card' &&
-    typeof item.gcFaceValueCents === 'number' &&
-    item.gcFaceValueCents > item.unitPriceCents
-  )
+export function takesNoDiscountCode(item: OrderItemInput): boolean {
+  return item.itemType === 'gift_card'
 }
 
 /**
- * A card that no discount code may touch: a bonus card (its extra value is
- * the offer) or a treatment card. Mindbody sets a treatment card's value from
- * the amount paid, so a code would issue a card worth less than the treatments
- * it stands for.
+ * The checkout's code box. It is there only when a code could take something
+ * off, which means the bag holds a service; beside gift cards it also says
+ * that codes leave them alone, so a smaller discount than expected is explained.
  */
-export function takesNoDiscountCode(item: OrderItemInput): boolean {
-  return isBonusGiftCard(item) || (item.itemType === 'gift_card' && item.gcKind === 'treatments')
+export function codeBoxFor(bag: { services: number; giftCards: number }): { shown: boolean; giftCardNote: boolean } {
+  const shown = bag.services > 0
+  return { shown, giftCardNote: shown && bag.giftCards > 0 }
 }
 
 function eligibleIndexes(promo: PromoCode, items: OrderItemInput[]): number[] {
@@ -39,7 +42,8 @@ function eligibleIndexes(promo: PromoCode, items: OrderItemInput[]): number[] {
       if (takesNoDiscountCode(item)) return -1
       if (promo.scope === 'all') return i
       if (promo.scope === 'services') return item.itemType === 'service' ? i : -1
-      if (promo.scope === 'gift_cards') return item.itemType === 'gift_card' ? i : -1
+      // A code made for gift cards only, before they stopped taking codes.
+      if (promo.scope === 'gift_cards') return -1
       // scope === 'programs': match the service's Mindbody program id
       return item.itemType === 'service' &&
         item.mindbodySessionTypeId !== undefined &&

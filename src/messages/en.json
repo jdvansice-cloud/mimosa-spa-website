@@ -268,7 +268,7 @@
     "itbmsIncluded": "ITBMS included",
     "add": "Add",
     "remove": "Remove",
-    "noCodeOnTreatments": "Discount codes do not apply to treatment gift cards.",
+    "noCodeOnGiftCards": "Discount codes do not apply to gift cards.",
     "youPay": "You pay",
     "value": "Value",
     "buys": "Buy",

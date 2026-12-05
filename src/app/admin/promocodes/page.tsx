@@ -26,7 +26,8 @@ interface PromoCode {
 const SCOPE_LABEL: Record<string, string> = {
   all: 'Todo',
   services: 'Servicios',
-  gift_cards: 'Gift cards',
+  // A code made before gift cards stopped taking codes (2026-12-05); it no longer takes anything off.
+  gift_cards: 'Gift cards (ya no aplica)',
   programs: 'Categorías',
 }
 
@@ -304,13 +305,11 @@ export default function AdminPromoCodesPage() {
                   onChange={e => setForm({ ...form, scope: e.target.value as PromoCode['scope'] })}>
                   <option value="services">Solo servicios</option>
                   <option value="all">Todo</option>
-                  <option value="gift_cards">Solo gift cards</option>
+                  {form.scope === 'gift_cards' && <option value="gift_cards" disabled>Solo gift cards (ya no aplica)</option>}
                 </select>
-                {form.scope !== 'services' && (
-                  <p className="mt-1 text-xs text-warm-gray-500">
-                    No aplica a las tarjetas Privilege ni a las de temporada (las que valen más de lo que cuestan).
-                  </p>
-                )}
+                <p className="mt-1 text-xs text-warm-gray-500">
+                  Los códigos de descuento no aplican a las gift cards: la tarjeta siempre se vende a su precio.
+                </p>
               </div>
               <div>
                 <label className="mb-1 block text-xs text-warm-gray-500">Compra mínima ($)</label>
