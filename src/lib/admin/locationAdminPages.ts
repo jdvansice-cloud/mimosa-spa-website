@@ -12,8 +12,9 @@ export function isOnlineSalesPage(pathname: string): boolean {
 }
 
 /**
- * Issue, the issued list, a card's detail / print / edit pages and the staff
- * manual, for every branch. The online sales pages only for the branch that
+ * Issue, the issued list, a card's detail / print / edit pages, the staff
+ * manual and "Por entregar" (the cards to be picked up at the desk's spa; its
+ * API shows a desk only its own spa), for every branch. The online sales pages only for the branch that
  * manages them (lib/giftcards/onlineSalesAccess.ts).
  */
 export function locationAdminMayOpen(pathname: string, onlineSales: boolean): boolean {
@@ -21,6 +22,7 @@ export function locationAdminMayOpen(pathname: string, onlineSales: boolean): bo
     pathname === '/admin/giftcards/issue' ||
     pathname === '/admin/giftcards/issued' ||
     pathname === '/admin/giftcards/manual' ||
+    pathname === '/admin/giftcards/pickups' ||
     /^\/admin\/giftcards\/issued\/[^/]+$/.test(pathname) ||
     /^\/admin\/giftcards\/issued\/[^/]+\/(print|edit)$/.test(pathname) ||
     (onlineSales && isOnlineSalesPage(pathname))

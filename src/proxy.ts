@@ -117,7 +117,7 @@ export async function proxy(request: NextRequest) {
 
     // Location-restricted admins are locked to the gift-card area.
     // Allowed: issue, the issued list, a card's detail / print / edit pages,
-    // and the staff manual; and, for the desk of the branch online sales are
+    // the staff manual and "Por entregar"; and, for the desk of the branch online sales are
     // recorded at, the two online sales pages (lib/admin/locationAdminPages.ts).
     // Anything else under /admin (including /admin itself and the
     // /admin/giftcards hub) → redirect to issue.

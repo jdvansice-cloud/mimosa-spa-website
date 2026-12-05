@@ -113,10 +113,12 @@ describe('GET one card', () => {
     expect(body.may.view).toBe(true)
   })
 
-  it('allows everything on its own card', async () => {
+  it('allows everything on its own card (the print switches are for pick-up cards only)', async () => {
     as('cfg-cde')
     const body = await (await GET(new NextRequest('https://mimosa.example/x'), params('own'))).json()
-    expect(Object.values(body.may).every(v => v === true)).toBe(true)
+    const { print_options: printOptions, ...rest } = body.may
+    expect(Object.values(rest).every(v => v === true)).toBe(true)
+    expect(printOptions).toBe(false)
   })
 
   it('still answers when the origin reads fail', async () => {
@@ -254,6 +256,63 @@ describe('PATCH the print options of a card to be picked up at a spa', () => {
     const res = await patch('web', { print_amount: false })
     expect(res.status).toBe(403)
     expect(cardRow('web').print_amount).toBe(true)
+  })
+})
+
+// The print page shows the four print switches exactly when the PATCH of the
+// print options would accept them.
+describe('GET may.print_options', () => {
+  const mayPrintOptions = async (id: string) =>
+    (await (await GET(new NextRequest('https://mimosa.example/x'), params(id))).json()).may.print_options
+
+  beforeEach(() => {
+    state.tables.gc_orders = [
+      { id: 'o1', order_number: 'GC261205-ABCD', status: 'fulfilled', gift_card_id: 'web', pickup_config_id: 'cfg-sf', pickup_delivered_at: null, scheduled_send_at: null, email_sent_at: null },
+    ]
+  })
+
+  it('is open to the pick-up spa and a full admin, not to the other spa', async () => {
+    as('cfg-sf')
+    expect(await mayPrintOptions('web')).toBe(true)
+    as(null)
+    expect(await mayPrintOptions('web')).toBe(true)
+    as('cfg-cde')
+    expect(await mayPrintOptions('web')).toBe(false)
+  })
+
+  it('closes once the card was handed over, or when it is voided', async () => {
+    state.tables.gc_orders[0].pickup_delivered_at = '2026-12-06T10:00:00.000Z'
+    as('cfg-sf')
+    expect(await mayPrintOptions('web')).toBe(false)
+    as(null)
+    expect(await mayPrintOptions('web')).toBe(false)
+    state.tables.gc_orders[0].pickup_delivered_at = null
+    state.tables.gift_cards.find(r => r.id === 'web')!.voided_at = '2026-12-06T10:00:00.000Z'
+    expect(await mayPrintOptions('web')).toBe(false)
+  })
+
+  it('is closed to the pick-up desk on a refunded purchase, and open to a full admin', async () => {
+    state.tables.gc_orders[0].order_number = 'MO-000300-G1'
+    state.tables.orders = [{ id: 'o300', order_number: 'MO-000300', status: 'refunded' }]
+    state.tables.order_payments = []
+    as('cfg-sf')
+    expect(await mayPrintOptions('web')).toBe(false)
+    as(null)
+    expect(await mayPrintOptions('web')).toBe(true)
+  })
+
+  it('is closed on a card that is not to be picked up, for everyone', async () => {
+    state.tables.gc_orders[0].pickup_config_id = null
+    as(null)
+    expect(await mayPrintOptions('web')).toBe(false)
+    as('cfg-cde')
+    expect(await mayPrintOptions('own')).toBe(false)
+  })
+
+  it('is closed when the order cannot be read', async () => {
+    as('cfg-sf')
+    state.notRead = 'gc_orders'
+    expect(await mayPrintOptions('web')).toBe(false)
   })
 })
 

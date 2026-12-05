@@ -200,8 +200,35 @@ describe('GET /api/admin/giftcards/pickups', () => {
     const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
     const { status, body } = await list()
     expect(status).toBe(200)
-    expect(body).toEqual({ rows: [], pending: 0 })
+    expect(body).toEqual({ rows: [], pending: 0, enabled: false, branches: [], desk: true })
     expect(warn).toHaveBeenCalledWith(expect.stringContaining('migration'), expect.anything())
+  })
+
+  it('says whether pick-up is on, and names the spas a full admin can filter by', async () => {
+    state.tables.gc_shop_settings = [{ id: 1, pickup_enabled: true, serial_config_id: 'cfg-web' }]
+    as(null)
+    const admin = (await list()).body
+    expect(admin.enabled).toBe(true)
+    expect(admin.desk).toBe(false)
+    expect(admin.branches).toEqual([
+      { id: 'cfg-cde', name: 'Costa del Este' },
+      { id: 'cfg-sf', name: 'San Francisco' },
+    ])
+    as('cfg-cde')
+    const desk = (await list()).body
+    expect(desk.enabled).toBe(true)
+    expect(desk.desk).toBe(true)
+    expect(desk.branches).toEqual([])
+  })
+
+  it('says pick-up is off when the shop setting is off or cannot be read, and still lists the waiting cards', async () => {
+    as('cfg-cde')
+    state.tables.gc_shop_settings = [{ id: 1, pickup_enabled: false, serial_config_id: 'cfg-web' }]
+    const off = (await list()).body
+    expect(off.enabled).toBe(false)
+    expect(off.pending).toBe(4)
+    state.notRead = 'gc_shop_settings'
+    expect((await list()).body.enabled).toBe(false)
   })
 
   it('answers 500 when the orders cannot be read', async () => {

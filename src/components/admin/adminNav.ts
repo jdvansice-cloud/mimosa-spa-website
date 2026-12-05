@@ -23,6 +23,7 @@ import {
   Building2,
   MessageCircle,
   Printer,
+  PackageCheck,
 } from 'lucide-react'
 import { FEATURES } from '@/lib/nav'
 
@@ -32,6 +33,8 @@ export interface NavItem {
   icon: React.ComponentType<{ className?: string }>
   /** Hidden from mobile managers and location-restricted admins. */
   fullAdminOnly?: boolean
+  /** A count shown next to the label (e.g. cards waiting); none when absent. */
+  badge?: number
 }
 
 export interface NavGroup {
@@ -132,6 +135,39 @@ function onlineSalesItems(): NavItem[] {
   ]
 }
 
+/**
+ * "Por entregar": the cards to be picked up at a spa, for every gift card
+ * staff (both desks and full admins). Shown while pick-up is on, and still
+ * while cards are waiting after it was switched off; the count is of the cards
+ * not yet handed over (at the desk's own spa, or every spa for a full admin).
+ */
+function pickupItem(enabled: boolean, pending: number): NavItem[] {
+  if (!enabled && pending <= 0) return []
+  return [{
+    href: '/admin/giftcards/pickups',
+    label: 'Por entregar',
+    icon: PackageCheck,
+    ...(pending > 0 ? { badge: pending } : {}),
+  }]
+}
+
+export interface PickupMenu {
+  pickupEnabled: boolean
+  pickupPending: number
+}
+
+/**
+ * What the menu takes from GET /api/admin/giftcards/pickups: `enabled` and
+ * `pending`. A refused or unreadable answer leaves the entry out.
+ */
+export function pickupMenuFrom(ok: boolean, body: unknown): PickupMenu {
+  const b = (ok && body && typeof body === 'object' ? body : {}) as { enabled?: unknown; pending?: unknown }
+  return {
+    pickupEnabled: b.enabled === true,
+    pickupPending: typeof b.pending === 'number' && b.pending > 0 ? b.pending : 0,
+  }
+}
+
 export interface ResolvedNav {
   topItems: NavItem[]
   groups: NavGroup[]
@@ -140,18 +176,24 @@ export interface ResolvedNav {
 }
 
 export function resolveNav(
-  { isMobileManager, isLocationRestricted, onlineSales = false }: {
+  { isMobileManager, isLocationRestricted, onlineSales = false, pickupEnabled = false, pickupPending = 0 }: {
     isMobileManager: boolean
     isLocationRestricted: boolean
     /** Location-restricted staff of the branch that manages the online sales. */
     onlineSales?: boolean
+    /** Pick-up at a spa is on (GET /api/admin/giftcards/pickups `enabled`). */
+    pickupEnabled?: boolean
+    /** Cards not yet handed over that this admin sees (same GET, `pending`). */
+    pickupPending?: number
   },
 ): ResolvedNav {
+  const pickup = pickupItem(pickupEnabled, pickupPending)
+
   if (isLocationRestricted) {
     return {
       topItems: [],
       groups: [],
-      flatItems: onlineSales ? [...LOCATION_ADMIN_ITEMS, ...onlineSalesItems()] : LOCATION_ADMIN_ITEMS,
+      flatItems: [...LOCATION_ADMIN_ITEMS, ...pickup, ...(onlineSales ? onlineSalesItems() : [])],
     }
   }
 
@@ -168,7 +210,16 @@ export function resolveNav(
     }
   }
 
-  return { topItems: TOP_ITEMS, groups: NAV_GROUPS, flatItems: [] }
+  if (pickup.length === 0) return { topItems: TOP_ITEMS, groups: NAV_GROUPS, flatItems: [] }
+  return {
+    topItems: TOP_ITEMS,
+    groups: NAV_GROUPS.map(g => {
+      const at = g.items.findIndex(i => i.href === '/admin/giftcards')
+      if (at < 0) return g
+      return { ...g, items: [...g.items.slice(0, at + 1), ...pickup, ...g.items.slice(at + 1)] }
+    }),
+    flatItems: [],
+  }
 }
 
 /**

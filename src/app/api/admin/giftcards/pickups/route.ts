@@ -2,7 +2,7 @@ import { NextRequest, NextResponse } from 'next/server'
 import { createClient } from '@supabase/supabase-js'
 import { getGiftCardAdminContext } from '@/lib/giftcards/auth'
 import { isStale, mayDoPickupAction, pickupState, type PickupAction, type PickupState } from '@/lib/giftshop/pickup'
-import { pickupSpas } from '@/lib/giftshop/pickupBranches'
+import { pickupBranches, pickupSpas } from '@/lib/giftshop/pickupBranches'
 import {
   isMissingColumn, purchaseNumber, refundedCardOrders, toPickupRow, type PickupOrderRow,
 } from '@/lib/giftshop/pickupRows'
@@ -25,7 +25,11 @@ const DELIVERED_SHOWN = 200
  *   (no state)                             every card not yet handed over
  *
  * `pending` counts the cards not yet handed over at that spa (or every spa).
- * Before the migration has added the columns: `{ rows: [], pending: 0 }`.
+ * `enabled`: pick-up is on (pickupBranches is not empty); the menu shows the
+ * entry while it is on or cards are pending. `branches`: the spas a full admin
+ * can filter by (none for a desk). `desk`: the caller is a branch desk.
+ * Before the migration has added the columns:
+ * `{ rows: [], pending: 0, enabled: false, branches: [], desk }`.
  */
 export async function GET(request: NextRequest) {
   const ctx = await getGiftCardAdminContext()
@@ -51,7 +55,7 @@ export async function GET(request: NextRequest) {
   if (pendingRead.error) {
     if (isMissingColumn(pendingRead.error)) {
       console.warn('pick-up list: the pick-up columns are missing (migration not run yet); answering an empty list:', pendingRead.error.message)
-      return NextResponse.json({ rows: [], pending: 0 })
+      return NextResponse.json({ rows: [], pending: 0, enabled: false, branches: [], desk: !!ctx.locationConfigId })
     }
     console.error('pick-up list: gc_orders read error:', pendingRead.error)
     return NextResponse.json({ error: 'No se pudo leer la lista.' }, { status: 500 })
@@ -128,5 +132,14 @@ export async function GET(request: NextRequest) {
     }
   })
 
-  return NextResponse.json({ rows, pending: pendingRows.length })
+  // Never throws: a failed read is "pick-up off" (the waiting cards still list).
+  const spasOn = await pickupBranches(supabase)
+
+  return NextResponse.json({
+    rows,
+    pending: pendingRows.length,
+    enabled: spasOn.length > 0,
+    branches: ctx.locationConfigId ? [] : spasOn,
+    desk: !!ctx.locationConfigId,
+  })
 }

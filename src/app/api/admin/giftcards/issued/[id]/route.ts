@@ -73,13 +73,16 @@ export async function GET(
 
   // The online order this card was sold in, if any: the card page sends its email again.
   // A read that fails is "none": the card still answers, without the button.
-  const { data: orderRow, error: orderError } = await supabase
-    .from('gc_orders')
-    .select('id, scheduled_send_at, email_sent_at')
-    .eq('gift_card_id', data.id)
-    .limit(1)
-    .maybeSingle()
-  if (orderError) console.error('gc_orders read error:', orderError)
+  const orderRow = await pickupOrderOf(supabase, data.id)
+
+  // The print page's four switches: exactly when a PATCH of the print options
+  // would be accepted (a pick-up card not handed over, see printOptionsOnly).
+  may.print_options =
+    !!orderRow?.pickup_config_id &&
+    !orderRow.pickup_delivered_at &&
+    !data.voided_at &&
+    (await printOptionsRefusal(supabase, ctx, data, orderRow)) === null
+
   const onlineOrder = orderRow
     ? {
         id: orderRow.id as string,
@@ -256,6 +259,31 @@ async function pickupOrderOf(supabase: SupabaseClient, cardId: string): Promise<
 }
 
 /**
+ * Who may switch the print options of this card, given its online order: the
+ * answer to give when not (null when allowed). Shared by the PATCH and the
+ * GET's `may.print_options`.
+ */
+async function printOptionsRefusal(
+  supabase: SupabaseClient,
+  ctx: { locationConfigId: string | null },
+  card: { gift_card_serial_config_id: string | null },
+  order: PickupOrderRow | null,
+): Promise<NextResponse | null> {
+  const ref = { ...card, pickup_config_id: order?.pickup_config_id ?? null, pickup_delivered_at: order?.pickup_delivered_at ?? null }
+  if (!mayDoCardAction(ctx, ref, 'print_options')) {
+    return NextResponse.json({ error: FOREIGN_CARD }, { status: 403 })
+  }
+  if (ctx.locationConfigId && order?.pickup_config_id) {
+    const refunded = await refundedCardOrders(supabase, [order])
+    if (!refunded) return NextResponse.json({ error: 'No se pudo comprobar si hubo reembolso.' }, { status: 500 })
+    if (refunded.has(order.id)) {
+      return NextResponse.json({ error: 'Con reembolso: consultar a la gerencia' }, { status: 403 })
+    }
+  }
+  return null
+}
+
+/**
  * What a printed pick-up card shows (mayDoCardAction 'print_options'): open to
  * a desk that may not edit the card when the card is to be picked up at that
  * desk's spa and has not been handed over, and to anyone who may edit with a
@@ -274,17 +302,8 @@ async function printOptionsOnly(
   known?: PickupOrderRow | null,
 ) {
   const order = known === undefined ? await pickupOrderOf(supabase, card.id) : known
-  const ref = { ...card, pickup_config_id: order?.pickup_config_id ?? null, pickup_delivered_at: order?.pickup_delivered_at ?? null }
-  if (!mayDoCardAction(ctx, ref, 'print_options')) {
-    return NextResponse.json({ error: FOREIGN_CARD }, { status: 403 })
-  }
-  if (ctx.locationConfigId && order?.pickup_config_id) {
-    const refunded = await refundedCardOrders(supabase, [order])
-    if (!refunded) return NextResponse.json({ error: 'No se pudo comprobar si hubo reembolso.' }, { status: 500 })
-    if (refunded.has(order.id)) {
-      return NextResponse.json({ error: 'Con reembolso: consultar a la gerencia' }, { status: 403 })
-    }
-  }
+  const refusal = await printOptionsRefusal(supabase, ctx, card, order)
+  if (refusal) return refusal
 
   let body: Record<string, unknown>
   try {

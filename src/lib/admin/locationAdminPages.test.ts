@@ -10,6 +10,7 @@ describe('locationAdminMayOpen', () => {
     '/admin/giftcards/issued/3f2a9c1e',
     '/admin/giftcards/issued/3f2a9c1e/print',
     '/admin/giftcards/issued/3f2a9c1e/edit',
+    '/admin/giftcards/pickups',
   ]
   const never = [
     '/admin',
@@ -17,6 +18,7 @@ describe('locationAdminMayOpen', () => {
     '/admin/giftcards/shop',
     '/admin/giftcards/config',
     '/admin/giftcards/issued/3f2a9c1e/other',
+    '/admin/giftcards/pickups/x',
     '/admin/kpis',
     '/admin/configuracion',
   ]
@@ -72,6 +74,8 @@ describe('branchDeskMayOpen', () => {
 
     expect(await branchDeskMayOpen('/admin/giftcards/issue', 'cfg-cde', client)).toBe(true)
     expect(await branchDeskMayOpen('/admin/giftcards/issued/abc/print', 'cfg-sf', client)).toBe(true)
+    expect(await branchDeskMayOpen('/admin/giftcards/pickups', 'cfg-cde', client)).toBe(true)
+    expect(await branchDeskMayOpen('/admin/giftcards/pickups', 'cfg-sf', client)).toBe(true)
     expect(asked()).toBe(0)
   })
 

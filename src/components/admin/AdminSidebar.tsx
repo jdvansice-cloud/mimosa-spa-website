@@ -15,6 +15,9 @@ interface AdminSidebarProps {
   isMobileManager?: boolean
   /** A branch desk that also gets the online sales screens (lib/admin/scope.ts). */
   onlineSales?: boolean
+  /** "Por entregar": pick-up is on, and the cards waiting (AdminLayoutClient reads them). */
+  pickupEnabled?: boolean
+  pickupPending?: number
   /** Mobile drawer state — ignored on lg+ where the sidebar is always visible. */
   isOpen?: boolean
   onClose?: () => void
@@ -25,6 +28,8 @@ export function AdminSidebar({
   locationName = null,
   isMobileManager = false,
   onlineSales = false,
+  pickupEnabled = false,
+  pickupPending = 0,
   isOpen = false,
   onClose,
 }: AdminSidebarProps) {
@@ -57,8 +62,8 @@ export function AdminSidebar({
 
   const effectiveMM = clientMM ?? isMobileManager
   const nav = useMemo(
-    () => resolveNav({ isMobileManager: effectiveMM, isLocationRestricted, onlineSales }),
-    [effectiveMM, isLocationRestricted, onlineSales],
+    () => resolveNav({ isMobileManager: effectiveMM, isLocationRestricted, onlineSales, pickupEnabled, pickupPending }),
+    [effectiveMM, isLocationRestricted, onlineSales, pickupEnabled, pickupPending],
   )
 
   // Which group the current route lives in. It isn't force-opened — the group
@@ -142,6 +147,17 @@ export function AdminSidebar({
         >
           <Icon className="h-5 w-5 shrink-0" />
           <span className="font-medium">{item.label}</span>
+          {item.badge != null && item.badge > 0 && (
+            <span
+              className={cn(
+                'ml-auto min-w-[1.5rem] rounded-full px-2 py-0.5 text-center text-xs font-bold tabular-nums',
+                active ? 'bg-dark text-gold' : 'bg-gold text-dark',
+              )}
+              aria-label={`${item.badge} pendientes`}
+            >
+              {item.badge}
+            </span>
+          )}
         </Link>
       </li>
     )
