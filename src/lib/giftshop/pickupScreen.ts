@@ -1,4 +1,5 @@
 import type { PickupAction, PickupState } from '@/lib/giftshop/pickup'
+import { formatTreatmentNames } from '@/lib/giftcards/treatments'
 
 /**
  * What the "Por entregar" screen (/admin/giftcards/pickups) shows for a row of
@@ -119,3 +120,8 @@ export function pickupListUrl(state: PickupFilter, branch: string): string {
 
 /** Tells the admin menu to read the "Por entregar" count again (after an action on the screen). */
 export const PICKUPS_CHANGED_EVENT = 'admin:pickups-changed'
+
+/** The treatments of a card, grouped as the issued list shows them ("2× Masaje · Facial"). */
+export function pickupCardTreatments(names: readonly string[] | null | undefined): string {
+  return formatTreatmentNames(names)
+}

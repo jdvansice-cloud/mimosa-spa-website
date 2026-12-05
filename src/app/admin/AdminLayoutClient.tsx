@@ -40,7 +40,7 @@ export function AdminLayoutClient({
     let cancelled = false
     const read = async () => {
       try {
-        const res = await fetch('/api/admin/giftcards/pickups')
+        const res = await fetch('/api/admin/giftcards/pickups?count=1')
         const body = await res.json().catch(() => null)
         if (!cancelled) setPickupMenu(pickupMenuFrom(res.ok, body))
       } catch {

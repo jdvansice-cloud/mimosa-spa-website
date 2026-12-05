@@ -4,6 +4,7 @@ import {
   PICKUP_FILTERS,
   PICKUP_STATE_VIEW,
   deliveredToValue,
+  pickupCardTreatments,
   pickupActionMessage,
   pickupListUrl,
   pickupRowView,
@@ -110,9 +111,9 @@ describe('pickupActionMessage', () => {
   })
 
   it("shows the server's own message when refused", () => {
-    expect(pickupActionMessage('ready', false, { error: 'Esta tarjeta ya cambió de estado: actualiza la lista.' })).toEqual({
+    expect(pickupActionMessage('ready', false, { error: 'Esta tarjeta ya cambió de estado: actualizar la lista.' })).toEqual({
       tone: 'error',
-      text: 'Esta tarjeta ya cambió de estado: actualiza la lista.',
+      text: 'Esta tarjeta ya cambió de estado: actualizar la lista.',
     })
     expect(pickupActionMessage('delivered', false, null)).toEqual({ tone: 'error', text: 'No se pudo guardar.' })
   })
@@ -133,5 +134,16 @@ describe('pickupListUrl and the filters', () => {
       { value: 'entregada', label: 'Entregadas' },
       { value: 'todas', label: 'Todas' },
     ])
+  })
+})
+
+describe('pickupCardTreatments', () => {
+  it('groups a treatment included more than once, as the issued list does', () => {
+    expect(pickupCardTreatments(['Masaje Relajante', 'Masaje Relajante', 'Facial'])).toBe('2× Masaje Relajante · Facial')
+  })
+
+  it('is empty for a card without treatments', () => {
+    expect(pickupCardTreatments(null)).toBe('')
+    expect(pickupCardTreatments([])).toBe('')
   })
 })

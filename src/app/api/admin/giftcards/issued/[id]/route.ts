@@ -77,6 +77,7 @@ export async function GET(
 
   // The print page's four switches: exactly when a PATCH of the print options
   // would be accepted (a pick-up card not handed over, see printOptionsOnly).
+  // This is the print-options-only path; a full edit goes by `may.edit`.
   may.print_options =
     !!orderRow?.pickup_config_id &&
     !orderRow.pickup_delivered_at &&

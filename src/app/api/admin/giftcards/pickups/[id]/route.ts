@@ -12,7 +12,7 @@ const supabaseServiceKey = process.env.SUPABASE_SERVICE_ROLE_KEY!
 const ACTIONS: readonly PickupAction[] = ['ready', 'delivered', 'undo', 'resend_notice']
 const FOREIGN_CARD = 'Esta tarjeta es de otra sede: solo consulta.'
 const REFUNDED = 'Con reembolso: consultar a la gerencia'
-const CHANGED = 'Esta tarjeta ya cambió de estado: actualiza la lista.'
+const CHANGED = 'Esta tarjeta ya cambió de estado: actualizar la lista.'
 const NOT_PICKUP = 'No es una tarjeta para recoger en el spa.'
 const MAX_DELIVERED_TO = 120
 

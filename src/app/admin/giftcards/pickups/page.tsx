@@ -14,6 +14,7 @@ import {
   PICKUPS_CHANGED_EVENT,
   deliveredToValue,
   pickupActionMessage,
+  pickupCardTreatments,
   pickupListUrl,
   pickupRowView,
   type ActionMessage,
@@ -85,11 +86,16 @@ export default function AdminGiftCardPickupsPage() {
   const [deliverFor, setDeliverFor] = useState<string | null>(null)
   const [deliverTo, setDeliverTo] = useState('')
 
+  // Only the latest request may fill the list: an earlier filter's answer that lands last is dropped.
+  const loadSeq = useRef(0)
+
   const load = useCallback(async () => {
+    const seq = ++loadSeq.current
     setIsLoading(true)
     try {
       const res = await fetch(pickupListUrl(filter, branch))
       const body = await res.json().catch(() => null)
+      if (seq !== loadSeq.current) return
       if (!res.ok || !body) {
         setListError(body?.error || 'No se pudo cargar la lista. Intentar de nuevo en unos segundos.')
         return
@@ -99,9 +105,9 @@ export default function AdminGiftCardPickupsPage() {
       setDesk(body.desk !== false)
       setBranches(body.branches ?? [])
     } catch {
-      setListError('No se pudo cargar la lista. Intentar de nuevo en unos segundos.')
+      if (seq === loadSeq.current) setListError('No se pudo cargar la lista. Intentar de nuevo en unos segundos.')
     } finally {
-      setIsLoading(false)
+      if (seq === loadSeq.current) setIsLoading(false)
     }
   }, [filter, branch])
 
@@ -122,7 +128,8 @@ export default function AdminGiftCardPickupsPage() {
       })
       const body = await res.json().catch(() => null)
       setMessage(pickupActionMessage(action, res.ok, body))
-      if (action === 'delivered') {
+      // A refused delivery keeps the form open with the name typed.
+      if (action === 'delivered' && res.ok) {
         setDeliverFor(null)
         setDeliverTo('')
       }
@@ -212,8 +219,10 @@ export default function AdminGiftCardPickupsPage() {
       <div className="text-xs text-warm-gray-500">
         {[r.item_name, money(r.amount_cents)].filter(Boolean).join(' · ')}
       </div>
-      {r.treatments && r.treatments.length > 0 && (
-        <div className="text-xs text-warm-gray-500 truncate" title={r.treatments.join(', ')}>{r.treatments.join(', ')}</div>
+      {pickupCardTreatments(r.treatments) && (
+        <div className="text-xs text-warm-gray-500 truncate" title={pickupCardTreatments(r.treatments)}>
+          {pickupCardTreatments(r.treatments)}
+        </div>
       )}
     </div>
   )

@@ -28,6 +28,8 @@ const DELIVERED_SHOWN = 200
  * `enabled`: pick-up is on (pickupBranches is not empty); the menu shows the
  * entry while it is on or cards are pending. `branches`: the spas a full admin
  * can filter by (none for a desk). `desk`: the caller is a branch desk.
+ * `?count=1` (the admin menu): only `{ pending, enabled }`, same scoping,
+ * and `{ pending: 0, enabled: false }` without a warning before the migration.
  * Before the migration has added the columns:
  * `{ rows: [], pending: 0, enabled: false, branches: [], desk }`.
  */
@@ -52,6 +54,17 @@ export async function GET(request: NextRequest) {
   }
 
   const pendingRead = await base().is('pickup_delivered_at', null).order('paid_at', { ascending: true })
+
+  if (params.get('count') === '1') {
+    if (pendingRead.error) {
+      if (isMissingColumn(pendingRead.error)) return NextResponse.json({ pending: 0, enabled: false })
+      console.error('pick-up count: gc_orders read error:', pendingRead.error)
+      return NextResponse.json({ error: 'No se pudo leer la lista.' }, { status: 500 })
+    }
+    const spasOn = await pickupBranches(supabase)
+    return NextResponse.json({ pending: (pendingRead.data ?? []).length, enabled: spasOn.length > 0 })
+  }
+
   if (pendingRead.error) {
     if (isMissingColumn(pendingRead.error)) {
       console.warn('pick-up list: the pick-up columns are missing (migration not run yet); answering an empty list:', pendingRead.error.message)

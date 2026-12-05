@@ -147,7 +147,7 @@ describe('POST ready', () => {
     }
     const res = await act('g1', { action: 'ready' })
     expect(res.status).toBe(409)
-    expect(res.body.error).toMatch(/ya cambió/)
+    expect(res.body.error).toBe('Esta tarjeta ya cambió de estado: actualizar la lista.')
     expect(row().pickup_ready_by).toBe('otra@mimosa.example')
     expect(mail.sent).toHaveLength(0)
   })

@@ -231,6 +231,33 @@ describe('GET /api/admin/giftcards/pickups', () => {
     expect((await list()).body.enabled).toBe(false)
   })
 
+  describe('?count=1 (the menu)', () => {
+    it('answers only the count and whether pick-up is on, scoped like the list', async () => {
+      state.tables.gc_shop_settings = [{ id: 1, pickup_enabled: true, serial_config_id: 'cfg-web' }]
+      as('cfg-cde')
+      expect((await list('?count=1&branch=cfg-sf')).body).toEqual({ pending: 4, enabled: true })
+      as(null)
+      expect((await list('?count=1')).body).toEqual({ pending: 5, enabled: true })
+    })
+
+    it('answers nothing waiting and pick-up off, without a warning, before the migration', async () => {
+      as('cfg-cde')
+      state.noPickupColumns = true
+      const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
+      const { status, body } = await list('?count=1')
+      expect(status).toBe(200)
+      expect(body).toEqual({ pending: 0, enabled: false })
+      expect(warn).not.toHaveBeenCalled()
+    })
+
+    it('answers 401 to someone who is not an admin, and 500 when the orders cannot be read', async () => {
+      expect((await list('?count=1')).status).toBe(401)
+      as('cfg-cde')
+      state.notRead = 'gc_orders'
+      expect((await list('?count=1')).status).toBe(500)
+    })
+  })
+
   it('answers 500 when the orders cannot be read', async () => {
     as('cfg-cde')
     state.notRead = 'gc_orders'
