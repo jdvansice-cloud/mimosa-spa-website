@@ -28,7 +28,7 @@ function splitTopLevel(list: string): string[] {
 /**
  * One condition of PostgREST's logic syntax, as passed to `.or()`: `col.eq.v`,
  * `col.lt.v` (and `lte`, `gt`, `gte`, compared as text like the methods of the
- * same name), `col.like.pattern`, `col.in.(a,b)`, `col.is.null`,
+ * same name), `col.like.pattern`, `col.ilike.pattern` (like, ignoring case), `col.in.(a,b)`, `col.is.null`,
  * `col.not.is.null`, and nested `and(...)` / `or(...)`. Anything
  * else throws, so a filter this double cannot read fails the test instead of
  * matching everything.
@@ -52,6 +52,11 @@ function logicCondition(expr: string): (r: FakeRow) => boolean {
     const pattern = likePattern(like[2])
     return (r) => typeof r[like[1]] === 'string' && pattern.test(r[like[1]] as string)
   }
+  const ilike = /^(\w+)\.ilike\.([^(),]+)$/.exec(expr)
+  if (ilike) {
+    const pattern = likePattern(ilike[2], 'i')
+    return (r) => typeof r[ilike[1]] === 'string' && pattern.test(r[ilike[1]] as string)
+  }
   const isNull = /^(\w+)\.(not\.)?is\.null$/.exec(expr)
   if (isNull) return (r) => ((r[isNull[1]] ?? null) === null) !== !!isNull[2]
   const oneOf = /^(\w+)\.in\.\(([^()]*)\)$/.exec(expr)
@@ -63,7 +68,7 @@ function logicCondition(expr: string): (r: FakeRow) => boolean {
 }
 
 /** `%` and `_` as SQL LIKE reads them; a backslash makes the next character literal. */
-function likePattern(pattern: string): RegExp {
+function likePattern(pattern: string, flags = ''): RegExp {
   const literal = (ch: string) => ch.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
   let source = ''
   for (let i = 0; i < pattern.length; i++) {
@@ -73,7 +78,7 @@ function likePattern(pattern: string): RegExp {
     else if (ch === '_') source += '.'
     else source += literal(ch)
   }
-  return new RegExp(`^${source}$`)
+  return new RegExp(`^${source}$`, flags)
 }
 
 /** Numbers compare as numbers, anything else as text (timestamps are ISO strings). */
@@ -106,6 +111,8 @@ export function fakeSupabase(tables: FakeTables, options: FakeOptions = {}): Sup
     let refused = false
     let sort: { col: string; asc: boolean } | null = null
     let max: number | null = null
+    // range(from, to): the rows from position `from` on (the `to` end is `max`).
+    let skip = 0
     // select('id', { count: 'exact', head: true }): the number of rows, and no rows.
     let counted = false
     let headOnly = false
@@ -139,7 +146,7 @@ export function fakeSupabase(tables: FakeTables, options: FakeOptions = {}): Sup
         const { col, asc } = sort
         rows = [...rows].sort((a, b) => String(a[col]).localeCompare(String(b[col])) * (asc ? 1 : -1))
       }
-      if (max !== null) rows = rows.slice(0, max)
+      if (max !== null) rows = rows.slice(skip, skip + max)
       return rows.map((r) => ({ ...r }))
     }
 
@@ -195,6 +202,7 @@ export function fakeSupabase(tables: FakeTables, options: FakeOptions = {}): Sup
         return q
       },
       eq: (col: string, v: unknown) => where(col, (x) => x === v),
+      neq: (col: string, v: unknown) => where(col, (x) => x != null && x !== v),
       is: (col: string, v: unknown) => (filters.push((r) => (r[col] ?? null) === v), q),
       // Only `.not(col, 'is', null)`: anything else throws, so it cannot pass for a filter that matches everything.
       not: (col: string, operator: string, v: unknown) => {
@@ -215,6 +223,12 @@ export function fakeSupabase(tables: FakeTables, options: FakeOptions = {}): Sup
       },
       limit: (n: number) => {
         max = n
+        return q
+      },
+      // Rows `from` to `to` inclusive, counting from 0.
+      range: (from: number, to: number) => {
+        skip = from
+        max = to - from + 1
         return q
       },
       single: async () => {

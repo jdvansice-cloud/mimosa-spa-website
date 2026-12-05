@@ -22,6 +22,8 @@ interface IssuedRow {
   amount_cents: number
   gift_treatment_names: string[] | null
   gift_card_serial_config_id: string | null
+  /** Branch name, `Online`, or `Sin sede` (from the server). */
+  origin: string
   issued_at: string
   redeemed_at: string | null
   sold_at: string | null
@@ -29,10 +31,9 @@ interface IssuedRow {
   mindbody_synced_at: string | null
 }
 
-interface LocationConfig {
+interface OriginOption {
   id: string
-  location_name: string
-  prefix: string
+  label: string
 }
 
 type Status = '' | 'emitida' | 'vendida' | 'usada'
@@ -148,13 +149,13 @@ function IssuedList() {
   const [kind, setKind] = useState<Kind>(
     KIND_FILTERS.some(f => f.key && f.key === initialKind) ? initialKind as Kind : '',
   )
-  const [configId, setConfigId] = useState('')
+  // null = untouched: the server then starts a branch desk on its own series
+  // (or on every origin while searching) and a full admin on every origin.
+  const [origin, setOrigin] = useState<string | null>(null)
   const [page, setPage] = useState(1)
 
-  // Super admins get a location filter; location-restricted admins are scoped
-  // server-side and only ever receive their own location back.
-  const [locations, setLocations] = useState<LocationConfig[]>([])
-  const [isSuperAdmin, setIsSuperAdmin] = useState(false)
+  const [origins, setOrigins] = useState<OriginOption[]>([])
+  const [ownOrigin, setOwnOrigin] = useState<string | null>(null)
 
   const searchRef = useRef<HTMLInputElement>(null)
   // Guards against a slow early request overwriting a newer one while typing.
@@ -170,21 +171,6 @@ function IssuedList() {
     return () => clearTimeout(t)
   }, [search])
 
-  useEffect(() => {
-    (async () => {
-      try {
-        const [meRes, cfgRes] = await Promise.all([
-          fetch('/api/admin/giftcards/me'),
-          fetch('/api/admin/giftcards/config'),
-        ])
-        const me = await meRes.json()
-        const cfg = await cfgRes.json()
-        if (meRes.ok) setIsSuperAdmin(!!me.isSuperAdmin)
-        if (cfgRes.ok) setLocations(cfg.data ?? [])
-      } catch { /* the list still works without the location filter */ }
-    })()
-  }, [])
-
   const load = useCallback(async () => {
     const seq = ++requestSeq.current
     setLoading(true)
@@ -194,7 +180,7 @@ function IssuedList() {
       if (debouncedSearch) params.set('q', debouncedSearch)
       if (status) params.set('status', status)
       if (kind) params.set('kind', kind)
-      if (configId) params.set('configId', configId)
+      if (origin !== null) params.set('origin', origin)
 
       const res = await fetch(`/api/admin/giftcards/issued?${params}`)
       const data = await res.json()
@@ -202,6 +188,8 @@ function IssuedList() {
       if (!res.ok) throw new Error(data?.error || 'Error al cargar')
       setRows(data.data ?? [])
       setTotal(data.total ?? 0)
+      setOrigins(data.origins ?? [])
+      setOwnOrigin(data.ownOrigin ?? null)
       setTotalPages(data.totalPages ?? 1)
       // The server clamps a page that's past the end of the result set.
       if (typeof data.page === 'number' && data.page !== page) setPage(data.page)
@@ -211,7 +199,7 @@ function IssuedList() {
     } finally {
       if (seq === requestSeq.current) setLoading(false)
     }
-  }, [page, debouncedSearch, status, kind, configId])
+  }, [page, debouncedSearch, status, kind, origin])
 
   useEffect(() => { load() }, [load])
 
@@ -265,8 +253,11 @@ function IssuedList() {
     return <GiftCardDetail card={d} />
   }
 
-  const hasFilters = !!debouncedSearch || !!status || !!kind || !!configId
-  const clearFilters = () => { setSearch(''); setStatus(''); setKind(''); setConfigId(''); setPage(1) }
+  // What the server is showing when no origin was chosen: a search looks at
+  // every origin, otherwise a branch desk sees its own.
+  const shownOrigin = origin ?? (debouncedSearch ? 'all' : ownOrigin ?? 'all')
+  const hasFilters = !!debouncedSearch || !!status || !!kind || origin !== null
+  const clearFilters = () => { setSearch(''); setStatus(''); setKind(''); setOrigin(null); setPage(1) }
 
   const firstOnPage = total === 0 ? 0 : (page - 1) * PAGE_SIZE + 1
   const lastOnPage = Math.min(page * PAGE_SIZE, total)
@@ -311,6 +302,7 @@ function IssuedList() {
         </button>
       ),
     },
+    { key: 'origin', header: 'Origen', render: r => shortLocation(r.origin) },
     { key: 'buyer', header: 'Comprador', render: r => r.buyer_name },
     { key: 'recipient', header: 'Destinatario', render: r => r.recipient_name },
     { key: 'amount', header: 'Monto', cellClassName: 'tabular-nums', render: r => formatMoney(r.amount_cents) },
@@ -403,6 +395,7 @@ function IssuedList() {
         </div>
         <dl className="mt-3 space-y-1">
           <CardField label="Para">{row.recipient_name}</CardField>
+          <CardField label="Origen">{shortLocation(row.origin)}</CardField>
           <CardField label="Compró">{row.buyer_name}</CardField>
           <CardField label="Emitida">{formatDate(row.issued_at)}</CardField>
           {row.gift_treatment_names?.length ? (
@@ -511,16 +504,19 @@ function IssuedList() {
           ))}
         </div>
 
-        {isSuperAdmin && locations.length > 1 && (
-          <div className="flex flex-wrap gap-2" role="group" aria-label="Ubicación">
-            <Pill active={configId === ''} onClick={() => { setConfigId(''); setPage(1) }}>Todas las sucursales</Pill>
-            {locations.map(loc => (
-              <Pill key={loc.id} active={configId === loc.id} onClick={() => { setConfigId(loc.id); setPage(1) }}>
-                {shortLocation(loc.location_name)}
-              </Pill>
+        <label className="flex flex-wrap items-center gap-2 text-sm font-semibold text-warm-gray-500">
+          Origen
+          <select
+            value={shownOrigin}
+            onChange={e => { setOrigin(e.target.value); setPage(1) }}
+            className="min-h-[44px] rounded-lg border border-beige-400 bg-white px-3 text-dark font-normal focus:outline-none focus:ring-2 focus:ring-gold-500 focus:border-gold"
+          >
+            <option value="all">Todas</option>
+            {origins.map(o => (
+              <option key={o.id} value={o.id}>{shortLocation(o.label)}</option>
             ))}
-          </div>
-        )}
+          </select>
+        </label>
 
         <div className="flex flex-wrap items-center gap-3 text-sm text-warm-gray-500">
           <span aria-live="polite">
