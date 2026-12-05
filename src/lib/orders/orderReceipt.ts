@@ -315,7 +315,7 @@ export function pickupNoticeEmail(o: {
       `<p><strong>${esc(staffPickupLabel(o.spaName))}</strong></p>` +
       `<p>${o.cardLines.map(esc).join('<br/>')}</p>` +
       `<p>Comprador: ${esc(buyer)}<br/>Pedido: ${esc(o.orderNumber)}</p>` +
-      `<p>Preparen la tarjeta física con su estuche y avisen al comprador por correo cuando esté lista.</p>`,
+      `<p>Preparar la tarjeta física con su estuche y marcarla lista en «Por entregar»: el comprador recibe el aviso por correo.</p>`,
   }
 }
 

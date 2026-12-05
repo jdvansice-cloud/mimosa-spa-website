@@ -867,6 +867,23 @@ describe('the emails of a standalone order picked up at a spa', () => {
     expect(order().receipt_sent_at).not.toBeNull()
   })
 
+  it('writes the recipient and the buyer into the staff notice as text, not markup', async () => {
+    seed(finishedOrder({
+      email_sent_at: null, receipt_sent_at: null, recipient_email: null, delivery_email: false,
+      pickup_config_id: 'cfg-cde', recipient_name: 'Luis <b>Gómez</b>', buyer_email: 'ana<i>@example.com',
+    }), [issuedCard()])
+    world.tables.gift_card_serial_config = [
+      { id: 'cfg-cde', location_name: 'Costa del Este', is_active: true, pickup_notify_email: null },
+    ]
+
+    await deliverOrder('gc1')
+
+    const staff = mail('ventas@mimosa.example').html
+    expect(staff).toContain('Destinatario: Luis &lt;b&gt;Gómez&lt;/b&gt;')
+    expect(staff).toContain('Comprador: ana&lt;i&gt;@example.com')
+    expect(staff).not.toMatch(/<b>|<i>/)
+  })
+
   it('sends no spa notice when the spa has no address', async () => {
     seedPickup({ pickup_notify_email: null })
     await deliverOrder('gc1')

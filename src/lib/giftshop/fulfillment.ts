@@ -922,7 +922,7 @@ export async function deliverOrder(
         await sendEmail({
           to: settings.notify_email,
           subject: `Venta online: ${itemName} ${amountLabel} (${order.order_number})`,
-          html: `<p>Comprador: ${order.buyer_email}<br/>Destinatario: ${order.recipient_name}<br/>Serial: ${card.serial}<br/>Mindbody: ${order.mindbody_status}${order.pickup_config_id ? `<br/>${esc(staffPickupLabel(spa?.name))}` : ''}</p>`,
+          html: `<p>Comprador: ${esc(order.buyer_email)}<br/>Destinatario: ${esc(order.recipient_name)}<br/>Serial: ${card.serial}<br/>Mindbody: ${order.mindbody_status}${order.pickup_config_id ? `<br/>${esc(staffPickupLabel(spa?.name))}` : ''}</p>`,
         })
       }
       // The spa is told about a card to pick up there, when it has an address

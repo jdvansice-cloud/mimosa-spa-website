@@ -14,11 +14,14 @@ const supabaseServiceKey = process.env.SUPABASE_SERVICE_ROLE_KEY!
 const LISTED_STATUS = ['paid', 'fulfilled', 'refunded']
 const ACTIONS: PickupAction[] = ['ready', 'delivered', 'undo', 'resend_notice', 'print_options']
 const DELIVERED_SHOWN = 200
+// A spa filter is a gift_card_serial_config id; anything else would fail the query.
+const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
 
 /**
  * "Por entregar": the cards to be picked up at a spa, paid and issued.
  *
- *   ?branch=<gift_card_serial_config id>  full admins only; a desk always sees its own spa
+ *   ?branch=<gift_card_serial_config id>  full admins only; a desk always sees its own spa;
+ *                                          a value that is not a uuid is ignored (every spa)
  *   ?state=por_preparar | lista            one state of the cards not yet handed over
  *   ?state=entregada                       the last cards handed over
  *   ?state=todas                           both
@@ -38,7 +41,8 @@ export async function GET(request: NextRequest) {
   if (!ctx) return NextResponse.json({ error: 'Unauthorized' }, { status: 401 })
 
   const params = request.nextUrl.searchParams
-  const branch = ctx.locationConfigId || params.get('branch') || null
+  const asked = params.get('branch')
+  const branch = ctx.locationConfigId || (asked && UUID_RE.test(asked) ? asked : null)
   const wanted = params.get('state')
   const supabase = createClient(supabaseUrl, supabaseServiceKey)
 
@@ -99,14 +103,16 @@ export async function GET(request: NextRequest) {
   if (!refunded) return NextResponse.json({ error: 'No se pudo leer la lista.' }, { status: 500 })
 
   const cardIds = shown.map(r => r.gift_card_id).filter((id): id is string => !!id)
-  const cards = new Map<string, { serial: string | null; amount_cents: number | null }>()
+  const cards = new Map<string, { serial: string | null; amount_cents: number | null; voided: boolean }>()
   if (cardIds.length > 0) {
-    const { data, error } = await supabase.from('gift_cards').select('id, serial, amount_cents').in('id', cardIds)
+    const { data, error } = await supabase.from('gift_cards').select('id, serial, amount_cents, voided_at').in('id', cardIds)
     if (error || !data) {
       console.error('pick-up list: gift_cards read error:', error)
       return NextResponse.json({ error: 'No se pudo leer la lista.' }, { status: 500 })
     }
-    for (const c of data) cards.set(c.id as string, { serial: c.serial as string, amount_cents: c.amount_cents as number })
+    for (const c of data) {
+      cards.set(c.id as string, { serial: c.serial as string, amount_cents: c.amount_cents as number, voided: !!c.voided_at })
+    }
   }
   const spas = await pickupSpas(supabase, shown.map(r => r.pickup_config_id))
 
@@ -141,7 +147,10 @@ export async function GET(request: NextRequest) {
       refunded: isRefunded,
       stale: isStale({ ...p, paid_at: o.paid_at ?? '' }, now),
       notice_not_sent: !!o.pickup_ready_at && !o.pickup_ready_notified_at,
-      may: Object.fromEntries(ACTIONS.map(a => [a, mayDoPickupAction(ctx, p, a)])) as Record<PickupAction, boolean>,
+      // The label of a voided card is not switched (the PATCH answers 409).
+      may: Object.fromEntries(ACTIONS.map(a => [
+        a, a === 'print_options' && card?.voided ? false : mayDoPickupAction(ctx, p, a),
+      ])) as Record<PickupAction, boolean>,
     }
   })
 

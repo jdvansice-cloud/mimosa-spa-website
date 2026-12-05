@@ -34,6 +34,9 @@ const list = async (query = '') => {
   return { status: res.status, body: await res.json() }
 }
 
+// A full admin's spa filter is a gift_card_serial_config id: a uuid.
+const SF = '6f1c2a7e-3b4d-4e5f-8a9b-0c1d2e3f4a5b'
+
 const NOW = new Date('2026-12-10T12:00:00.000Z')
 
 const order = (id: string, over: Record<string, unknown>) => ({
@@ -80,7 +83,7 @@ beforeEach(() => {
   state.tables = {
     gift_card_serial_config: [
       { id: 'cfg-cde', location_name: 'Costa del Este', mindbody_location_id: 1, is_active: true },
-      { id: 'cfg-sf', location_name: 'San Francisco', mindbody_location_id: 2, is_active: true },
+      { id: SF, location_name: 'San Francisco', mindbody_location_id: 2, is_active: true },
       { id: 'cfg-web', location_name: 'Tienda', mindbody_location_id: 3, is_active: true },
     ],
     gift_cards: ['101', '102', '103', '104', '105', '106', '107', '108', '109'].map(id => ({
@@ -88,7 +91,7 @@ beforeEach(() => {
     })),
     gc_orders: [
       order('101', { paid_at: '2026-12-01T10:00:00.000Z' }), // old: stale
-      order('102', { order_number: 'GC261205-ABCD', pickup_config_id: 'cfg-sf', status: 'paid' }),
+      order('102', { order_number: 'GC261205-ABCD', pickup_config_id: SF, status: 'paid' }),
       order('103', { gift_card_id: null, status: 'paid' }), // not issued yet
       order('104', { pickup_config_id: null }), // not a pick-up card
       order('105', { pickup_ready_at: '2026-12-09T11:00:00.000Z', pickup_delivered_at: '2026-12-09T12:00:00.000Z', pickup_delivered_to: 'Luis' }),
@@ -117,7 +120,7 @@ describe('GET /api/admin/giftcards/pickups', () => {
 
   it('shows a desk only its own spa, even when it asks for the other one', async () => {
     as('cfg-cde')
-    const { status, body } = await list('?branch=cfg-sf')
+    const { status, body } = await list(`?branch=${SF}`)
     expect(status).toBe(200)
     const ids = body.rows.map((r: { id: string }) => r.id)
     expect(ids).toEqual(['101', '106', '107', '109'])
@@ -129,7 +132,7 @@ describe('GET /api/admin/giftcards/pickups', () => {
     const all = await list()
     expect(all.body.rows.map((r: { id: string }) => r.id).sort()).toEqual(['101', '102', '106', '107', '109'])
     expect(all.body.pending).toBe(5)
-    const sf = await list('?branch=cfg-sf')
+    const sf = await list(`?branch=${SF}`)
     expect(sf.body.rows.map((r: { id: string }) => r.id)).toEqual(['102'])
     expect(sf.body.pending).toBe(1)
   })
@@ -212,7 +215,7 @@ describe('GET /api/admin/giftcards/pickups', () => {
     expect(admin.desk).toBe(false)
     expect(admin.branches).toEqual([
       { id: 'cfg-cde', name: 'Costa del Este' },
-      { id: 'cfg-sf', name: 'San Francisco' },
+      { id: SF, name: 'San Francisco' },
     ])
     as('cfg-cde')
     const desk = (await list()).body
@@ -268,5 +271,25 @@ describe('GET /api/admin/giftcards/pickups', () => {
     as('cfg-cde')
     state.notRead = 'order_payments'
     expect((await list()).status).toBe(500)
+  })
+
+  it('ignores a full admin\'s spa filter that is not a uuid, and lists every spa', async () => {
+    as(null)
+    const { status, body } = await list('?branch=not-a-uuid')
+    expect(status).toBe(200)
+    expect(body.rows.map((r: { id: string }) => r.id).sort()).toEqual(['101', '102', '106', '107', '109'])
+    expect(body.pending).toBe(5)
+    expect((await list('?count=1&branch=x%27y')).body.pending).toBe(5)
+  })
+
+  it('does not offer to switch the label of a card that is voided', async () => {
+    state.tables.gift_cards.find(c => c.id === 'card-101')!.voided_at = '2026-12-09T13:00:00.000Z'
+    as('cfg-cde')
+    const rows = (await list()).body.rows as Array<{ id: string; may: Record<string, boolean> }>
+    expect(rows.find(r => r.id === '101')!.may.print_options).toBe(false)
+    expect(rows.find(r => r.id === '109')!.may.print_options).toBe(true)
+    as(null)
+    const admin = (await list()).body.rows as Array<{ id: string; may: Record<string, boolean> }>
+    expect(admin.find(r => r.id === '101')!.may.print_options).toBe(false)
   })
 })

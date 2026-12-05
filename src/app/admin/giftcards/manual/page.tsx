@@ -311,8 +311,8 @@ export default function GiftCardManualPage() {
             </p>
             <Steps>
               <li>
-                Abrir <strong>Emitidas</strong>. El filtro <strong>Origen</strong> trae por defecto el spa de la persona que consulta.
-                Para ver otras tarjetas, elegir <em>Todas</em>, otro spa u <em>Online</em>.
+                Abrir <strong>Emitidas</strong>. En la cuenta de un spa, el filtro <strong>Origen</strong> trae por defecto ese spa; en la
+                cuenta de la gerencia, <em>Todas</em>. Para ver otras tarjetas, elegir <em>Todas</em>, otro spa u <em>Online</em>.
               </li>
               <li>Buscar por serial, nombre, correo o teléfono: la búsqueda mira en <strong>todos los orígenes</strong>, sin importar el filtro.</li>
               <li>
@@ -323,22 +323,24 @@ export default function GiftCardManualPage() {
                 se puede editar.
               </li>
               <li>
-                En una tarjeta de origen <strong>Online</strong>, el botón <strong>Reenviar correo</strong> de la página de la tarjeta envía de nuevo el correo
-                al comprador. No aparece mientras un regalo programado todavía no haya salido.
+                En una tarjeta de origen <strong>Online</strong>, el botón <strong>Reenviar correo</strong> de la página de la tarjeta envía de nuevo el correo:
+                el regalo al destinatario, si la tarjeta se entrega por correo; la copia del comprador, si la entrega el comprador o se recoge
+                en el spa. No aparece mientras un regalo programado todavía no haya salido.
               </li>
             </Steps>
           </Section>
 
           <Section id="por-entregar" icon={Gift} title="Por entregar">
             <p>
-              <strong>Por entregar</strong> reúne las gift cards <strong>físicas, con su portador, sin costo adicional</strong>, compradas
+              <strong>Por entregar</strong> reúne las gift cards <strong>físicas, con su estuche, sin costo adicional</strong>, compradas
               <strong> Online</strong> para recoger en el spa. El spa prepara la tarjeta y la entrega desde esa pantalla. El estado avanza así:
               {' '}<StatusPill tone="amber">Por preparar</StatusPill> → <StatusPill tone="green">Lista</StatusPill> → <StatusPill tone="gray">Entregada</StatusPill>.
             </p>
             <Steps>
               <li>
                 <strong>Imprimir etiqueta.</strong> Abre la pantalla de impresión de la tarjeta. Allí cuatro casillas definen qué imprime la etiqueta:
-                {' '}<em>monto</em>, <em>mensaje</em>, <em>destinatario</em> y <em>tratamientos</em>. Pegar la etiqueta centrada en la tarjeta física.
+                {' '}<em>monto</em>, <em>mensaje</em>, <em>destinatario</em> y <em>tratamientos</em>. Las casillas aparecen solo para el spa donde se
+                recoge la tarjeta y para la gerencia, hasta que la tarjeta se marca entregada.
               </li>
               <li>
                 <strong>Marcar lista.</strong> Con la tarjeta preparada, marcarla lista: el comprador recibe un correo que avisa que puede recogerla.

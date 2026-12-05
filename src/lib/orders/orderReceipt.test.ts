@@ -309,6 +309,8 @@ describe('receipt and staff notice of a card picked up at a spa', () => {
     expect(mail.html).toContain('Gift Card $50 → Luis Gómez (MO000002)')
     expect(mail.html).toContain('juan@example.com')
     expect(mail.html).toContain('Juan &lt;b&gt;')
+    expect(mail.html).toContain('<p>Preparar la tarjeta física con su estuche y marcarla lista en «Por entregar»: el comprador recibe el aviso por correo.</p>')
+    expect(mail.html).not.toMatch(/Preparen|avisen/)
     expect(mail.html).not.toMatch(/registrad|Mindbody|Origen|administraci/i)
   })
 })
