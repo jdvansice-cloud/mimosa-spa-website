@@ -10,6 +10,13 @@ import {
 import { recoveryServices } from '@/lib/orders/paymentRecoveryServices'
 import { SITE_URL } from '@/lib/nav'
 
+/**
+ * How many day-old unpaid orders one run looks at and abandons, oldest first.
+ * Every one of them reached Tilopay, so each costs a question to Tilopay.
+ * Whatever is left is looked at by the next runs.
+ */
+const ABANDON_PER_RUN = 25
+
 // Reconciliation cron for the online gift-card shop:
 // (a) complete stuck paid orders, (b) send due scheduled deliveries,
 // (c) retry failed Mindbody registrations, (d) expire abandoned orders,
@@ -139,26 +146,30 @@ export async function GET(request: NextRequest) {
     .select('id')
     .eq('status', 'pending')
     .lte('created_at', dayAgo)
-    .limit(25)
-  // A list that was not answered is not "no order to look at": the update
-  // below would then abandon every day-old order with no last look at Tilopay.
-  // Nothing is abandoned on this run, and the next one reads the list again.
+    .order('created_at')
+    .limit(ABANDON_PER_RUN)
+  // A list that was not answered is not "no order to look at": nothing is
+  // abandoned on this run, and the next one reads the list again.
   if (closingError) {
     console.error(
       'cron gift card orders: nothing was abandoned on this run, the orders to abandon could not be read:',
       closingError.message
     )
-  } else {
+  }
+  const listed = (closing ?? []).map((o) => o.id as string)
+  if (listed.length > 0) {
     try {
-      addTally(await recoverPendingPayments((closing ?? []).map((o) => o.id as string), recoverOne))
+      addTally(await recoverPendingPayments(listed, recoverOne))
     } catch (e) {
       console.error('cron last payment check before abandoning failed', e)
     }
+    // By id: the orders listed above and no other, each after its last look.
+    // Still guarded by status, so one that was just completed is not abandoned.
     const { data: old } = await supabase
       .from('gc_orders')
       .update({ status: 'abandoned', updated_at: new Date().toISOString() })
+      .in('id', listed)
       .eq('status', 'pending')
-      .lte('created_at', dayAgo)
       .select('id')
     summary.abandoned = old?.length ?? 0
   }

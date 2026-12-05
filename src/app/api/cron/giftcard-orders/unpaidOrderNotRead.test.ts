@@ -283,3 +283,54 @@ describe('the last look before day-old shop orders are abandoned, when the cron 
     expect(tilopay.asked).toEqual([NUMBER])
   })
 })
+
+// One run looks at 25 day-old orders. The update that followed abandoned every
+// pending day-old order, by status and age: also the ones the run had not
+// looked at.
+describe('the gift card cron, with more day-old shop orders than one run looks at', () => {
+  /** Twenty-five older orders nobody paid for, and after them the one Tilopay was paid for. */
+  const twentyFiveUnpaidAndOnePaid = () => {
+    seedShop(waitingOrder(26 * HOUR + MINUTE, { id: 'u1', order_number: 'GC261203-U1' }))
+    for (let n = 2; n <= 25; n++) {
+      world.tables.gc_orders.push(waitingOrder(26 * HOUR + n * MINUTE, { id: `u${n}`, order_number: `GC261203-U${n}` }))
+    }
+    world.tables.gc_orders.push(waitingOrder(25 * HOUR))
+    tilopay.transactions = [approved(NUMBER)]
+  }
+
+  it('abandons the 25 oldest, and not the order it did not look at', async () => {
+    twentyFiveUnpaidAndOnePaid()
+
+    const cron = await runCron()
+
+    expect(tilopay.asked).toHaveLength(25)
+    expect(tilopay.asked).not.toContain(NUMBER)
+    expect(cron.summary).toMatchObject({ paymentsChecked: 25, abandoned: 25 })
+    expect(order().status).toBe('pending')
+  })
+
+  it('looks at that order on the next run, and finishes it', async () => {
+    twentyFiveUnpaidAndOnePaid()
+    await runCron()
+    tenMinutesLater()
+
+    const cron = await runCron()
+
+    expect(order().status).toBe('fulfilled')
+    expect(cron.summary).toMatchObject({ paymentsChecked: 1, paymentsRecovered: 1, abandoned: 0 })
+    expect(world.giftCardSales).toHaveLength(1)
+  })
+
+  it('looks at the oldest first, wherever they come in the table', async () => {
+    seedShop(waitingOrder(25 * HOUR))
+    for (let n = 1; n <= 25; n++) {
+      world.tables.gc_orders.push(waitingOrder(26 * HOUR + n * MINUTE, { id: `u${n}`, order_number: `GC261203-U${n}` }))
+    }
+
+    await runCron()
+
+    expect(tilopay.asked).toHaveLength(25)
+    expect(tilopay.asked).not.toContain(NUMBER)
+    expect(tilopay.asked[0]).toBe('GC261203-U25')
+  })
+})
