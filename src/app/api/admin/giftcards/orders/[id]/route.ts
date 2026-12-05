@@ -27,14 +27,12 @@ export async function POST(
   const supabase = giftshopAdminClient()
   // Every desk may send an online card's email again; the other actions keep
   // the gate. The access is read once, so a failed read is a refusal that says so.
-  let deskWithoutAccess = false
-  let gate = await onlineSalesGate(supabase, ctx, { screen: 'card', action })
-  if (gate.refused && action === 'resend' && gate.refused.status === 403) {
-    // Only a desk with no access is refused "resend" with a 403 (a failed read of the access is a 500).
-    deskWithoutAccess = true
-    gate = { refused: null, access: 'full' }
-  }
-  if (gate.refused) return gate.refused
+  const gate = await onlineSalesGate(supabase, ctx, { screen: 'card', action })
+  // The one thing a desk with no access to the online sales may do here: send an
+  // email again. Only the gate's own "no online access" reason is let through,
+  // and only for this action; the desk is never treated as a branch or full admin.
+  const deskWithoutAccess = action === 'resend' && gate.refused !== null && gate.reason === 'no_online_access'
+  if (gate.refused && !deskWithoutAccess) return gate.refused
 
   const { data: order } = await supabase
     .from('gc_orders')
@@ -54,7 +52,7 @@ export async function POST(
     )
   }
   // A card with no branch of its own is recorded at the shop's, which is the desk's.
-  if (gate.access === 'branch' && order.mindbody_location_id != null && order.mindbody_location_id !== gate.locationId) {
+  if (!gate.refused && gate.access === 'branch' && order.mindbody_location_id != null && order.mindbody_location_id !== gate.locationId) {
     return otherBranchSale()
   }
 

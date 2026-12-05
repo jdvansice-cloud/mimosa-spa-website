@@ -8,7 +8,7 @@ import { mayDoOnlineSalesAction, onlineSalesScope, type OnlineSalesScope } from 
  * (`locationId`, the Mindbody branch).
  */
 export type OnlineSalesGate =
-  | { refused: NextResponse; access?: undefined }
+  | { refused: NextResponse; access?: undefined; reason?: 'no_online_access' }
   | { refused: null; access: 'full' }
   | { refused: null; access: 'branch'; locationId: number }
 
@@ -43,7 +43,10 @@ export async function onlineSalesGate(
     }
   }
   if (scope.access === 'none') {
-    return { refused: NextResponse.json({ error: 'Tu usuario no tiene acceso a las ventas online.' }, { status: 403 }) }
+    return {
+      refused: NextResponse.json({ error: 'Tu usuario no tiene acceso a las ventas online.' }, { status: 403 }),
+      reason: 'no_online_access',
+    }
   }
   if (act && !mayDoOnlineSalesAction(scope.access, act.screen, act.action)) {
     return { refused: NextResponse.json({ error: 'Esta acción la hace administración.' }, { status: 403 }) }

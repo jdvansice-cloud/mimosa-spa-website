@@ -1,6 +1,6 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 import { NextRequest } from 'next/server'
-import { fakeSupabase, type FakeTables } from '@/lib/testing/fakeSupabase'
+import type { FakeTables } from '@/lib/testing/fakeSupabase'
 
 // The "Emitidas" list: a branch desk starts on its own series but can look at
 // every origin (its branch, the other branch, the online shop).

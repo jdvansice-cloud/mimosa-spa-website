@@ -219,7 +219,28 @@ describe('resending the email of an online card, for a desk with no access to th
     expect(answer.status).toBe(409)
     expect(answer.body.error).toMatch(/^Este regalo está programado para el .+\. Todavía no se ha enviado\.$/)
     expect(order().email_sent_at).toBeNull()
+    expect(order().whatsapp_sent_at).toBeNull()
     expect(world.emails).toEqual([])
+  })
+
+  it('refuses someone who is not signed in as gift card staff, and sends nothing', async () => {
+    seedShop(finishedOrder(), [issuedCard()])
+    asDeskOf('cde')
+    who.ctx = null
+
+    const answer = await act({ action: 'resend' })
+
+    expect(answer.status).toBe(401)
+    expect(world.emails).toEqual([])
+  })
+
+  it('refuses that desk "mark as paid" and any unknown action', async () => {
+    seedShop(finishedOrder({ status: 'pending', paid_at: null, tilopay_tpt: null }), [])
+    asDeskOf('cde')
+
+    expect((await act({ action: 'mark_paid', tpt: '1' })).status).toBe(403)
+    expect((await act({ action: 'whatever' })).status).toBe(403)
+    expect(order()).toMatchObject({ status: 'pending', tilopay_tpt: null })
   })
 
   it('still refuses that desk every other action', async () => {
@@ -239,6 +260,7 @@ describe('resending the email of an online card, for a desk with no access to th
     const answer = await act({ action: 'resend' })
 
     expect(answer.status).toBe(200)
+    expect(world.emails.some((mail) => mail.to === 'luis@example.com')).toBe(true)
   })
 
   it('leaves a full admin as it was: a scheduled card is sent again', async () => {
@@ -247,6 +269,7 @@ describe('resending the email of an online card, for a desk with no access to th
     const answer = await act({ action: 'resend' })
 
     expect(answer.status).toBe(200)
+    expect(world.emails.some((mail) => mail.to === 'luis@example.com')).toBe(true)
   })
 
   it('does nothing, and says so, when the access could not be checked', async () => {
