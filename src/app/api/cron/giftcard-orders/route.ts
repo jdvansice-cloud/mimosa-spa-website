@@ -134,24 +134,34 @@ export async function GET(request: NextRequest) {
   // (d) pending > 24h → abandoned, after one last look at Tilopay: an order
   // that turns out paid is completed and no longer matches the update below.
   const dayAgo = new Date(now - 24 * 3600 * 1000).toISOString()
-  try {
-    const { data: closing } = await supabase
-      .from('gc_orders')
-      .select('id')
-      .eq('status', 'pending')
-      .lte('created_at', dayAgo)
-      .limit(25)
-    addTally(await recoverPendingPayments((closing ?? []).map((o) => o.id as string), recoverOne))
-  } catch (e) {
-    console.error('cron last payment check before abandoning failed', e)
-  }
-  const { data: old } = await supabase
+  const { data: closing, error: closingError } = await supabase
     .from('gc_orders')
-    .update({ status: 'abandoned', updated_at: new Date().toISOString() })
+    .select('id')
     .eq('status', 'pending')
     .lte('created_at', dayAgo)
-    .select('id')
-  summary.abandoned = old?.length ?? 0
+    .limit(25)
+  // A list that was not answered is not "no order to look at": the update
+  // below would then abandon every day-old order with no last look at Tilopay.
+  // Nothing is abandoned on this run, and the next one reads the list again.
+  if (closingError) {
+    console.error(
+      'cron gift card orders: nothing was abandoned on this run, the orders to abandon could not be read:',
+      closingError.message
+    )
+  } else {
+    try {
+      addTally(await recoverPendingPayments((closing ?? []).map((o) => o.id as string), recoverOne))
+    } catch (e) {
+      console.error('cron last payment check before abandoning failed', e)
+    }
+    const { data: old } = await supabase
+      .from('gc_orders')
+      .update({ status: 'abandoned', updated_at: new Date().toISOString() })
+      .eq('status', 'pending')
+      .lte('created_at', dayAgo)
+      .select('id')
+    summary.abandoned = old?.length ?? 0
+  }
 
   // (e) flag paid > 1h unfulfilled (should never happen after (a))
   const hourAgo = new Date(now - 3600 * 1000).toISOString()

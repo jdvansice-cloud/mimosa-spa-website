@@ -247,3 +247,39 @@ describe('an ordinary pass, when the cron could not read which shop orders wait 
     expect(cron.summary).toMatchObject({ paymentsRecovered: 1 })
   })
 })
+
+// The cron reads which orders are a day old, looks at each one last time, and
+// abandons them. A list that was not answered is not "no order to look at".
+describe('the last look before day-old shop orders are abandoned, when the cron could not read which orders to look at', () => {
+  // The cron reads lists of shop orders five times: the ones to ask Tilopay
+  // about, the paid ones not finished, the deliveries due, the failed Mindbody
+  // sales, and the ones to abandon.
+  const theListToAbandonIsNotAnswered = () => {
+    world.listReadsAnswered = { gc_orders: [true, true, true, true, false] }
+  }
+
+  it('abandons nothing when the list of orders to abandon was not answered', async () => {
+    chargedShopOrder(25 * HOUR)
+    theListToAbandonIsNotAnswered()
+
+    const cron = await runCron()
+
+    expect(order().status).toBe('pending')
+    expect(cron.summary).toMatchObject({ abandoned: 0 })
+    expect(tilopay.asked).toEqual([])
+    expect(logged()).toMatch(/nothing was abandoned/)
+  })
+
+  it('reads the list again on the next run, and finishes the order Tilopay was paid for', async () => {
+    chargedShopOrder(25 * HOUR)
+    theListToAbandonIsNotAnswered()
+    await runCron()
+    tenMinutesLater()
+
+    const cron = await runCron()
+
+    expect(order().status).toBe('fulfilled')
+    expect(cron.summary).toMatchObject({ paymentsRecovered: 1, abandoned: 0 })
+    expect(tilopay.asked).toEqual([NUMBER])
+  })
+})
