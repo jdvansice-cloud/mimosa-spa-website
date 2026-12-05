@@ -6,7 +6,7 @@ describe('resolveDelivery', () => {
     const r = resolveDelivery({ deliveryMethod: 'email', recipientEmail: ' Maria@Example.com ', recipientPhone: '50761234567' })
     expect(r).toEqual({
       ok: true, method: 'email', recipientEmail: 'maria@example.com', recipientPhone: null,
-      deliveryEmail: true, deliveryWhatsapp: false, allowSchedule: true,
+      deliveryEmail: true, deliveryWhatsapp: false, allowSchedule: true, pickupConfigId: null,
     })
   })
 
@@ -19,7 +19,7 @@ describe('resolveDelivery', () => {
     const r = resolveDelivery({ deliveryMethod: 'whatsapp', recipientPhone: '+507 6123-4567', recipientEmail: 'x@y.com' })
     expect(r).toEqual({
       ok: true, method: 'whatsapp', recipientEmail: null, recipientPhone: '50761234567',
-      deliveryEmail: false, deliveryWhatsapp: true, allowSchedule: true,
+      deliveryEmail: false, deliveryWhatsapp: true, allowSchedule: true, pickupConfigId: null,
     })
   })
 
@@ -31,7 +31,7 @@ describe('resolveDelivery', () => {
     const r = resolveDelivery({ deliveryMethod: 'self', recipientEmail: 'x@y.com', recipientPhone: '50761234567' })
     expect(r).toEqual({
       ok: true, method: 'self', recipientEmail: null, recipientPhone: null,
-      deliveryEmail: false, deliveryWhatsapp: false, allowSchedule: false,
+      deliveryEmail: false, deliveryWhatsapp: false, allowSchedule: false, pickupConfigId: null,
     })
   })
 
@@ -48,12 +48,41 @@ describe('resolveDelivery', () => {
     const r = resolveDelivery({ recipientEmail: 'a@b.co', recipientPhone: '50761234567' })
     expect(r).toEqual({
       ok: true, method: 'email', recipientEmail: 'a@b.co', recipientPhone: '50761234567',
-      deliveryEmail: true, deliveryWhatsapp: true, allowSchedule: true,
+      deliveryEmail: true, deliveryWhatsapp: true, allowSchedule: true, pickupConfigId: null,
     })
     const none = resolveDelivery({})
     expect(none).toEqual({
       ok: true, method: 'self', recipientEmail: null, recipientPhone: null,
-      deliveryEmail: false, deliveryWhatsapp: false, allowSchedule: false,
+      deliveryEmail: false, deliveryWhatsapp: false, allowSchedule: false, pickupConfigId: null,
+    })
+  })
+
+  describe('pickup', () => {
+    const WRONG = { ok: false, error: 'Elige el spa donde se recoge la tarjeta' }
+    const opts = { pickupBranches: ['cfg-cde', 'cfg-sfc'] }
+
+    it('a spa from the list is accepted, with no recipient contact and no schedule', () => {
+      expect(resolveDelivery({ deliveryMethod: 'pickup', pickupConfigId: 'cfg-sfc', recipientEmail: 'a@b.co', recipientPhone: '50760000000' }, opts)).toEqual({
+        ok: true, method: 'pickup', recipientEmail: null, recipientPhone: null,
+        deliveryEmail: false, deliveryWhatsapp: false, allowSchedule: false, pickupConfigId: 'cfg-sfc',
+      })
+    })
+
+    it('a spa not in the list, no spa, or no list is refused', () => {
+      expect(resolveDelivery({ deliveryMethod: 'pickup', pickupConfigId: 'other' }, opts)).toEqual(WRONG)
+      expect(resolveDelivery({ deliveryMethod: 'pickup' }, opts)).toEqual(WRONG)
+      expect(resolveDelivery({ deliveryMethod: 'pickup', pickupConfigId: 42 }, opts)).toEqual(WRONG)
+      expect(resolveDelivery({ deliveryMethod: 'pickup', pickupConfigId: 'cfg-cde' }, { pickupBranches: [] })).toEqual(WRONG)
+      expect(resolveDelivery({ deliveryMethod: 'pickup', pickupConfigId: 'cfg-cde' })).toEqual(WRONG)
+    })
+
+    it('other methods carry no pick-up spa', () => {
+      for (const deliveryMethod of ['email', 'whatsapp', 'self'] as const) {
+        const r = resolveDelivery({ deliveryMethod, recipientEmail: 'a@b.co', recipientPhone: '50760000000', pickupConfigId: 'cfg-cde' }, opts)
+        expect(r.ok && r.pickupConfigId).toBe(null)
+      }
+      const legacy = resolveDelivery({ recipientEmail: 'a@b.co' }, opts)
+      expect(legacy.ok && legacy.pickupConfigId).toBe(null)
     })
   })
 })
@@ -75,6 +104,11 @@ describe('lineDelivery', () => {
     expect(lineDelivery({ ...paidLine, gc_recipient_email: 'luis@example.com' }).delivery_email).toBe(true)
     expect(lineDelivery(paidLine)).toEqual({ delivery_email: false, delivery_whatsapp: false, scheduled_send_at: null })
     expect(lineDelivery({ gc_recipient_email: null, gc_delivery_date: null }).delivery_email).toBe(false)
+  })
+
+  it('a pick-up card is neither emailed nor sent on WhatsApp and never has a send day', () => {
+    expect(lineDelivery({ ...paidLine, gc_delivery_method: 'pickup', gc_delivery_date: '2026-12-24', gc_recipient_email: 'a@b.co' }))
+      .toEqual({ delivery_email: false, delivery_whatsapp: false, scheduled_send_at: null })
   })
 
   it('a chosen day is sent at 9 in the morning in Panama', () => {

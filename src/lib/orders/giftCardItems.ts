@@ -115,6 +115,8 @@ function checkRecipient(
     recipientPhone: input.recipientPhone,
   })
   if (!delivery.ok) return { ok: false, error: delivery.error }
+  // Pick-up is not wired through the bag yet (no spa list is passed, so resolveDelivery refuses it first).
+  if (delivery.method === 'pickup') return { ok: false, error: 'Método de entrega inválido' }
 
   if (delivery.method === 'whatsapp' && opts.whatsappRefusal) {
     return { ok: false, error: opts.whatsappRefusal }
