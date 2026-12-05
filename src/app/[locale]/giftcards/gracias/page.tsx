@@ -60,8 +60,8 @@ export default async function GraciasPage({
   return (
     <div className="min-h-[70vh] bg-cream flex items-center justify-center px-4 py-16">
       <div className="bg-white rounded-3xl shadow-card p-8 md:p-10 max-w-md w-full text-center">
-        <div className="w-14 h-14 bg-gold/15 rounded-full flex items-center justify-center mx-auto mb-4">
-          <Check className="h-7 w-7 text-gold-600" />
+        <div className="w-14 h-14 bg-green-600 rounded-full flex items-center justify-center mx-auto mb-4">
+          <Check className="h-7 w-7 text-white" strokeWidth={3} />
         </div>
         <h1 className="text-2xl font-display font-semibold text-dark mb-2">
           {en ? 'Payment received!' : '¡Pago recibido!'}
