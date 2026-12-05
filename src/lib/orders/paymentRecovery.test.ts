@@ -436,6 +436,28 @@ describe('recoverGiftCardOrderPayment — a paid order the database would not ma
   })
 })
 
+// "Staff were told" is written on the order before the email goes out, with a
+// guarded write: no row changed means they were told already, and no second
+// email is sent. A write that was not answered changes no row either.
+describe('recoverGiftCardOrderPayment — an approved payment the database would not mark as reported', () => {
+  it('does not take a write that was not answered for staff already told', async () => {
+    const tables = gcTables()
+    let left = 1
+    const db = fakeSupabase(tables, { writeFails: (table) => table === 'gc_orders' && left-- > 0 })
+    const { svc, sent } = services(tables, { consult: { ok: true, transactions: [gcTx({ amountCents: 500 })] } })
+
+    await expect(recoverGiftCardOrderPayment(db, 'g1', svc)).rejects.toThrow(
+      'gift card order g1 could not be marked as reported to staff: the database did not take the write'
+    )
+
+    expect(sent).toEqual([])
+    expect(tables.gc_orders[0]).toMatchObject({ status: 'pending', fulfillment_error: null })
+    // Asked about again, staff are told.
+    expect(await recoverGiftCardOrderPayment(db, 'g1', svc)).toMatchObject({ result: 'review', notified: true })
+    expect(sent).toHaveLength(1)
+  })
+})
+
 describe('pendingOrderIds', () => {
   const order = (id: string, minutesOld: number, over: Record<string, unknown> = {}) =>
     ({ id, status: 'totals_verified', failure_detail: null, created_at: ago(minutesOld), ...over })

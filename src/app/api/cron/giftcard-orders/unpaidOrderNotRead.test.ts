@@ -500,3 +500,57 @@ describe('the last look before day-old shop orders are abandoned, when the pass 
     expect(logged()).toMatch(new RegExp(`not abandoned.*${THIRD_NUMBER}`))
   })
 })
+
+// Before staff are emailed about a payment Tilopay approved and the site did
+// not complete, "staff were told" is written on the order, with a guarded
+// write: no row changed means they were told already. A write the database
+// did not answer changes no row either: nobody was told, and on the last look
+// the order was abandoned all the same.
+describe('the gift card cron, when writing down that staff are told about an approved payment was not answered', () => {
+  const NOTICE = `Pago aprobado en Tilopay sin pedido completado: ${NUMBER}, $100.00, transacción 6590904`
+  /** Tilopay approved $5.00 for the $100 order: for a person to decide. The first write to the order on the run is the note. */
+  const approvedForAnotherAmountAndTheNoteIsNotAnswered = (age: number) => {
+    chargedShopOrder(age)
+    tilopay.transactions = [approved(NUMBER, { amountCents: 500 })]
+    world.writesTaken = { gc_orders: [false] }
+  }
+
+  it('does not abandon the day-old order with staff never told', async () => {
+    approvedForAnotherAmountAndTheNoteIsNotAnswered(25 * HOUR)
+
+    const cron = await runCron()
+
+    expect(cron.sent).toEqual([])
+    expect(order().status).toBe('pending')
+    expect(cron.summary).toMatchObject({ abandoned: 0, paymentChecksFailed: 1 })
+    expect(logged()).toMatch(/gc1.*could not be marked as reported to staff/)
+    expect(logged()).toMatch(new RegExp(`not abandoned.*${NUMBER}`))
+  })
+
+  it('tells staff on the next run, and abandons it then', async () => {
+    approvedForAnotherAmountAndTheNoteIsNotAnswered(25 * HOUR)
+    await runCron()
+    tenMinutesLater()
+
+    const cron = await runCron()
+
+    expect(cron.sent).toEqual([NOTICE])
+    expect(order().status).toBe('abandoned')
+    expect(order().fulfillment_error).toContain('Se avisó al equipo')
+    expect(cron.summary).toMatchObject({ abandoned: 1, paymentsNeedReview: 1 })
+  })
+
+  it('counts the check of a ten-minute-old order as failed, and tells staff on the next run', async () => {
+    approvedForAnotherAmountAndTheNoteIsNotAnswered(10 * MINUTE)
+
+    const first = await runCron()
+    tenMinutesLater()
+    const second = await runCron()
+
+    expect(first.sent).toEqual([])
+    expect(first.summary).toMatchObject({ paymentChecksFailed: 1, paymentsNeedReview: 0 })
+    expect(logged()).toMatch(/gc1.*could not be marked as reported to staff/)
+    expect(second.sent).toEqual([NOTICE])
+    expect(second.summary).toMatchObject({ paymentsNeedReview: 1 })
+  })
+})

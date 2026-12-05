@@ -219,13 +219,17 @@ export async function recoverGiftCardOrderPayment(
     },
 
     async claimAlert(detail) {
-      const { data: marked } = await supabase
+      const { data: marked, error } = await supabase
         .from('gc_orders')
         .update({ fulfillment_error: detail, updated_at: svc.now().toISOString() })
         .eq('id', row.id)
         .eq('status', 'pending')
         .is('fulfillment_error', null)
         .select('id')
+      // No row changed is "staff were told already". A write that was not
+      // answered is not that: nobody was told, and the gift card cron raises
+      // no alarm of its own when it abandons the order after its last look.
+      if (error) throw new Error(`gift card order ${row.id} could not be marked as reported to staff: ${error.message}`)
       const won = !!marked && marked.length > 0
       if (won) alertDetail = detail
       return won
