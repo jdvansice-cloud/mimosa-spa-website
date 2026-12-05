@@ -14,6 +14,16 @@ import type { SupabaseClient } from '@supabase/supabase-js'
 export type OnlineSalesAccess = 'full' | 'branch' | 'none'
 
 /**
+ * The access, and for a branch desk the Mindbody branch it works for: it sees
+ * and works on the sales recorded there, not the other branch's (an order with
+ * a treatment is recorded at the branch that gives it).
+ */
+export type OnlineSalesScope =
+  | { access: 'full' }
+  | { access: 'branch'; locationId: number }
+  | { access: 'none' }
+
+/**
  * The branch is not named here: it is the one in the shop's own setting
  * ("Location ID (registro Mindbody)" in Gift Cards → Tienda Online), so the
  * screens follow the sales if they are ever recorded somewhere else.
@@ -22,11 +32,11 @@ export type OnlineSalesAccess = 'full' | 'branch' | 'none'
  * `{ data, error }` instead of throwing, and a read that was not answered is
  * neither a yes nor a no: each caller says what it shows then.
  */
-export async function onlineSalesAccess(
+export async function onlineSalesScope(
   supabase: SupabaseClient,
   locationConfigId: string | null | undefined
-): Promise<OnlineSalesAccess> {
-  if (!locationConfigId) return 'full'
+): Promise<OnlineSalesScope> {
+  if (!locationConfigId) return { access: 'full' }
   const [branch, shop] = await Promise.all([
     supabase.from('gift_card_serial_config').select('mindbody_location_id').eq('id', locationConfigId).maybeSingle(),
     supabase.from('gc_shop_settings').select('default_mindbody_location_id').eq('id', 1).maybeSingle(),
@@ -35,7 +45,17 @@ export async function onlineSalesAccess(
   if (error) throw new Error(`access to the online sales could not be checked: ${error.message}`)
   const own = branch.data?.mindbody_location_id
   const shopBranch = shop.data?.default_mindbody_location_id
-  return own != null && shopBranch != null && own === shopBranch ? 'branch' : 'none'
+  return own != null && shopBranch != null && own === shopBranch
+    ? { access: 'branch', locationId: Number(own) }
+    : { access: 'none' }
+}
+
+/** Only the access (see onlineSalesScope, whose errors it shares). */
+export async function onlineSalesAccess(
+  supabase: SupabaseClient,
+  locationConfigId: string | null | undefined
+): Promise<OnlineSalesAccess> {
+  return (await onlineSalesScope(supabase, locationConfigId)).access
 }
 
 // What the desk of that branch may do. Everything else stays with

@@ -28,6 +28,8 @@ export async function GET(request: NextRequest) {
     .order('created_at', { ascending: false })
     .limit(limit)
 
+  // A branch desk sees the orders recorded at its own branch.
+  if (gate.access === 'branch') query = query.eq('location_id', gate.locationId)
   if (status) query = query.eq('status', status)
   // "Needs attention": money behind the order and something left to do
   // (lib/orders/paidStatus.ts). A declined card is not.

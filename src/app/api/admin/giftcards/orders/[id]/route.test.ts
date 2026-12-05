@@ -172,4 +172,16 @@ describe('the actions on a gift card order, for gift card staff locked to a bran
     expect(answer.body.error).toMatch(/No se pudo comprobar/)
     expect(world.giftCardSaleBranches).toEqual([])
   })
+
+  it('refuses that desk a card recorded at the other branch, and posts nothing', async () => {
+    seedShop({ ...failedSale(), mindbody_location_id: 1 }, [issuedCard()])
+    asDeskOf('sf')
+
+    const answer = await act({ action: 'retry_mindbody' })
+
+    expect(answer.status).toBe(403)
+    expect(answer.body.error).toMatch(/otra sucursal/)
+    expect(world.giftCardSaleBranches).toEqual([])
+    expect(order()).toMatchObject({ mindbody_status: 'failed' })
+  })
 })

@@ -1,6 +1,6 @@
 import { describe, it, expect } from 'vitest'
 import { fakeSupabase, type FakeTables } from '@/lib/testing/fakeSupabase'
-import { mayDoOnlineSalesAction, onlineSalesAccess } from './onlineSalesAccess'
+import { mayDoOnlineSalesAction, onlineSalesAccess, onlineSalesScope } from './onlineSalesAccess'
 
 // Mindbody branches: 1 = Costa del Este, 2 = San Francisco. The online shop
 // records its sales at the branch its settings name.
@@ -78,5 +78,19 @@ describe('mayDoOnlineSalesAction', () => {
     expect(mayDoOnlineSalesAction('branch', 'order', 'something_new')).toBe(false)
     expect(mayDoOnlineSalesAction('none', 'order', 'retry')).toBe(false)
     expect(mayDoOnlineSalesAction('none', 'card', 'resend')).toBe(false)
+  })
+})
+
+// The desk works on the sales of its own branch: the scope names it, so the
+// lists and the actions can keep to it.
+describe('onlineSalesScope', () => {
+  it('names the branch of the desk that manages the online sales', async () => {
+    expect(await onlineSalesScope(fakeSupabase(tables()), 'cfg-sf')).toEqual({ access: 'branch', locationId: 2 })
+    expect(await onlineSalesScope(fakeSupabase(tables(1)), 'cfg-cde')).toEqual({ access: 'branch', locationId: 1 })
+  })
+
+  it('names no branch for a full admin, nor for the other desk', async () => {
+    expect(await onlineSalesScope(fakeSupabase(tables()), null)).toEqual({ access: 'full' })
+    expect(await onlineSalesScope(fakeSupabase(tables()), 'cfg-cde')).toEqual({ access: 'none' })
   })
 })

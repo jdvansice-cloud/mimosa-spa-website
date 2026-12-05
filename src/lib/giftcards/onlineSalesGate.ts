@@ -1,11 +1,20 @@
 import { NextResponse } from 'next/server'
 import type { SupabaseClient } from '@supabase/supabase-js'
-import { mayDoOnlineSalesAction, onlineSalesAccess } from './onlineSalesAccess'
+import { mayDoOnlineSalesAction, onlineSalesScope, type OnlineSalesScope } from './onlineSalesAccess'
 
-/** Either the answer to send back, or what the caller may do on these screens. */
+/**
+ * Either the answer to send back, or what the caller may do on these screens:
+ * everything, or the work of one branch's desk on the sales recorded there
+ * (`locationId`, the Mindbody branch).
+ */
 export type OnlineSalesGate =
   | { refused: NextResponse; access?: undefined }
-  | { refused: null; access: 'full' | 'branch' }
+  | { refused: null; access: 'full' }
+  | { refused: null; access: 'branch'; locationId: number }
+
+/** The answer for a sale that is another branch's. Nothing was done to it. */
+export const otherBranchSale = () =>
+  NextResponse.json({ error: 'Este pedido se registró en otra sucursal. Lo revisa administración.' }, { status: 403 })
 
 /**
  * The door of the APIs behind the online sales screens ("Ventas online",
@@ -21,9 +30,9 @@ export async function onlineSalesGate(
   ctx: { locationConfigId?: string | null },
   act?: { screen: 'order' | 'card'; action: string }
 ): Promise<OnlineSalesGate> {
-  let access: Awaited<ReturnType<typeof onlineSalesAccess>>
+  let scope: OnlineSalesScope
   try {
-    access = await onlineSalesAccess(supabase, ctx.locationConfigId)
+    scope = await onlineSalesScope(supabase, ctx.locationConfigId)
   } catch (e) {
     console.error('online sales:', e instanceof Error ? e.message : e)
     return {
@@ -33,11 +42,11 @@ export async function onlineSalesGate(
       ),
     }
   }
-  if (access === 'none') {
+  if (scope.access === 'none') {
     return { refused: NextResponse.json({ error: 'Tu usuario no tiene acceso a las ventas online.' }, { status: 403 }) }
   }
-  if (act && !mayDoOnlineSalesAction(access, act.screen, act.action)) {
+  if (act && !mayDoOnlineSalesAction(scope.access, act.screen, act.action)) {
     return { refused: NextResponse.json({ error: 'Esta acción la hace administración.' }, { status: 403 }) }
   }
-  return { refused: null, access }
+  return { refused: null, ...scope }
 }

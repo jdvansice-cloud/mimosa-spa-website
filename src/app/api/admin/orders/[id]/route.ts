@@ -12,7 +12,7 @@ import {
   type TilopayModificationResult,
 } from '@/lib/payments/tilopay'
 import { SITE_URL } from '@/lib/nav'
-import { onlineSalesGate } from '@/lib/giftcards/onlineSalesGate'
+import { onlineSalesGate, otherBranchSale } from '@/lib/giftcards/onlineSalesGate'
 
 /**
  * The answer for a capture, void or refund that was not done. "Tilopay
@@ -90,6 +90,7 @@ export async function POST(
     )
   }
   if (!loaded) return NextResponse.json({ error: 'Order not found' }, { status: 404 })
+  if (gate.access === 'branch' && loaded.order.location_id !== gate.locationId) return otherBranchSale()
 
   const tp = loaded.payments.find(p => p.kind === 'tilopay')
   const now = new Date().toISOString()

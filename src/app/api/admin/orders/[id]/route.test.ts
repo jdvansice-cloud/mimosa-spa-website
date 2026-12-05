@@ -761,7 +761,10 @@ describe('POST /api/admin/orders/[id] by gift card staff locked to a branch', ()
       { id: 'cfg-cde', mindbody_location_id: 1 },
       { id: 'cfg-sf', mindbody_location_id: 2 },
     ]
-    world.tables.gc_shop_settings = [{ id: 1, default_mindbody_location_id: 2 }]
+    // The shop records its sales at San Francisco (2), and so the order,
+    // which holds only a gift card, was recorded there.
+    world.tables.gc_shop_settings = [{ ...(world.tables.gc_shop_settings?.[0] ?? { id: 1 }), default_mindbody_location_id: 2 }]
+    order().location_id = 2
   }
   const paidAndUnfinished = () =>
     seedGiftCardOrder(
@@ -833,6 +836,19 @@ describe('POST /api/admin/orders/[id] by gift card staff locked to a branch', ()
 
     expect(res.status).toBe(500)
     expect((await res.json()).error).toMatch(/No se pudo comprobar/)
+    expect(world.calls).toEqual([])
+    expect(order().status).toBe('captured')
+  })
+
+  it('refuses that desk an order recorded at the other branch, and runs nothing', async () => {
+    paidAndUnfinished()
+    asDeskOf('sf')
+    order().location_id = 1
+
+    const res = await retry()
+
+    expect(res.status).toBe(403)
+    expect((await res.json()).error).toMatch(/otra sucursal/)
     expect(world.calls).toEqual([])
     expect(order().status).toBe('captured')
   })

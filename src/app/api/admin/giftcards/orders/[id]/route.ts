@@ -2,7 +2,7 @@ import { NextRequest, NextResponse } from 'next/server'
 import { getGiftCardAdminContext } from '@/lib/giftcards/auth'
 import { giftshopAdminClient } from '@/lib/giftshop/data'
 import { fulfillOrder, deliverOrder } from '@/lib/giftshop/fulfillment'
-import { onlineSalesGate } from '@/lib/giftcards/onlineSalesGate'
+import { onlineSalesGate, otherBranchSale } from '@/lib/giftcards/onlineSalesGate'
 
 // POST /api/admin/giftcards/orders/[id] { action }
 //   resend        → re-run delivery (emails/WhatsApp)
@@ -25,8 +25,13 @@ export async function POST(
   const gate = await onlineSalesGate(supabase, ctx, { screen: 'card', action })
   if (gate.refused) return gate.refused
 
-  const { data: order } = await supabase.from('gc_orders').select('id, status, recipient_email').eq('id', id).single()
+  const { data: order } = await supabase
+    .from('gc_orders').select('id, status, recipient_email, mindbody_location_id').eq('id', id).single()
   if (!order) return NextResponse.json({ error: 'Not found' }, { status: 404 })
+  // A card with no branch of its own is recorded at the shop's, which is the desk's.
+  if (gate.access === 'branch' && order.mindbody_location_id != null && order.mindbody_location_id !== gate.locationId) {
+    return otherBranchSale()
+  }
 
   try {
     if (action === 'resend') {

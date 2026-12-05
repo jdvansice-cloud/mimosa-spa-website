@@ -91,4 +91,34 @@ describe('GET /api/admin/giftcards/orders', () => {
     expect(answer.body.error).toMatch(/No se pudo comprobar/)
     expect(answer.body.data).toBeUndefined()
   })
+
+  // A card bought together with a treatment is recorded at the branch that
+  // gives the treatment; a card bought alone carries no branch (the shop's).
+  describe('with a card recorded at the other branch', () => {
+    beforeEach(() => {
+      state.tables.gc_orders.push({
+        id: 'gc3', order_number: 'MO-0009ZZ-G1', status: 'fulfilled', mindbody_location_id: 1, created_at: '2026-12-05T17:00:00.000Z',
+      })
+      state.tables.gc_orders.push({
+        id: 'gc4', order_number: 'MO-0010YY-G1', status: 'fulfilled', mindbody_location_id: 2, created_at: '2026-12-05T18:00:00.000Z',
+      })
+    })
+
+    it('shows the desk only the cards recorded at its own branch', async () => {
+      as('cfg-sf')
+
+      const answer = await list()
+
+      expect(answer.body.data.map((o: { order_number: string }) => o.order_number))
+        .toEqual(['MO-0010YY-G1', 'MO-0005CD-G1', 'MO-0004AB-G1'])
+    })
+
+    it('shows a full admin all of them', async () => {
+      as(null)
+
+      const answer = await list()
+
+      expect(answer.body.data).toHaveLength(4)
+    })
+  })
 })

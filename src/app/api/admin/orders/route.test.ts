@@ -32,7 +32,8 @@ beforeEach(() => {
   state.ctx = null
   state.notRead = null
   state.tables = {
-    orders: [{ id: 'o1', order_number: 'MO-0004AB', status: 'fulfilled', total_cents: 5000, created_at: '2026-12-05T15:00:00.000Z' }],
+    // A gift-card-only order is recorded at the branch the shop's setting names (2).
+    orders: [{ id: 'o1', order_number: 'MO-0004AB', status: 'fulfilled', location_id: 2, total_cents: 5000, created_at: '2026-12-05T15:00:00.000Z' }],
     order_items: [{ id: 'i1', order_id: 'o1', item_type: 'gift_card', name_es: 'Gift Card $50', total_cents: 5000, sort_order: 0 }],
     order_payments: [{ id: 'p1', order_id: 'o1', kind: 'tilopay', amount_cents: 5000, status: 'captured', tilopay_tpt: '6590904' }],
     gc_orders: [{ id: 'gc1', order_number: 'MO-0004AB-G1', status: 'fulfilled' }],
@@ -103,5 +104,31 @@ describe('GET /api/admin/orders', () => {
     expect(answer.status).toBe(500)
     expect(answer.body.error).toMatch(/No se pudo comprobar/)
     expect(answer.body.data).toBeUndefined()
+  })
+
+  // Once treatments are paid online too, an order with a treatment is recorded
+  // at the branch that gives it.
+  describe('with an order recorded at the other branch', () => {
+    beforeEach(() => {
+      state.tables.orders.push({
+        id: 'o2', order_number: 'MO-0009ZZ', status: 'fulfilled', location_id: 1, total_cents: 8500, created_at: '2026-12-05T17:00:00.000Z',
+      })
+    })
+
+    it('shows the desk only the orders recorded at its own branch', async () => {
+      as('cfg-sf')
+
+      const answer = await list()
+
+      expect(answer.body.data.map((o: { order_number: string }) => o.order_number)).toEqual(['MO-0004AB'])
+    })
+
+    it('shows a full admin both', async () => {
+      as(null)
+
+      const answer = await list()
+
+      expect(answer.body.data.map((o: { order_number: string }) => o.order_number)).toEqual(['MO-0009ZZ', 'MO-0004AB'])
+    })
   })
 })

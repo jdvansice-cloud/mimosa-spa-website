@@ -26,6 +26,12 @@ export async function GET(request: NextRequest) {
     )
     .order('created_at', { ascending: false })
     .limit(limit)
+  // A branch desk sees the cards recorded at its own branch: those that carry
+  // it, and those that carry none (a card bought alone, recorded at the shop's
+  // branch, which is the desk's: lib/giftcards/onlineSalesAccess.ts).
+  if (gate.access === 'branch') {
+    query = query.or(`mindbody_location_id.is.null,mindbody_location_id.eq.${gate.locationId}`)
+  }
   if (status) query = query.eq('status', status)
   if (q) query = query.ilike('order_number', `%${q}%`)
 
