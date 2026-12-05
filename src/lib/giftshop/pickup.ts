@@ -31,7 +31,7 @@ const STATES_FOR: Record<PickupAction, readonly PickupState[]> = {
   ready: ['por_preparar'],
   delivered: ['lista'],
   undo: ['lista', 'entregada'],
-  resend_notice: ['por_preparar', 'lista'],
+  resend_notice: ['lista'],
   print_options: ['por_preparar', 'lista'],
 }
 
@@ -53,6 +53,7 @@ const STALE_MS = 3 * 24 * 60 * 60 * 1000
 /** Waiting to be prepared for more than 3 days since the payment. */
 export function isStale(r: PickupRow & { paid_at: string }, now: Date): boolean {
   if (pickupState(r) !== 'por_preparar') return false
+  if (!ACTIONABLE_STATUS.includes(r.order_status) || r.refunded || r.order_status === 'refunded') return false
   const paid = Date.parse(r.paid_at)
   if (Number.isNaN(paid)) return false
   return now.getTime() - paid > STALE_MS

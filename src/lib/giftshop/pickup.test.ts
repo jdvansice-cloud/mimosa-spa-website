@@ -30,7 +30,7 @@ describe('pickupState', () => {
 
 describe('mayDoPickupAction', () => {
   it('follows the state', () => {
-    expect(allowed(desk, base)).toEqual(['ready', 'resend_notice', 'print_options'])
+    expect(allowed(desk, base)).toEqual(['ready', 'print_options'])
     expect(allowed(desk, lista)).toEqual(['delivered', 'undo', 'resend_notice', 'print_options'])
     expect(allowed(desk, entregada)).toEqual(['undo'])
   })
@@ -38,7 +38,7 @@ describe('mayDoPickupAction', () => {
     for (const r of [base, lista, entregada]) expect(allowed(otherDesk, r)).toEqual([])
   })
   it('lets a full admin act on any branch, by state', () => {
-    expect(allowed(admin, { ...base, pickup_config_id: 'cfg-cde' })).toEqual(['ready', 'resend_notice', 'print_options'])
+    expect(allowed(admin, { ...base, pickup_config_id: 'cfg-cde' })).toEqual(['ready', 'print_options'])
   })
   it('treats a row without a pick-up branch as no pick-up, for everyone', () => {
     expect(allowed(admin, { ...base, pickup_config_id: null })).toEqual([])
@@ -51,8 +51,13 @@ describe('mayDoPickupAction', () => {
   it('blocks a desk on a refunded purchase and leaves it to a full admin', () => {
     expect(allowed(desk, { ...base, refunded: true })).toEqual([])
     expect(allowed(desk, { ...lista, order_status: 'refunded' })).toEqual([])
-    expect(allowed(admin, { ...base, refunded: true })).toEqual(['ready', 'resend_notice', 'print_options'])
+    expect(allowed(admin, { ...base, refunded: true })).toEqual(['ready', 'print_options'])
     expect(allowed(admin, { ...lista, order_status: 'refunded', refunded: true })).toContain('delivered')
+  })
+  it('lets a full admin undo a refunded delivered row, not a desk', () => {
+    const r = { ...entregada, refunded: true, order_status: 'refunded' }
+    expect(mayDoPickupAction(admin, r, 'undo')).toBe(true)
+    expect(mayDoPickupAction(desk, r, 'undo')).toBe(false)
   })
   it('acts only on a paid purchase with the card issued', () => {
     for (const s of ['paid', 'fulfilled', 'captured', 'posted', 'invoiced']) {
@@ -74,6 +79,16 @@ describe('isStale', () => {
   it('is false just under 3 days and true just over', () => {
     expect(isStale(row, at(3 * DAY - MIN))).toBe(false)
     expect(isStale(row, at(3 * DAY + MIN))).toBe(true)
+  })
+  it('is false at exactly 3 days', () => {
+    expect(isStale(row, at(3 * DAY))).toBe(false)
+  })
+  it('is false for a refunded or unpaid purchase', () => {
+    expect(isStale({ ...row, refunded: true }, at(10 * DAY))).toBe(false)
+    expect(isStale({ ...row, order_status: 'refunded' }, at(10 * DAY))).toBe(false)
+    for (const s of ['draft', 'authorized', 'expired', 'cancelled', 'pending']) {
+      expect(isStale({ ...row, order_status: s }, at(10 * DAY))).toBe(false)
+    }
   })
   it('is false for any state other than por_preparar', () => {
     expect(isStale({ ...lista, paid_at: paid }, at(10 * DAY))).toBe(false)
