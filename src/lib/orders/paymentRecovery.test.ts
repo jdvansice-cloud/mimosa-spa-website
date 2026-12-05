@@ -496,6 +496,15 @@ describe('pendingGiftCardOrderIds', () => {
     }
     expect(await pendingGiftCardOrderIds(fakeSupabase(tables), NOW)).toEqual(['ready'])
   })
+
+  it('does not answer "no order is waiting" when the orders were not answered', async () => {
+    const tables: FakeTables = {
+      gc_orders: [{ id: 'ready', status: 'pending', fulfillment_error: null, created_at: ago(5) }],
+    }
+    await expect(pendingGiftCardOrderIds(notAnswering(tables, 'gc_orders'), NOW)).rejects.toThrow(
+      'could not be read: the database did not answer'
+    )
+  })
 })
 
 describe('claimCallbackCheck', () => {

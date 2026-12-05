@@ -221,3 +221,29 @@ describe('an ordinary pass over a ten-minute-old shop order that could not be re
     expect(cron.summary).toMatchObject({ paymentsChecked: 2, paymentChecksFailed: 1, paymentsRecovered: 1 })
   })
 })
+
+describe('an ordinary pass, when the cron could not read which shop orders wait for a payment', () => {
+  it('says so when the list of orders was not answered', async () => {
+    chargedShopOrder(10 * MINUTE)
+    // The first list of orders the cron reads.
+    world.listReadsAnswered = { gc_orders: [false] }
+
+    const cron = await runCron()
+
+    expect(order().status).toBe('pending')
+    expect(cron.summary).toMatchObject({ paymentsChecked: 0 })
+    expect(logged()).toMatch(/payment recovery pass failed.*could not be read/)
+  })
+
+  it('asks about the order on the next run', async () => {
+    chargedShopOrder(10 * MINUTE)
+    world.listReadsAnswered = { gc_orders: [false] }
+    await runCron()
+    tenMinutesLater()
+
+    const cron = await runCron()
+
+    expect(order().status).toBe('fulfilled')
+    expect(cron.summary).toMatchObject({ paymentsRecovered: 1 })
+  })
+})

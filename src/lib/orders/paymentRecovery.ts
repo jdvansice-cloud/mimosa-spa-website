@@ -289,10 +289,15 @@ export async function withPendingCardPayment(supabase: SupabaseClient, orderIds:
   return orderIds.filter((id) => open.has(id))
 }
 
-/** Standalone gift-card orders worth asking about (bag children are created already paid). */
+/**
+ * Standalone gift-card orders worth asking about (bag children are created already paid).
+ *
+ * Throws when the orders were not answered: that is not "no order is
+ * waiting", and the cron logs the pass as one that failed.
+ */
 export async function pendingGiftCardOrderIds(supabase: SupabaseClient, now: Date, limit = 25): Promise<string[]> {
   const { newest, oldest } = windowFor(now)
-  const { data } = await supabase
+  const { data, error } = await supabase
     .from('gc_orders')
     .select('id')
     .eq('status', 'pending')
@@ -301,6 +306,7 @@ export async function pendingGiftCardOrderIds(supabase: SupabaseClient, now: Dat
     .gte('created_at', oldest)
     .order('created_at', { ascending: false })
     .limit(limit)
+  if (error) throw new Error(`the gift card orders waiting for a card payment could not be read: ${error.message}`)
   return (data ?? []).map((o) => o.id as string)
 }
 
