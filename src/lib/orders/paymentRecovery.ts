@@ -146,18 +146,27 @@ interface GcOrderRow {
   buyer_phone: string | null
 }
 
-/** The same for an order of the standalone gift-card shop. */
+/**
+ * The same for an order of the standalone gift-card shop.
+ *
+ * Throws when the order could not be read, for the same reason: "skipped" is
+ * an answer about an order the database described, and on the last look
+ * before an order is abandoned it lets the order be abandoned.
+ */
 export async function recoverGiftCardOrderPayment(
   supabase: SupabaseClient,
   gcOrderId: string,
   svc: RecoveryServices,
   opts: RecoveryOptions = {}
 ): Promise<RecoveryOutcome> {
-  const { data } = await supabase
+  // maybeSingle, not single: "no such order" is then an answer with no row and
+  // no error, which an error can be told from.
+  const { data, error } = await supabase
     .from('gc_orders')
     .select('id, order_number, status, total_cents, buyer_name, buyer_email, buyer_phone')
     .eq('id', gcOrderId)
-    .single()
+    .maybeSingle()
+  if (error) throw new Error(`gift card order ${gcOrderId} could not be read: ${error.message}`)
   const row = data as GcOrderRow | null
   if (!row || row.status !== 'pending') return { result: 'skipped' }
   let alertDetail: string | null = null

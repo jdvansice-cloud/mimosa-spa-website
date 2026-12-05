@@ -361,6 +361,56 @@ describe('recoverGiftCardOrderPayment — an order from the standalone shop', ()
     expect(calls.fulfill).toEqual([])
     expect(tables.gc_orders[0].status).toBe('pending')
   })
+
+  it('skips an order that does not exist', async () => {
+    const tables = gcTables()
+    const { svc, calls } = services(tables)
+    expect(await recoverGiftCardOrderPayment(fakeSupabase(tables), 'nope', svc)).toEqual({ result: 'skipped' })
+    expect(calls.consult).toEqual([])
+  })
+
+  it('stands down when the redirect takes the order while Tilopay is being asked', async () => {
+    const tables = gcTables()
+    const { svc, calls, sent } = services(tables, {
+      consult: () => {
+        // The genuine redirect lands now and claims the order itself.
+        Object.assign(tables.gc_orders[0], { status: 'paid', tilopay_tpt: '6590904', tilopay_method: '||Visa|4242' })
+        return { ok: true, transactions: [gcTx()] }
+      },
+    })
+    expect(await recoverGiftCardOrderPayment(fakeSupabase(tables), 'g1', svc)).toEqual({ result: 'claimed_elsewhere' })
+    expect(calls.fulfill).toEqual([])
+    expect(tables.gc_orders[0].tilopay_method).toBe('||Visa|4242') // the redirect's data is not overwritten
+    expect(sent).toEqual([])
+  })
+})
+
+// "Skipped" is the answer for an order the database described as not pending.
+// A row it did not answer for is not that: nothing is known about the order,
+// and on the last look before it is abandoned "skipped" let it be abandoned
+// with Tilopay never asked.
+describe('recoverGiftCardOrderPayment — an order the database did not answer for', () => {
+  it('does not take an order whose row was not answered for one that is not pending', async () => {
+    const tables = gcTables()
+    const { svc, calls } = services(tables, { consult: { ok: true, transactions: [gcTx()] } })
+
+    await expect(recoverGiftCardOrderPayment(notAnswering(tables, 'gc_orders'), 'g1', svc)).rejects.toThrow(
+      'gift card order g1 could not be read: the database did not answer'
+    )
+
+    expect(calls.consult).toEqual([])
+    expect(tables.gc_orders[0].status).toBe('pending')
+  })
+
+  it('finishes the order when it is asked about again', async () => {
+    const tables = gcTables()
+    const db = notAnswering(tables, 'gc_orders')
+    const { svc } = services(tables, { consult: { ok: true, transactions: [gcTx()] } })
+    await recoverGiftCardOrderPayment(db, 'g1', svc).catch(() => {})
+
+    expect(await recoverGiftCardOrderPayment(db, 'g1', svc)).toMatchObject({ result: 'completed' })
+    expect(tables.gc_orders[0].status).toBe('fulfilled')
+  })
 })
 
 describe('pendingOrderIds', () => {

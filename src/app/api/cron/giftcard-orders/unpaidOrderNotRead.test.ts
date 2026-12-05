@@ -1,0 +1,223 @@
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
+import { NextRequest } from 'next/server'
+import { resetWorld, world } from '@/lib/testing/orderPipelineWorld'
+import { seedShop, shopOrder } from '@/lib/testing/giftShopOrder'
+
+// The gift card cron and an order of the standalone shop that still waits for
+// its card payment, on a run in which the database does not answer one of the
+// reads or writes about it.
+//
+// The cron asks Tilopay about such an order on every run while it is 4 minutes
+// to 2 hours old, and one last time when it is a day old, just before it is
+// abandoned. The shop charges the card at once, so an order Tilopay approved
+// is money taken.
+//
+// The real cron, recovery, card engine and emails against an in-memory
+// database. Only what leaves the process is replaced: see
+// lib/testing/orderPipelineWorld.ts. Tilopay's own record of the order is the
+// stand-in below.
+vi.mock('@supabase/supabase-js', async () => (await import('@/lib/testing/orderPipelineWorld')).supabaseModule)
+vi.mock('@/lib/efactura/emit', async () => (await import('@/lib/testing/orderPipelineWorld')).efacturaModule)
+vi.mock('@/lib/booking/mindbody', async () => (await import('@/lib/testing/orderPipelineWorld')).mindbodyModule)
+vi.mock('@/lib/email/resend', async () => (await import('@/lib/testing/orderPipelineWorld')).emailModule)
+vi.mock('@/lib/booking/wati', async () => (await import('@/lib/testing/orderPipelineWorld')).watiModule)
+vi.mock('next/cache', async () => (await import('@/lib/testing/orderPipelineWorld')).nextCacheModule)
+vi.mock('@/lib/nav', () => ({ SITE_URL: 'https://mimosa.example' }))
+
+// What Tilopay has on record, by our order number, and what it was asked.
+type Transaction = Record<string, unknown>
+const tilopay = vi.hoisted(() => ({ transactions: [] as Transaction[], asked: [] as string[], down: false }))
+vi.mock('@/lib/payments/tilopay', async () => {
+  const { tilopayModule } = await import('@/lib/testing/orderPipelineWorld')
+  return {
+    ...tilopayModule,
+    tilopayLogin: async () => 'a-token',
+    consultTilopayOrder: async (orderNumber: string) => {
+      tilopay.asked.push(orderNumber)
+      return tilopay.down ? { ok: false, error: 'HTTP 503' } : { ok: true, transactions: tilopay.transactions }
+    },
+  }
+})
+
+// The cron waits 20 seconds between seeing an approval and taking the order,
+// for a redirect that is on its way. Nothing is on its way here.
+vi.mock('@/lib/orders/paymentRecovery', async (original) => ({
+  ...(await original<typeof import('@/lib/orders/paymentRecovery')>()),
+  RECOVERY_GRACE_MS: 0,
+}))
+
+import { GET as giftCardCron } from './route'
+
+const MINUTE = 60 * 1000
+const HOUR = 60 * MINUTE
+const ago = (ms: number) => new Date(Date.now() - ms).toISOString()
+const created = (ms: number) => ({ created_at: ago(ms), updated_at: ago(ms) })
+
+const NUMBER = 'GC261204-A1B2C3'
+const SECOND_NUMBER = 'GC261204-D4E5F6'
+
+/** Tilopay's record of a payment it approved for one of our orders. */
+const approved = (orderNumber: string, over: Transaction = {}): Transaction => ({
+  id: '6590904', orderNumber: `ABCDEFGHI-${orderNumber}`, amountCents: 10000, currency: 'USD', code: '1',
+  description: 'Transaccion aprobada', auth: '123456', capture: 'Capture', cardPrefix: null, last4: null,
+  environment: 'Production', type: 'Payment', date: '2026-12-03 14:31:14', ...over,
+})
+
+/** A $100 card bought in the shop, never confirmed to the site. */
+const waitingOrder = (age: number, over: Record<string, unknown> = {}) =>
+  shopOrder({ status: 'pending', paid_at: null, tilopay_tpt: null, tilopay_method: null, ...created(age), ...over })
+/** That order, and Tilopay charged the card for it. */
+const chargedShopOrder = (age: number) => {
+  seedShop(waitingOrder(age))
+  tilopay.transactions = [approved(NUMBER)]
+}
+/** A second order (gc2), still waiting for its payment. */
+const addSecondOrder = (age: number) => {
+  world.tables.gc_orders.push(waitingOrder(age, { id: 'gc2', order_number: SECOND_NUMBER }))
+}
+
+const runCron = async () => {
+  const before = world.emails.length
+  const res = await giftCardCron(new NextRequest('https://mimosa.example/api/cron/giftcard-orders', {
+    headers: { authorization: 'Bearer the-cron-secret' },
+  }))
+  return { summary: await res.json(), sent: world.emails.slice(before).map((e) => e.subject) }
+}
+const order = (id = 'gc1') => world.tables.gc_orders.find((o) => o.id === id)!
+/** The cron runs every ten minutes. */
+const tenMinutesLater = () => {
+  vi.useFakeTimers({ toFake: ['Date'] })
+  vi.setSystemTime(Date.now() + 10 * MINUTE)
+}
+
+let log: ReturnType<typeof vi.spyOn>
+let errors: ReturnType<typeof vi.spyOn>
+const logged = () => errors.mock.calls.map((line: unknown[]) => line.join(' ')).join('\n')
+
+beforeEach(() => {
+  resetWorld()
+  tilopay.transactions = []
+  tilopay.asked = []
+  tilopay.down = false
+  vi.stubEnv('CRON_SECRET', 'the-cron-secret')
+  log = vi.spyOn(console, 'log').mockImplementation(() => {})
+  errors = vi.spyOn(console, 'error').mockImplementation(() => {})
+})
+afterEach(() => {
+  vi.useRealTimers()
+  vi.unstubAllEnvs()
+  log.mockRestore()
+  errors.mockRestore()
+})
+
+// What the two passes do when every read is answered.
+describe('the gift card cron and an unpaid shop order, every read answered', () => {
+  it('finishes a ten-minute-old order Tilopay was paid for', async () => {
+    chargedShopOrder(10 * MINUTE)
+
+    const cron = await runCron()
+
+    expect(order()).toMatchObject({ status: 'fulfilled', tilopay_tpt: '6590904' })
+    expect(cron.summary).toMatchObject({ paymentsChecked: 1, paymentsRecovered: 1, abandoned: 0 })
+    expect(world.giftCardSales).toHaveLength(1)
+    expect(cron.sent).toContain(`Pedido completado tras verificar el pago en Tilopay: ${NUMBER}, $100.00, transacción 6590904`)
+  })
+
+  it('finishes a day-old one on the last look, instead of abandoning it', async () => {
+    chargedShopOrder(25 * HOUR)
+
+    const cron = await runCron()
+
+    expect(order().status).toBe('fulfilled')
+    expect(cron.summary).toMatchObject({ paymentsRecovered: 1, abandoned: 0 })
+    expect(tilopay.asked).toEqual([NUMBER])
+  })
+
+  it('abandons a day-old order Tilopay has no payment for', async () => {
+    chargedShopOrder(25 * HOUR)
+    tilopay.transactions = []
+
+    const cron = await runCron()
+
+    expect(order().status).toBe('abandoned')
+    expect(cron.summary).toMatchObject({ paymentsChecked: 1, abandoned: 1 })
+  })
+
+  it('leaves an unpaid order alone until it is a day old', async () => {
+    chargedShopOrder(23 * HOUR)
+    tilopay.transactions = []
+
+    const cron = await runCron()
+
+    expect(order().status).toBe('pending')
+    expect(cron.summary).toMatchObject({ abandoned: 0 })
+  })
+
+  // The two below are today's rule for a payment Tilopay approved and nobody
+  // finished, and for one it could not be asked about: the order is abandoned.
+  // Unlike the orders cron, no line in the log marks either as an abandon with
+  // a payment behind it.
+  it('abandons a day-old order Tilopay approved for another amount, after telling staff', async () => {
+    chargedShopOrder(25 * HOUR)
+    tilopay.transactions = [approved(NUMBER, { amountCents: 500 })]
+
+    const cron = await runCron()
+
+    expect(cron.sent).toEqual([`Pago aprobado en Tilopay sin pedido completado: ${NUMBER}, $100.00, transacción 6590904`])
+    expect(order().status).toBe('abandoned')
+    expect(cron.summary).toMatchObject({ abandoned: 1, paymentsNeedReview: 1 })
+  })
+
+  it('abandons a day-old order Tilopay could not be asked about', async () => {
+    chargedShopOrder(25 * HOUR)
+    tilopay.down = true
+
+    const cron = await runCron()
+
+    expect(order().status).toBe('abandoned')
+    expect(cron.summary).toMatchObject({ abandoned: 1, paymentChecksFailed: 1 })
+  })
+})
+
+// "Skipped" is the answer for an order the database described as not pending.
+// A row it did not answer for used to get the same answer, in silence.
+describe('an ordinary pass over a ten-minute-old shop order that could not be read', () => {
+  it('counts the check as failed and says which order, instead of passing it over in silence', async () => {
+    chargedShopOrder(10 * MINUTE)
+    world.rowReadsAnswered = { gc_orders: [false] }
+
+    const cron = await runCron()
+
+    expect(order().status).toBe('pending')
+    expect(cron.summary).toMatchObject({ paymentsChecked: 1, paymentChecksFailed: 1, paymentsRecovered: 0 })
+    expect(tilopay.asked).toEqual([])
+    expect(logged()).toMatch(/gc1.*could not be read/)
+  })
+
+  it('finishes the order on the next run', async () => {
+    chargedShopOrder(10 * MINUTE)
+    world.rowReadsAnswered = { gc_orders: [false] }
+    await runCron()
+    tenMinutesLater()
+
+    const cron = await runCron()
+
+    expect(order().status).toBe('fulfilled')
+    expect(cron.summary).toMatchObject({ paymentsRecovered: 1 })
+    expect(world.giftCardSales).toHaveLength(1)
+  })
+
+  it('goes on to the other orders of the same pass', async () => {
+    chargedShopOrder(30 * MINUTE)
+    addSecondOrder(10 * MINUTE)
+    tilopay.transactions.push(approved(SECOND_NUMBER, { id: '6590905' }))
+    // The newest order is asked about first: gc2 is the one that cannot be read.
+    world.rowReadsAnswered = { gc_orders: [false] }
+
+    const cron = await runCron()
+
+    expect(order('gc2').status).toBe('pending')
+    expect(order('gc1').status).toBe('fulfilled')
+    expect(cron.summary).toMatchObject({ paymentsChecked: 2, paymentChecksFailed: 1, paymentsRecovered: 1 })
+  })
+})
