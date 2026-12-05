@@ -286,3 +286,121 @@ describe('resending the email of an online card, for a desk with no access to th
 
 const failedSaleOrder = () =>
   finishedOrder({ mindbody_status: 'failed', mindbody_error: 'x', mindbody_attempts: 5, mindbody_registered_at: null })
+
+// The desk of the shop branch sends again, from the card page, the email of a
+// card recorded at another branch (one bought in a bag with a service): like
+// the desk with no access, and not a gift still waiting for its day.
+describe('resending the email of a card recorded at another branch, for the desk of the shop branch', () => {
+  const asShopDesk = () => {
+    who.ctx = { userId: 'desk-1', email: null, locationConfigId: 'cfg-sf' }
+    world.tables.gift_card_serial_config = [
+      { id: 'cfg-cde', mindbody_location_id: 1 },
+      { id: 'cfg-sf', mindbody_location_id: 2 },
+    ]
+  }
+  const tomorrow = () => new Date(Date.now() + 24 * 3600 * 1000).toISOString()
+
+  it('sends the email again', async () => {
+    seedShop(finishedOrder({ mindbody_location_id: 1 }), [issuedCard()])
+    asShopDesk()
+
+    const answer = await act({ action: 'resend' })
+
+    expect(answer).toEqual({ status: 200, body: { ok: true } })
+    expect(world.emails.some((mail) => mail.to === 'luis@example.com')).toBe(true)
+  })
+
+  it('refuses such a card scheduled for a later day that is not sent yet, and leaves it untouched', async () => {
+    seedShop(finishedOrder({ mindbody_location_id: 1, scheduled_send_at: tomorrow(), email_sent_at: null }), [issuedCard()])
+    asShopDesk()
+
+    const answer = await act({ action: 'resend' })
+
+    expect(answer.status).toBe(409)
+    expect(answer.body.error).toMatch(/^Este regalo está programado para el .+\. Todavía no se ha enviado\.$/)
+    expect(order().email_sent_at).toBeNull()
+    expect(world.emails).toEqual([])
+  })
+
+  it('still refuses that desk the other actions on such a card', async () => {
+    seedShop({ ...failedSaleOrder(), mindbody_location_id: 1 }, [issuedCard()])
+    asShopDesk()
+
+    const answer = await act({ action: 'retry_mindbody' })
+
+    expect(answer.status).toBe(403)
+    expect(world.giftCardSaleBranches).toEqual([])
+  })
+})
+
+// A refunded purchase does not get its working card link handed out again by
+// a spa desk: la gerencia decides. A full admin is not stopped here.
+describe('resending the email of a refunded purchase', () => {
+  const asDeskOf = (branch: 'cde' | 'sf') => {
+    who.ctx = { userId: 'desk-1', email: null, locationConfigId: `cfg-${branch}` }
+    world.tables.gift_card_serial_config = [
+      { id: 'cfg-cde', mindbody_location_id: 1 },
+      { id: 'cfg-sf', mindbody_location_id: 2 },
+    ]
+  }
+  const refundedShopOrder = () => finishedOrder({ refunded_at: '2026-12-04T18:00:00.000Z', refund_amount_cents: 10000 })
+  const bagCard = () => finishedOrder({ order_number: 'MO-261204A7-G1' })
+  const seedBag = (purchaseStatus: string, paymentStatus: string) => {
+    seedShop(bagCard(), [issuedCard()])
+    world.tables.orders = [{ id: 'ord-7', order_number: 'MO-261204A7', status: purchaseStatus }]
+    world.tables.order_payments = [{ id: 'pay-7', order_id: 'ord-7', status: paymentStatus }]
+  }
+
+  for (const branch of ['sf', 'cde'] as const) {
+    it(`refuses the ${branch} desk on a refunded shop order, sends nothing and leaves the row as it was`, async () => {
+      seedShop(refundedShopOrder(), [issuedCard()])
+      asDeskOf(branch)
+      const before = { ...order() }
+
+      const answer = await act({ action: 'resend' })
+
+      expect(answer).toEqual({ status: 403, body: { error: 'Con reembolso: consultar a la gerencia' } })
+      expect(world.emails).toEqual([])
+      expect(order()).toEqual(before)
+    })
+  }
+
+  it('refuses a desk on a bag card whose purchase was refunded (payment refunded)', async () => {
+    seedBag('paid', 'refunded')
+    asDeskOf('sf')
+
+    const answer = await act({ action: 'resend' })
+
+    expect(answer.status).toBe(403)
+    expect(world.emails).toEqual([])
+  })
+
+  it('lets a desk send a bag card whose purchase has no refund', async () => {
+    seedBag('paid', 'captured')
+    asDeskOf('sf')
+
+    const answer = await act({ action: 'resend' })
+
+    expect(answer).toEqual({ status: 200, body: { ok: true } })
+  })
+
+  it('answers 500 and sends nothing when the purchase cannot be read', async () => {
+    seedBag('paid', 'captured')
+    asDeskOf('sf')
+    world.failedReads = ['orders']
+
+    const answer = await act({ action: 'resend' })
+
+    expect(answer.status).toBe(500)
+    expect(world.emails).toEqual([])
+  })
+
+  it('leaves a full admin as it was: a refunded purchase is sent again', async () => {
+    seedShop(refundedShopOrder(), [issuedCard()])
+
+    const answer = await act({ action: 'resend' })
+
+    expect(answer).toEqual({ status: 200, body: { ok: true } })
+    expect(world.emails.some((mail) => mail.to === 'luis@example.com')).toBe(true)
+  })
+})
