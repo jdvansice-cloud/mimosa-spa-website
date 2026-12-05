@@ -162,17 +162,28 @@ export async function GET(request: NextRequest) {
     try {
       const lastLook = await recoverPendingPayments(closing.map((o) => o.id as string), recoverOne)
       addTally(lastLook)
+      const numbers = (orders: typeof closing) => orders.map((o) => o.order_number).join(', ')
       // An order whose own last look stopped before it learned anything (the
       // order could not be read) is not abandoned on this run: it stays as it
       // is, and the next run looks again.
-      const notLookedAt = closing.filter((o) => lastLook.threw.includes(o.id as string))
-      if (notLookedAt.length > 0) {
+      const threw = closing.filter((o) => lastLook.threw.includes(o.id as string))
+      if (threw.length > 0) {
         console.error(
           'cron gift card orders: not abandoned on this run, their last payment check could not be made (the next run looks again):',
-          notLookedAt.map((o) => o.order_number).join(', ')
+          numbers(threw)
         )
       }
-      abandoning = closing.map((o) => o.id as string).filter((id) => !lastLook.threw.includes(id))
+      // Nor is one the pass did not get to: it stops when its time is spent,
+      // or when Tilopay fails to answer twice in a row.
+      const looked = (o: (typeof closing)[number]) => lastLook.outcomes[o.id as string] !== undefined
+      const notReached = closing.filter((o) => !looked(o) && !threw.includes(o))
+      if (notReached.length > 0) {
+        console.error(
+          'cron gift card orders: not abandoned on this run, the last payment check stopped before it got to them (the next run looks again):',
+          numbers(notReached)
+        )
+      }
+      abandoning = closing.filter(looked).map((o) => o.id as string)
     } catch (e) {
       console.error('cron gift card orders: nothing was abandoned on this run, the last payment check before abandoning failed', e)
     }

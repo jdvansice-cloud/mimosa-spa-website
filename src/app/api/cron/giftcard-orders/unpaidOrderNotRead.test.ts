@@ -26,7 +26,13 @@ vi.mock('@/lib/nav', () => ({ SITE_URL: 'https://mimosa.example' }))
 
 // What Tilopay has on record, by our order number, and what it was asked.
 type Transaction = Record<string, unknown>
-const tilopay = vi.hoisted(() => ({ transactions: [] as Transaction[], asked: [] as string[], down: false }))
+const tilopay = vi.hoisted(() => ({
+  transactions: [] as Transaction[],
+  asked: [] as string[],
+  down: false,
+  /** How long Tilopay takes to answer one question, on the test's clock (see `tilopayAnswersSlowly`). */
+  answersInMs: 0,
+}))
 vi.mock('@/lib/payments/tilopay', async () => {
   const { tilopayModule } = await import('@/lib/testing/orderPipelineWorld')
   return {
@@ -34,6 +40,7 @@ vi.mock('@/lib/payments/tilopay', async () => {
     tilopayLogin: async () => 'a-token',
     consultTilopayOrder: async (orderNumber: string) => {
       tilopay.asked.push(orderNumber)
+      if (tilopay.answersInMs) vi.setSystemTime(Date.now() + tilopay.answersInMs)
       return tilopay.down ? { ok: false, error: 'HTTP 503' } : { ok: true, transactions: tilopay.transactions }
     },
   }
@@ -99,6 +106,7 @@ beforeEach(() => {
   tilopay.transactions = []
   tilopay.asked = []
   tilopay.down = false
+  tilopay.answersInMs = 0
   vi.stubEnv('CRON_SECRET', 'the-cron-secret')
   log = vi.spyOn(console, 'log').mockImplementation(() => {})
   errors = vi.spyOn(console, 'error').mockImplementation(() => {})
@@ -434,5 +442,61 @@ describe('the gift card cron, when marking a shop order paid was not answered', 
     expect(order().status).toBe('pending')
     expect(cron.summary).toMatchObject({ paymentsChecked: 1, paymentChecksFailed: 1, paymentsRecovered: 0 })
     expect(logged()).toMatch(/gc1.*could not be marked as paid/)
+  })
+})
+
+// One pass over a list of orders stops when its two minutes are spent, or when
+// Tilopay fails to answer twice in a row. The orders it did not get to have
+// not had their last look.
+describe('the last look before day-old shop orders are abandoned, when the pass stops before it got to an order', () => {
+  const THIRD_NUMBER = 'GC261204-G7H8I9'
+  /** Three day-old orders Tilopay was paid for; gc3 is the newest, so the last one looked at. */
+  const threeChargedOrders = () => {
+    chargedShopOrder(25 * HOUR + 2 * MINUTE)
+    addSecondOrder(25 * HOUR + MINUTE)
+    world.tables.gc_orders.push(waitingOrder(25 * HOUR, { id: 'gc3', order_number: THIRD_NUMBER }))
+    tilopay.transactions.push(approved(SECOND_NUMBER, { id: '6590905' }), approved(THIRD_NUMBER, { id: '6590906' }))
+  }
+  /** Each answer from Tilopay takes 70 seconds: the pass has time for two questions. */
+  const tilopayAnswersSlowly = () => {
+    vi.useFakeTimers({ toFake: ['Date'] })
+    tilopay.answersInMs = 70 * 1000
+  }
+
+  it('does not abandon the paid order it ran out of time for', async () => {
+    threeChargedOrders()
+    tilopayAnswersSlowly()
+
+    const cron = await runCron()
+
+    expect(tilopay.asked).toEqual([NUMBER, SECOND_NUMBER])
+    expect(order('gc3').status).toBe('pending')
+    expect(cron.summary).toMatchObject({ paymentsRecovered: 2, abandoned: 0 })
+    expect(logged()).toMatch(new RegExp(`not abandoned.*${THIRD_NUMBER}`))
+  })
+
+  it('looks at that order on the next run, and finishes it', async () => {
+    threeChargedOrders()
+    tilopayAnswersSlowly()
+    await runCron()
+    tilopay.answersInMs = 0
+    tenMinutesLater()
+
+    const cron = await runCron()
+
+    expect(tilopay.asked).toEqual([NUMBER, SECOND_NUMBER, THIRD_NUMBER])
+    expect(order('gc3').status).toBe('fulfilled')
+    expect(cron.summary).toMatchObject({ paymentsRecovered: 1, abandoned: 0 })
+  })
+
+  it('does not abandon the order Tilopay was not asked about once it had failed to answer twice', async () => {
+    threeChargedOrders()
+    tilopay.down = true
+
+    await runCron()
+
+    expect(tilopay.asked).toEqual([NUMBER, SECOND_NUMBER])
+    expect(order('gc3').status).toBe('pending')
+    expect(logged()).toMatch(new RegExp(`not abandoned.*${THIRD_NUMBER}`))
   })
 })
