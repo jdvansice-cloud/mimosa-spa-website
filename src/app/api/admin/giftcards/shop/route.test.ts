@@ -44,7 +44,24 @@ describe('shop settings PUT: pick-up switch', () => {
     expect(row().shop_enabled).toBe(true)
   })
 
-  it('refuses a branch desk and saves nothing', async () => {
+  it('lets a branch desk save the other settings when pick-up is unchanged', async () => {
+    row().pickup_enabled = true
+    as('cfg-cde')
+    const res = await put({ ...base, pickup_enabled: true })
+    expect(res.status).toBe(200)
+    expect(row().shop_enabled).toBe(true)
+    expect(row().pickup_enabled).toBe(true)
+  })
+
+  it('answers a plain 500, not the migration message, when the settings cannot be read', async () => {
+    state.tables.gc_shop_settings = []
+    as(null)
+    const res = await put({ ...base, pickup_enabled: true })
+    expect(res.status).toBe(500)
+    expect((await res.json()).error).not.toMatch(/migraci/i)
+  })
+
+  it('refuses a branch desk that changes the switch, and saves nothing', async () => {
     row().pickup_enabled = false
     as('cfg-cde')
     const res = await put({ ...base, pickup_enabled: true })

@@ -89,7 +89,7 @@ export async function PATCH(
   // travels alone from the page, and saving the rest would hide the failure.
   if (body.pickup_notify_email !== undefined) {
     if (ctx.locationConfigId) {
-      return NextResponse.json({ error: 'Forbidden — solo administración cambia el correo de entrega en el spa' }, { status: 403 })
+      return NextResponse.json({ error: 'Forbidden — solo la gerencia cambia el correo de entrega en el spa' }, { status: 403 })
     }
     const raw = typeof body.pickup_notify_email === 'string' ? body.pickup_notify_email.trim().toLowerCase() : ''
     if (body.pickup_notify_email !== null && typeof body.pickup_notify_email !== 'string') {

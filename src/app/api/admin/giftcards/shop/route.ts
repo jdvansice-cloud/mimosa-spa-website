@@ -141,25 +141,31 @@ export async function PUT(request: NextRequest) {
         treatmentsCard = { treatments_mindbody_giftcard_id: checked.value }
       }
     }
-    // Pick-up at a spa: full admins only (a branch desk is also role 'admin'),
-    // and written only when the page sent it, so a database without the column
-    // (migration pending) keeps saving everything else. When the key is sent
-    // and the stored row has no such column, nothing at all is saved: a clear
-    // answer beats half a save.
+    // Pick-up at a spa. The page sends the whole settings object on every save,
+    // so the key is a write only when it differs from the stored value: an
+    // unchanged value (any desk) is ignored and the rest saves as before. A
+    // change is for full admins only (a branch desk is also role 'admin' and
+    // passes requireAdmin). When the stored row has no such column (migration
+    // pending) nothing at all is saved: a clear answer beats half a save.
     let pickup: { pickup_enabled?: boolean } = {}
     if ('pickup_enabled' in s) {
-      const ctx = await getGiftCardAdminContext()
-      if (!ctx || ctx.locationConfigId) {
-        return NextResponse.json({ error: 'Solo administración cambia la entrega en el spa.' }, { status: 403 })
+      const { data: stored, error: storedError } = await supabase.from('gc_shop_settings').select('*').eq('id', 1).single()
+      if (storedError || !stored) {
+        return NextResponse.json({ error: storedError?.message ?? 'No se pudieron leer los ajustes de la tienda.' }, { status: 500 })
       }
-      const { data: stored } = await supabase.from('gc_shop_settings').select('*').eq('id', 1).single()
-      if (!stored || !('pickup_enabled' in stored)) {
+      if (!('pickup_enabled' in stored)) {
         return NextResponse.json(
           { error: 'Falta aplicar la migración de entrega en el spa en Supabase (columna pickup_enabled). No se guardó ningún cambio.' },
           { status: 409 }
         )
       }
-      pickup = { pickup_enabled: !!s.pickup_enabled }
+      if (!!s.pickup_enabled !== !!stored.pickup_enabled) {
+        const ctx = await getGiftCardAdminContext()
+        if (!ctx || ctx.locationConfigId) {
+          return NextResponse.json({ error: 'Solo la gerencia cambia la entrega en el spa.' }, { status: 403 })
+        }
+        pickup = { pickup_enabled: !!s.pickup_enabled }
+      }
     }
     const { error } = await supabase
       .from('gc_shop_settings')
