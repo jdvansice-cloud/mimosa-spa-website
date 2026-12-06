@@ -338,8 +338,8 @@ export default function GiftCardManualPage() {
             </p>
             <Steps>
               <li>
-                <strong>Imprimir etiqueta.</strong> Abre la pantalla de impresión de la tarjeta. Allí cuatro casillas definen qué imprime la etiqueta:
-                {' '}<em>monto</em>, <em>mensaje</em>, <em>destinatario</em> y <em>tratamientos</em>. Las casillas aparecen solo para el spa donde se
+                <strong>Imprimir etiqueta.</strong> Abre la pantalla de impresión de la tarjeta. Allí tres casillas definen qué imprime la etiqueta:
+                {' '}<em>monto</em>, <em>mensaje</em> y <em>tratamientos</em>. El nombre del destinatario no se imprime: se escribe a mano en el estuche. Las casillas aparecen solo para el spa donde se
                 recoge la tarjeta y para la gerencia, hasta que la tarjeta se marca entregada.
               </li>
               <li>

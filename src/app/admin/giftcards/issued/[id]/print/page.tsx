@@ -13,6 +13,7 @@ import {
   formatLabelMoney,
 } from '@/components/admin/giftcards/labels'
 import type { CardAction } from '@/lib/giftcards/cardAccess'
+import { PRINT_SWITCHES, type PrintKey } from '@/lib/giftcards/printSwitches'
 import { printGiftCardLabel, printTestLabel, savePrinter, QzError } from '@/lib/qz/qzPrint'
 
 interface GiftCard extends LabelCard {
@@ -30,17 +31,6 @@ interface GiftCard extends LabelCard {
 }
 
 const PREVIEW_SCALE = 1 // 1 logical px per dot ≈ 2× physical size on screen
-
-type PrintKey = 'print_amount' | 'print_message' | 'print_recipient' | 'print_treatments'
-
-// What the label shows, switched by the pick-up spa's desk or a full admin
-// before printing a card to be picked up (shown when the GET's may.print_options).
-const PRINT_SWITCHES: ReadonlyArray<{ key: PrintKey; label: string }> = [
-  { key: 'print_amount', label: 'Imprimir el monto' },
-  { key: 'print_message', label: 'Imprimir el mensaje' },
-  { key: 'print_recipient', label: 'Imprimir el destinatario' },
-  { key: 'print_treatments', label: 'Imprimir los tratamientos incluidos' },
-]
 
 export default function GiftCardPrintPage() {
   const params = useParams<{ id: string }>()
