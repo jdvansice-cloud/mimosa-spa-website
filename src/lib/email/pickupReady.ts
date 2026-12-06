@@ -21,9 +21,14 @@ export interface PickupReadyEmailData {
 // 2 = San Francisco), so the address is not typed a second time.
 const LOCATION_KEY: Record<number, 'costaDelEste' | 'sanFrancisco'> = { 1: 'costaDelEste', 2: 'sanFrancisco' }
 
-const hhmm = (t: string | null | undefined, fallback: string): string => {
-  const v = (t || fallback).slice(0, 5)
-  return v.startsWith('0') ? v.slice(1) : v
+// A stored time ("09:00:00", "20:00") the way the site's own hours read:
+// "9:00 AM", "8:00 PM" (owner, 2026-12-06: no 24-hour times in this email).
+// A setting that is missing or is not a time gives the usual hour instead.
+const TIME = /^(\d{1,2}):(\d{2})/
+const clock = (t: string | null | undefined, fallback: string): string => {
+  const [, hh, mm] = TIME.exec(t || '') ?? (TIME.exec(fallback) as RegExpExecArray)
+  const h = Number(hh) % 24
+  return `${h % 12 === 0 ? 12 : h % 12}:${mm} ${h < 12 ? 'AM' : 'PM'}`
 }
 
 /** The spa's address (site texts) and the site's opening hours, in the buyer's language. */
@@ -35,10 +40,10 @@ export function pickupSpaDetails(
   const english = locale === 'en'
   const key = mindbodyLocationId != null ? LOCATION_KEY[mindbodyLocationId] : undefined
   const address = key ? (english ? en : es).home.locations[key].address : null
-  const wd = hhmm(hours.weekday_open, '09:00')
-  const wdc = hhmm(hours.weekday_close, '20:00')
-  const we = hhmm(hours.weekend_open, '09:00')
-  const wec = hhmm(hours.weekend_close, '18:00')
+  const wd = clock(hours.weekday_open, '09:00')
+  const wdc = clock(hours.weekday_close, '20:00')
+  const we = clock(hours.weekend_open, '09:00')
+  const wec = clock(hours.weekend_close, '18:00')
   return {
     address,
     hours: english

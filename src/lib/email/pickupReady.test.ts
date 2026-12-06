@@ -19,7 +19,7 @@ const base = {
   buyerName: 'Ana <b>',
   branchName: 'Mimosa Spa | Costa del Este',
   branchAddress: 'Star Plaza, frente al Riba Smith',
-  branchHours: 'Lunes a viernes, 9:00 a 20:00',
+  branchHours: 'Lunes a viernes, 9:00 AM a 8:00 PM',
   orderNumber: 'MO-000123',
   locale: 'es',
 }
@@ -34,7 +34,7 @@ describe('pickupReadyEmail', () => {
     const m = pickupReadyEmail(base)
     expect(m.subject).toBe('Tu gift card está lista para recoger en Mimosa Spa | Costa del Este')
     expect(m.html).toContain('Star Plaza, frente al Riba Smith')
-    expect(m.html).toContain('Lunes a viernes, 9:00 a 20:00')
+    expect(m.html).toContain('Lunes a viernes, 9:00 AM a 8:00 PM')
     expect(m.html).toContain('MO-000123')
     expect(m.html).toContain('Ana &lt;b&gt;')
     expect(m.html).not.toContain('Ana <b>')
@@ -74,10 +74,21 @@ describe('pickupSpaDetails', () => {
   it('takes the address of the Mindbody location from the site texts, and the site hours', () => {
     const es = pickupSpaDetails(1, 'es', hours)
     expect(es.address).toBe('Star Plaza, frente al Riba Smith')
-    expect(es.hours).toBe('Lunes a viernes, 9:00 a 20:00 · Sábado y domingo, 10:00 a 18:00')
+    expect(es.hours).toBe('Lunes a viernes, 9:00 AM a 8:00 PM · Sábado y domingo, 10:00 AM a 6:00 PM')
     const en = pickupSpaDetails(2, 'en', hours)
     expect(en.address).toBe('Calle 74E, next to Delta on Calle 50')
-    expect(en.hours).toBe('Monday to Friday, 9:00 to 20:00 · Saturday and Sunday, 10:00 to 18:00')
+    expect(en.hours).toBe('Monday to Friday, 9:00 AM to 8:00 PM · Saturday and Sunday, 10:00 AM to 6:00 PM')
+  })
+
+  it('writes noon and the hours around midnight the way a clock reads them', () => {
+    const odd = { weekday_open: '00:30', weekday_close: '12:00', weekend_open: '12:15:00', weekend_close: '23:45' }
+    expect(pickupSpaDetails(1, 'es', odd).hours).toBe('Lunes a viernes, 12:30 AM a 12:00 PM · Sábado y domingo, 12:15 PM a 11:45 PM')
+  })
+
+  it('gives the usual hours when a setting is missing or cannot be read as a time', () => {
+    const usual = 'Lunes a viernes, 9:00 AM a 8:00 PM · Sábado y domingo, 9:00 AM a 6:00 PM'
+    expect(pickupSpaDetails(1, 'es', {}).hours).toBe(usual)
+    expect(pickupSpaDetails(1, 'es', { weekday_open: 'temprano', weekend_close: '' }).hours).toBe(usual)
   })
 
   it('has no address for a location the site does not describe', () => {
