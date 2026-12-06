@@ -13,6 +13,7 @@ export async function generateMetadata({ params }: { params: Promise<{ locale: s
     path: '/giftcards',
     title: t('title'),
     description: t(FEATURES.bag ? 'subtitleBag' : 'subtitle'),
+    ogImage: '/og-giftcards.jpg',
   })
 }
 
