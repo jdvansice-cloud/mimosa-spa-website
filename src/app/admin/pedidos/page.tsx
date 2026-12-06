@@ -3,10 +3,13 @@
 import { useCallback, useEffect, useState } from 'react'
 import { AlertTriangle, Loader2, RefreshCw, ShoppingBag } from 'lucide-react'
 import { AdminPage } from '@/components/admin/AdminPage'
+import { mayDoOnlineSalesAction, type OnlineSalesAccess } from '@/lib/giftcards/onlineSalesAccess'
 import { AdminTable, CardField, StatusPill, type AdminColumn } from '@/components/admin/AdminTable'
 import {
-  canRetryOrder, captureUnconfirmed, currentFailure, failureIsOver, holdNotReleased, needsAttention, posRefundPending,
+  VALUE_MISMATCH_PREFIX, canRetryOrder, captureUnconfirmed, cardValueMismatch, currentFailure, failureIsOver, holdNotReleased,
+  needsAttention, posRefundPending, refundQuestion,
 } from '@/lib/orders/paidStatus'
+import type { AdminCardSummary } from '@/lib/orders/giftCardItems'
 
 interface OrderItem {
   item_type: string
@@ -52,7 +55,7 @@ interface OrderRow {
   notes: string | null
   created_at: string
   items: OrderItem[]
-  gift_card_children?: Array<{ id: string; order_number: string; status: string }>
+  gift_card_children?: AdminCardSummary[]
   payments: OrderPayment[]
 }
 
@@ -95,17 +98,30 @@ export default function AdminPedidosPage() {
   const [loading, setLoading] = useState(true)
   const [busyId, setBusyId] = useState<string | null>(null)
   const [error, setError] = useState<string | null>(null)
+  // What an action answered when it was not done. Shown above the list, which
+  // stays on screen: the answer often says which button to use next.
+  const [actionError, setActionError] = useState<string | null>(null)
+  // The order whose hold Tilopay just refused to release. Only then is closing
+  // it on the word of staff offered ("Cerrar de todos modos").
+  const [releaseRefused, setReleaseRefused] = useState<string | null>(null)
   const [onlyAttention, setOnlyAttention] = useState(false)
   const [expanded, setExpanded] = useState<string | null>(null)
+  // What this admin may do here: everything, or what the desk of the branch
+  // online sales are recorded at may (lib/giftcards/onlineSalesAccess.ts). The
+  // API refuses the rest either way; this only keeps those buttons off screen.
+  const [access, setAccess] = useState<OnlineSalesAccess>('full')
+  const may = (action: string) => mayDoOnlineSalesAction(access, 'order', action)
 
   const load = useCallback(async () => {
     setLoading(true)
     setError(null)
+    setActionError(null)
     try {
       const res = await fetch(`/api/admin/orders${onlyAttention ? '?attention=1' : ''}`)
       const json = await res.json()
       if (!res.ok) throw new Error(json.error || 'Error')
       setOrders(json.data ?? [])
+      setAccess(json.access ?? 'full')
     } catch (e) {
       setError(e instanceof Error ? e.message : 'Error')
     } finally {
@@ -116,18 +132,36 @@ export default function AdminPedidosPage() {
   useEffect(() => { load() }, [load])
 
   const act = async (id: string, action: string) => {
+    const row = orders.find(o => o.id === id)
     const confirmMsg: Record<string, string> = {
       void: '¿Anular la autorización? El cliente no queda cobrado.',
-      refund: '¿Reembolsar el pago? Luego debes anular la venta en Mindbody y emitir la nota de crédito.',
+      // Names the order, the buyer and the amount, so a click on the wrong row is caught.
+      refund: row
+        ? refundQuestion(row, money)
+        : '¿Reembolsar el pago? Luego debes anular la venta en Mindbody y emitir la nota de crédito.',
+      card_value_checked: '¿Ya corregiste el valor de la tarjeta en Mindbody?',
       hold_released: '¿Confirmas que la retención ya no aparece en Tilopay? El pedido dejará de contar como pendiente.',
       charge_confirmed:
         '¿Confirmas que en el portal de Tilopay este pedido aparece como cobrado (capturado)?\n\n' +
         'Si solo aparece autorizado, cancela y usa "Reintentar".\n\n' +
         'El pedido se completará sin volver a cobrar.',
+      close_uncharged:
+        '¿Cerrar este pedido sin cobrarlo?\n\n' +
+        'Antes revisa en Tilopay que NO aparezca cobrado. Si aparece cobrado, cancela y usa "Ya está cobrado".\n\n' +
+        'Se liberará la retención en la tarjeta y el pedido quedará cancelado. La cita en Mindbody no se cancela sola.',
+      no_charge_confirmed:
+        '¿Confirmas que en el portal de Tilopay este pedido NO aparece cobrado ni retenido?\n\n' +
+        'Si aparece cobrado, cancela y usa "Ya está cobrado".\n\n' +
+        'El pedido quedará cancelado sin cobro.',
+    }
+    const doneMsg: Record<string, string> = {
+      refund: 'Reembolso hecho.',
+      close_uncharged: 'Pedido cerrado sin cobro.',
+      no_charge_confirmed: 'Pedido cerrado sin cobro.',
     }
     if (confirmMsg[action] && !confirm(confirmMsg[action])) return
     setBusyId(id)
-    setError(null)
+    setActionError(null)
     try {
       const res = await fetch(`/api/admin/orders/${id}`, {
         method: 'POST',
@@ -139,11 +173,14 @@ export default function AdminPedidosPage() {
       // the automatic run, got to it first). Show it as it is now, with the
       // reason the action was refused.
       if (res.status === 409) await load()
+      if (json.needsConfirmation) setReleaseRefused(id)
       if (!res.ok) throw new Error(json.error || 'Error')
-      if (json.manualSteps) alert(`Reembolso hecho.\n\nPasos manuales:\n• ${json.manualSteps.join('\n• ')}`)
+      if (json.manualSteps?.length) {
+        alert(`${doneMsg[action] ?? 'Hecho.'}\n\nPasos manuales:\n• ${json.manualSteps.join('\n• ')}`)
+      }
       await load()
     } catch (e) {
-      setError(e instanceof Error ? e.message : 'Error')
+      setActionError(e instanceof Error ? e.message : 'Error')
     } finally {
       setBusyId(null)
     }
@@ -186,10 +223,17 @@ export default function AdminPedidosPage() {
         </p>
       ))}
       {(o.gift_card_children ?? []).map(c => (
-        <a key={c.id} href={`/admin/giftcards/orders?q=${encodeURIComponent(c.order_number)}`}
-          className={`${tall ? 'flex min-h-[44px] items-center' : 'block'} text-[11px] text-gold-700 underline`}>
-          {c.order_number} · {c.status}
-        </a>
+        <div key={c.id}>
+          <a href={`/admin/giftcards/orders?q=${encodeURIComponent(c.order_number)}`}
+            className={`${tall ? 'flex min-h-[44px] items-center' : 'block'} text-[11px] text-gold-700 underline`}>
+            {c.order_number} · {c.status}
+          </a>
+          {c.treatments && <p className="text-[11px] text-warm-gray-500">{c.treatments}</p>}
+          {c.promotion_name && <p className="text-[11px] text-warm-gray-500">Promoción: {c.promotion_name}</p>}
+          {(c.mindbody_error ?? '').startsWith(VALUE_MISMATCH_PREFIX) && (
+            <p className="text-[11px] text-amber-700">{c.mindbody_error}</p>
+          )}
+        </div>
       ))}
       {o.promo_code && <p className="text-[11px] text-green-700">Código {o.promo_code}</p>}
     </>
@@ -228,7 +272,7 @@ export default function AdminPedidosPage() {
       {/* Only for a paid order with work left: "Reintentar" runs the paid-order
           pipeline, so it is never offered for a declined, abandoned, cancelled
           or refunded order, nor for a finished one with nothing owed. */}
-      {canRetryOrder(o) && !posRefundPending(o) && (
+      {canRetryOrder(o) && !posRefundPending(o) && may(o.failure_code === 'capture_failed' ? 'capture' : 'retry') && (
         <button
           onClick={() => act(o.id, o.failure_code === 'capture_failed' ? 'capture' : 'retry')}
           disabled={busyId === o.id}
@@ -241,19 +285,35 @@ export default function AdminPedidosPage() {
           again; this is for when the Tilopay portal already shows the charge
           (its answer was lost, or the hold had been captured before), and
           asking again only gets refused. */}
-      {captureUnconfirmed(o) && (
+      {captureUnconfirmed(o) && may('charge_confirmed') && (
         <button onClick={() => act(o.id, 'charge_confirmed')} disabled={busyId === o.id}
           className="min-h-[44px] rounded-lg border border-beige-400 px-3 text-xs disabled:opacity-50">
           Ya está cobrado
         </button>
       )}
-      {posRefundPending(o) && (
+      {/* The capture cannot go through any more (the hold lapsed, the card was
+          closed) and the charge is not in Tilopay: give the order up. Tilopay
+          is asked to release the hold; only after it refuses is closing the
+          order on the word of staff offered. */}
+      {captureUnconfirmed(o) && may('close_uncharged') && (
+        <button onClick={() => act(o.id, 'close_uncharged')} disabled={busyId === o.id}
+          className="min-h-[44px] rounded-lg border border-beige-400 px-3 text-xs text-red-600 disabled:opacity-50">
+          Cerrar sin cobrar
+        </button>
+      )}
+      {captureUnconfirmed(o) && releaseRefused === o.id && may('no_charge_confirmed') && (
+        <button onClick={() => act(o.id, 'no_charge_confirmed')} disabled={busyId === o.id}
+          className="min-h-[44px] rounded-lg border border-beige-400 px-3 text-xs text-red-600 disabled:opacity-50">
+          Cerrar de todos modos
+        </button>
+      )}
+      {posRefundPending(o) && may('pos_refund_done') && (
         <button onClick={() => act(o.id, 'pos_refund_done')} disabled={busyId === o.id}
           className="min-h-[44px] rounded-lg bg-dark px-3 text-xs font-medium text-cream disabled:opacity-50">
           {busyId === o.id ? <Loader2 className="h-3 w-3 animate-spin" /> : 'Ya registré el reembolso'}
         </button>
       )}
-      {o.status === 'authorized' && (
+      {o.status === 'authorized' && may('void') && (
         <button onClick={() => act(o.id, 'void')} disabled={busyId === o.id}
           className="min-h-[44px] rounded-lg border border-beige-400 px-3 text-xs disabled:opacity-50">
           Anular
@@ -262,7 +322,7 @@ export default function AdminPedidosPage() {
       {/* A lost slot whose hold was not released: try the release again at
           Tilopay, or confirm it is already gone there (it lapsed, or was
           released in the Tilopay portal). */}
-      {holdNotReleased(o) && (
+      {holdNotReleased(o) && may('void') && (
         <>
           <button onClick={() => act(o.id, 'void')} disabled={busyId === o.id}
             className="min-h-[44px] rounded-lg bg-dark px-3 text-xs font-medium text-cream disabled:opacity-50">
@@ -274,7 +334,13 @@ export default function AdminPedidosPage() {
           </button>
         </>
       )}
-      {['captured', 'posted', 'invoiced', 'fulfilled'].includes(o.status) && (
+      {cardValueMismatch(o) && may('card_value_checked') && (
+        <button onClick={() => act(o.id, 'card_value_checked')} disabled={busyId === o.id}
+          className="min-h-[44px] rounded-lg border border-beige-400 px-3 text-xs disabled:opacity-50">
+          Valor corregido en Mindbody
+        </button>
+      )}
+      {['captured', 'posted', 'invoiced', 'fulfilled'].includes(o.status) && may('refund') && (
         <button onClick={() => act(o.id, 'refund')} disabled={busyId === o.id}
           className="min-h-[44px] rounded-lg border border-beige-400 px-3 text-xs text-red-600 disabled:opacity-50">
           Reembolsar
@@ -398,7 +464,18 @@ export default function AdminPedidosPage() {
         {attentionCount > 0 && !onlyAttention && (
           <div className="flex items-center gap-2 rounded-lg bg-amber-50 px-4 py-3 text-sm text-amber-800">
             <AlertTriangle className="h-4 w-4 shrink-0" />
-            {attentionCount} pedido(s) necesitan atención (proceso incompleto, reembolso por registrar o retención sin liberar).
+            {attentionCount} pedido(s) necesitan atención (proceso incompleto, reembolso por registrar, retención sin liberar o gift card con valor distinto).
+          </div>
+        )}
+        {access === 'branch' && (
+          <p className="rounded-lg bg-beige/60 px-4 py-3 text-sm text-warm-gray-500">
+            Estas ventas se registran en tu sucursal. Aquí puedes reintentar un pedido pagado que quedó incompleto y confirmar
+            el valor de una tarjeta que ya corregiste en Mindbody. Reembolsos, anulaciones y cierres los hace administración.
+          </p>
+        )}
+        {actionError && (
+          <div className="rounded-lg border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-700" role="alert">
+            {actionError}
           </div>
         )}
         <AdminTable

@@ -8,8 +8,10 @@ import { WhatsAppBookingLink } from '@/components/shared/WhatsAppBookingLink'
 import { SITE_URL } from '@/lib/nav'
 import { isPaidStatus, giftForwardUrl } from '@/lib/giftshop/thankYou'
 import { PREPARING_WINDOW_MS, thankYouCards, type IssuedCard } from '@/lib/giftshop/thankYouCards'
+import { pickupSpas } from '@/lib/giftshop/pickupBranches'
 import { positionLabel } from '@/lib/giftshop/cardNumbering'
 import { usd, usdWhole } from '@/lib/money'
+import { formatTreatmentNames } from '@/lib/giftcards/treatments'
 
 export const dynamic = 'force-dynamic'
 export const metadata = { robots: { index: false, follow: false } }
@@ -39,10 +41,13 @@ export default async function CheckoutGraciasPage({
     captured_at: string | null
   } | null = null
   let items: Array<{
+    id: string
     item_type: string
     name_es: string
     name_en: string | null
     total_cents: number
+    tax_cents: number
+    gc_catalog_item_id: string | null
     appointment_start: string | null
     gc_recipient_name: string | null
     gc_recipient_email: string | null
@@ -50,10 +55,13 @@ export default async function CheckoutGraciasPage({
     gc_delivery_method: string | null
     gc_delivery_date: string | null
     gc_face_value_cents: number | null
+    gc_pickup_config_id?: string | null
   }> = []
 
   let children: IssuedCard[] = []
   const tokens = new Map<string, string>()
+  const treatments = new Map<string, string>()
+  const spaNames = new Map<string, string>()
   // The page reloads itself while cards are being issued, so it reads the
   // database many times over. A read that fails must not leave what it shows
   // then (an unconfirmed payment, no cards) standing: it asks again. A signed
@@ -72,11 +80,27 @@ export default async function CheckoutGraciasPage({
     if (data) {
       const { data: rows, error: rowsError } = await supabase
         .from('order_items')
-        .select('item_type, name_es, name_en, total_cents, appointment_start, gc_recipient_name, gc_recipient_email, gc_recipient_phone, gc_delivery_method, gc_delivery_date, gc_face_value_cents')
+        // tax_cents and gc_catalog_item_id predate the treatment-card migration:
+        // a gift card line with no catalogue item is a treatment card, whose tax is shown.
+        .select('id, item_type, name_es, name_en, total_cents, tax_cents, gc_catalog_item_id, appointment_start, gc_recipient_name, gc_recipient_email, gc_recipient_phone, gc_delivery_method, gc_delivery_date, gc_face_value_cents')
         .eq('order_id', data.id)
         .order('sort_order')
       if (rowsError) readFailed = true
       items = rows ?? []
+      // A pick-up card's spa. Asked only when a card is picked up: the column
+      // comes from a hand-run migration, and an order without one reads what it
+      // always did. A failed read leaves the page saying "el spa", nothing more.
+      if (items.some(i => i.gc_delivery_method === 'pickup')) {
+        const { data: spaRows } = await supabase
+          .from('order_items')
+          .select('id, gc_pickup_config_id')
+          .eq('order_id', data.id)
+          .eq('gc_delivery_method', 'pickup')
+        const spaById = new Map((spaRows ?? []).map(r => [r.id as string, r.gc_pickup_config_id as string | null]))
+        items = items.map(i => (spaById.has(i.id) ? { ...i, gc_pickup_config_id: spaById.get(i.id) } : i))
+        const spas = await pickupSpas(supabase, [...spaById.values()])
+        for (const [id, spa] of spas) spaNames.set(id, spa.name)
+      }
       // Children are `<order>-G<n>`; escape LIKE wildcards in the number.
       const prefix = `${o}-G`.replace(/[\\%_]/g, c => `\\${c}`)
       const { data: kids, error: kidsError } = await supabase
@@ -93,10 +117,14 @@ export default async function CheckoutGraciasPage({
       if (cardIds.length > 0) {
         const { data: cards, error: cardsError } = await supabase
           .from('gift_cards')
-          .select('id, view_token, serial')
+          .select('id, view_token, serial, gift_treatment_names')
           .in('id', cardIds)
         if (cardsError) readFailed = true
-        for (const c of cards ?? []) if (c.view_token) tokens.set(c.id, c.view_token)
+        for (const c of cards ?? []) {
+          if (c.view_token) tokens.set(c.id, c.view_token)
+          const held = formatTreatmentNames(c.gift_treatment_names, '\n')
+          if (held) treatments.set(c.id, held)
+        }
       }
     }
   }
@@ -115,6 +143,8 @@ export default async function CheckoutGraciasPage({
     lines: giftCards,
     issued: children,
     tokens,
+    treatments,
+    spaNames,
     paidAt: order?.captured_at ?? null,
     now: new Date(),
     locale: loc,
@@ -176,8 +206,8 @@ export default async function CheckoutGraciasPage({
         <RefreshWhilePreparing forMs={PREPARING_WINDOW_MS} />
       )}
       <div className="bg-white rounded-3xl shadow-card p-8 md:p-10 max-w-md w-full text-center">
-        <div className="w-14 h-14 bg-gold/15 rounded-full flex items-center justify-center mx-auto mb-4">
-          <Check className="h-7 w-7 text-gold-600" />
+        <div className="w-14 h-14 bg-green-600 rounded-full flex items-center justify-center mx-auto mb-4">
+          <Check className="h-7 w-7 text-white" strokeWidth={3} />
         </div>
         <h1 className="text-2xl font-display font-semibold text-dark mb-2">
           {en ? 'Payment received!' : '¡Pago recibido!'}
@@ -254,6 +284,16 @@ export default async function CheckoutGraciasPage({
                           <span className="text-gold-700">{positionLabel(card.position, loc)}</span>
                           {card.name ? ` · ${card.name}` : ''}
                         </p>
+                      )}
+                      {card.valueLine && (
+                        <p className="text-sm font-medium text-dark mb-1 break-words">{card.valueLine}</p>
+                      )}
+                      {card.treatments && (
+                        <ul className="text-xs text-warm-gray mb-2 list-disc pl-4 space-y-0.5 break-words">
+                          {card.treatments.split('\n').map((t, i) => (
+                            <li key={i}>{t}</li>
+                          ))}
+                        </ul>
                       )}
                       <p className="text-sm text-dark mb-3 break-words">{card.sentence}</p>
                       {card.token && giftUrl ? (

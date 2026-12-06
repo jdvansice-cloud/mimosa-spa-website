@@ -2,12 +2,14 @@
 // in the shop; the server stores only the contact field for that channel so
 // the fulfillment's "email whenever an address exists, WhatsApp additive"
 // rule yields exactly one delivery.
-export type DeliveryMethod = 'email' | 'whatsapp' | 'self'
+export type DeliveryMethod = 'email' | 'whatsapp' | 'self' | 'pickup'
 
 export interface DeliveryInput {
   deliveryMethod?: unknown
   recipientEmail?: unknown
   recipientPhone?: unknown
+  /** The spa (a pickup config id) where a 'pickup' card is collected. */
+  pickupConfigId?: unknown
 }
 
 export interface DeliveryResolved {
@@ -18,12 +20,16 @@ export interface DeliveryResolved {
   deliveryEmail: boolean
   deliveryWhatsapp: boolean
   allowSchedule: boolean
+  pickupConfigId: string | null
 }
 
 export interface DeliveryRejected {
   ok: false
   error: string
 }
+
+/** Pick-up is switched off, or the spas that offer it could not be read. */
+export const PICKUP_UNAVAILABLE = 'La recogida en el spa no está disponible en este momento.'
 
 const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/
 
@@ -36,7 +42,10 @@ function cleanPhone(v: unknown): string {
   return typeof v === 'string' ? v.replace(/\D/g, '').slice(0, 24) : ''
 }
 
-export function resolveDelivery(input: DeliveryInput): DeliveryResolved | DeliveryRejected {
+export function resolveDelivery(
+  input: DeliveryInput,
+  opts: { pickupBranches?: readonly string[] } = {},
+): DeliveryResolved | DeliveryRejected {
   const email = cleanEmail(input.recipientEmail)
   const phone = cleanPhone(input.recipientPhone)
 
@@ -51,6 +60,7 @@ export function resolveDelivery(input: DeliveryInput): DeliveryResolved | Delive
       deliveryEmail: !!email,
       deliveryWhatsapp: !!phone,
       allowSchedule: !!(email || phone),
+      pickupConfigId: null,
     }
   }
 
@@ -58,12 +68,18 @@ export function resolveDelivery(input: DeliveryInput): DeliveryResolved | Delive
     case 'email':
       if (!email) return { ok: false, error: 'Indica el correo de quien recibe' }
       if (!EMAIL_RE.test(email)) return { ok: false, error: 'Correo del destinatario inválido' }
-      return { ok: true, method: 'email', recipientEmail: email, recipientPhone: null, deliveryEmail: true, deliveryWhatsapp: false, allowSchedule: true }
+      return { ok: true, method: 'email', recipientEmail: email, recipientPhone: null, deliveryEmail: true, deliveryWhatsapp: false, allowSchedule: true, pickupConfigId: null }
     case 'whatsapp':
       if (phone.length < 8) return { ok: false, error: 'Indica el WhatsApp de quien recibe' }
-      return { ok: true, method: 'whatsapp', recipientEmail: null, recipientPhone: phone, deliveryEmail: false, deliveryWhatsapp: true, allowSchedule: true }
+      return { ok: true, method: 'whatsapp', recipientEmail: null, recipientPhone: phone, deliveryEmail: false, deliveryWhatsapp: true, allowSchedule: true, pickupConfigId: null }
     case 'self':
-      return { ok: true, method: 'self', recipientEmail: null, recipientPhone: null, deliveryEmail: false, deliveryWhatsapp: false, allowSchedule: false }
+      return { ok: true, method: 'self', recipientEmail: null, recipientPhone: null, deliveryEmail: false, deliveryWhatsapp: false, allowSchedule: false, pickupConfigId: null }
+    case 'pickup': {
+      if (!opts.pickupBranches?.length) return { ok: false, error: PICKUP_UNAVAILABLE }
+      const id = typeof input.pickupConfigId === 'string' ? input.pickupConfigId : ''
+      if (!id || !opts.pickupBranches?.includes(id)) return { ok: false, error: 'Elige el spa donde se recoge la tarjeta' }
+      return { ok: true, method: 'pickup', recipientEmail: null, recipientPhone: null, deliveryEmail: false, deliveryWhatsapp: false, allowSchedule: false, pickupConfigId: id }
+    }
     default:
       return { ok: false, error: 'Método de entrega inválido' }
   }
@@ -85,6 +101,7 @@ export function lineDelivery(line: {
   return {
     delivery_email: method === 'email',
     delivery_whatsapp: method === 'whatsapp',
-    scheduled_send_at: line.gc_delivery_date ? `${line.gc_delivery_date}T14:00:00.000Z` : null,
+    // A pick-up card is handed over at a spa: it never has a send day.
+    scheduled_send_at: method !== 'pickup' && line.gc_delivery_date ? `${line.gc_delivery_date}T14:00:00.000Z` : null,
   }
 }

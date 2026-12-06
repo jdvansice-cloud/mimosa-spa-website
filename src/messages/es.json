@@ -23,6 +23,22 @@
       "cta": "Reserva Ahora",
       "secondaryCta": "Ver Tratamientos"
     },
+    "giftHero": {
+      "season": {
+        "dic8": "Día de la Madre · 8 de diciembre",
+        "navidad": "Navidad",
+        "feb14": "San Valentín · 14 de febrero"
+      },
+      "title": "Regala un día de spa",
+      "subtitleTreatments": "Gift cards por monto o con los tratamientos que tú elijas. Llega por correo en minutos, o el día que tú elijas.",
+      "subtitleAmount": "Gift cards de Mimosa por el monto que tú elijas. Llega por correo en minutos, o el día que tú elijas.",
+      "cta": "Regalar ahora",
+      "bookCta": "Reservar mi cita",
+      "step1Treatments": "Elige monto o tratamientos",
+      "step1Amount": "Elige el monto",
+      "step2": "Escribe tu dedicatoria",
+      "step3": "Llega por correo"
+    },
     "featured": {
       "title": "Nuestros Servicios",
       "subtitle": "Explora nuestra variedad de tratamientos"
@@ -121,6 +137,7 @@
     "validUntil": "Promoción válida hasta el",
     "priceNote": "Precio no incluye ITBM",
     "bookNow": "Reservar",
+    "giftThis": "Regalar esta promoción",
     "whatsappMessage": "Hola, quiero reservar la promoción {title}.",
     "noPromotions": "No hay promociones disponibles en este momento.",
     "loading": "Cargando promociones...",
@@ -233,6 +250,25 @@
     "whatsappNow": "Escribir por WhatsApp ahora"
   },
   "giftShop": {
+    "modeAmount": "Regala un monto",
+    "modeTreatments": "Regala tratamientos",
+    "groupBody": "Masajes y corporales",
+    "groupFacial": "Faciales",
+    "groupAddon": "Adicionales",
+    "groupPromos": "Promociones",
+    "yourGift": "Tu regalo",
+    "subtotal": "Subtotal",
+    "itbms": "ITBMS (7%)",
+    "total": "Total",
+    "builderNote": "La gift card se carga con este valor. Quien la recibe ve los tratamientos, no el monto.",
+    "builderEmpty": "Elige al menos un tratamiento o una promoción.",
+    "builderAddonOnly": "Los adicionales se regalan junto a un tratamiento o una promoción.",
+    "builderMax": "Máximo 20 tratamientos por gift card.",
+    "builderLoadError": "No pudimos cargar los tratamientos. Intenta de nuevo.",
+    "itbmsIncluded": "ITBMS incluido",
+    "add": "Agregar",
+    "remove": "Quitar",
+    "noCodeOnGiftCards": "Los códigos de descuento no aplican a las gift cards.",
     "youPay": "Pagas",
     "value": "Valor",
     "buys": "Compra",
@@ -266,6 +302,11 @@
     "deliveryWhatsappHint": "Le llega un mensaje de WhatsApp con el enlace a su gift card.",
     "deliverySelf": "Yo se lo entrego",
     "deliverySelfHint": "Recibirás el enlace de la gift card en tu comprobante, para enviárselo cuando quieras.",
+    "deliveryPickup": "Recoger en el spa",
+    "deliveryPickupHint": "Tarjeta física con su estuche, sin costo. El spa te avisa por correo cuando esté lista.",
+    "labelPickupBranch": "Spa donde se recoge",
+    "phPickupBranch": "Elige un spa",
+    "errPickupBranch": "Elige el spa donde se recoge la tarjeta",
     "errRecipientName": "Escribe el nombre de quien recibe",
     "errRecipientEmail": "Escribe un correo válido para quien recibe",
     "errRecipientPhone": "Escribe el WhatsApp de quien recibe",

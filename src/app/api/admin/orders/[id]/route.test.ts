@@ -6,7 +6,9 @@ import {
 
 // The admin "Reintentar" button, through the real route and the real pipeline,
 // against an in-memory database (see lib/testing/orderPipelineWorld.ts).
-vi.mock('@/lib/giftcards/auth', () => ({ getGiftCardAdminContext: async () => ({ email: 'recepcion@example.com' }) }))
+// Who is asking. An admin with no branch lock unless a test says otherwise.
+const who = vi.hoisted(() => ({ ctx: null as { email: string; locationConfigId?: string | null } | null }))
+vi.mock('@/lib/giftcards/auth', () => ({ getGiftCardAdminContext: async () => who.ctx }))
 vi.mock('@/lib/nav', () => ({ SITE_URL: 'https://mimosa.example' }))
 vi.mock('@supabase/supabase-js', async () => (await import('@/lib/testing/orderPipelineWorld')).supabaseModule)
 vi.mock('@/lib/booking/mindbody', async () => (await import('@/lib/testing/orderPipelineWorld')).mindbodyModule)
@@ -30,6 +32,7 @@ const order = () => world.tables.orders[0]
 
 beforeEach(() => {
   resetWorld()
+  who.ctx = { email: 'recepcion@example.com' }
   vi.stubGlobal('fetch', bookRoute)
 })
 afterEach(() => vi.unstubAllGlobals())
@@ -491,5 +494,375 @@ describe('POST /api/admin/orders/[id]: capture, void and refund look at the orde
       expect(world.calls).toEqual(['tilopay:refund', 'credit-note'])
       expect(order().status).toBe('refunded')
     })
+  })
+})
+
+// A capture that failed for good: the hold lapsed, or the card was closed.
+// "Reintentar" only gets refused again and the charge is not in Tilopay, so
+// staff give the order up. Tilopay is always asked to release the hold first;
+// only when it says no can staff close the order on their own word.
+describe('POST /api/admin/orders/[id]: closing an order whose capture failed, without charging it', () => {
+  const BOOKED = '2026-12-02T20:31:00.000Z'
+  const seedCaptureFailed = (cardStatus = 'failed', orderState = {}) =>
+    seedServiceOrder(
+      { status: 'booked', booked_at: BOOKED, failure_code: 'capture_failed', notes: 'Pedido web', ...orderState },
+      { status: cardStatus, tilopay_tpt: '6590905' }
+    )
+
+  describe('close_uncharged', () => {
+    it('releases the hold at Tilopay, cancels the order and records who closed it', async () => {
+      seedCaptureFailed()
+
+      const res = await act('close_uncharged')
+
+      expect(res.status).toBe(200)
+      expect(world.calls).toEqual(['tilopay:void'])
+      expect(card().status).toBe('voided')
+      expect(order()).toMatchObject({
+        status: 'cancelled', captured_at: null, mindbody_sale_id: null,
+        // Why the order went no further stays on it.
+        failure_code: 'capture_failed',
+        notes: 'Pedido web | Cerrado sin cobro por recepcion@example.com',
+      })
+      expect(order().cancelled_at).toBeTruthy()
+    })
+
+    it('tells staff the appointment is still booked in Mindbody, which it does not touch', async () => {
+      seedCaptureFailed()
+
+      const json = await (await act('close_uncharged')).json()
+
+      expect(json.manualSteps).toHaveLength(1)
+      expect(json.manualSteps[0]).toMatch(/cita sigue reservada en Mindbody/)
+      expect(json.manualSteps[0]).toMatch(/Pagado en línea/)
+    })
+
+    it('has no appointment to mention for an order that was never booked', async () => {
+      seedCaptureFailed('failed', { status: 'authorized', booked_at: null })
+
+      const json = await (await act('close_uncharged')).json()
+
+      expect(json.manualSteps).toEqual([])
+      expect(order().status).toBe('cancelled')
+    })
+
+    it('works the same when the capture got no answer and the card row was left as it was', async () => {
+      seedCaptureFailed('authorized')
+
+      const res = await act('close_uncharged')
+
+      expect(res.status).toBe(200)
+      expect(card().status).toBe('voided')
+      expect(order().status).toBe('cancelled')
+    })
+
+    it('changes nothing when Tilopay refuses the release, and says how to go on', async () => {
+      seedCaptureFailed()
+      world.tilopayRefuses = true
+
+      const res = await act('close_uncharged')
+      const json = await res.json()
+
+      expect(res.status).toBe(502)
+      expect(json.needsConfirmation).toBe(true)
+      expect(json.error).toMatch(/Tilopay no liberó la retención/)
+      expect(json.error).toMatch(/Ya está cobrado/)
+      expect(card().status).toBe('failed')
+      expect(order()).toMatchObject({ status: 'booked', failure_code: 'capture_failed', notes: 'Pedido web' })
+    })
+  })
+
+  describe('no_charge_confirmed', () => {
+    it('closes the order on the word of staff when Tilopay refuses the release, and records that', async () => {
+      seedCaptureFailed()
+      world.tilopayRefuses = true
+
+      const res = await act('no_charge_confirmed')
+
+      expect(res.status).toBe(200)
+      // Asked first all the same: nobody's word is taken while Tilopay can still release it.
+      expect(world.calls).toEqual(['tilopay:void'])
+      expect(card().status).toBe('voided')
+      expect(order()).toMatchObject({ status: 'cancelled', failure_code: 'capture_failed', captured_at: null })
+      expect(order().notes).toBe(
+        'Pedido web | Cerrado sin cobro por recepcion@example.com ' +
+        '(Tilopay no liberó la retención; confirmó que allí no hay cobro ni retención)'
+      )
+    })
+
+    it('releases a hold that was still on the card after all', async () => {
+      seedCaptureFailed()
+
+      const res = await act('no_charge_confirmed')
+
+      expect(res.status).toBe(200)
+      expect(world.calls).toEqual(['tilopay:void'])
+      expect(card().status).toBe('voided')
+      expect(order().notes).toBe('Pedido web | Cerrado sin cobro por recepcion@example.com')
+    })
+  })
+
+  // No answer says nothing about the hold, so nobody's word closes the order yet.
+  describe.each(['close_uncharged', 'no_charge_confirmed'])('%s', (action) => {
+    it.each([
+      ['Tilopay could not be reached', 'not_sent' as const, /No se pudo conectar con Tilopay/],
+      ['Tilopay did not answer', 'no_answer' as const, /Tilopay no respondió/],
+    ])('changes nothing when %s', async (_what, unanswered, message) => {
+      seedCaptureFailed()
+      world.tilopayUnanswered = unanswered
+
+      const res = await act(action)
+      const json = await res.json()
+
+      expect(res.status).toBe(502)
+      expect(json.error).toMatch(message)
+      expect(json.needsConfirmation).toBeUndefined()
+      expect(card().status).toBe('failed')
+      expect(order()).toMatchObject({ status: 'booked', failure_code: 'capture_failed', notes: 'Pedido web' })
+    })
+
+    // Closing marks the money gone for good, so it is only ever accepted for a
+    // capture that failed and is still open.
+    it.each([
+      ['a booked order with no failed capture', { status: 'booked', booked_at: BOOKED }, 'authorized'],
+      ['an order waiting for its booking', { status: 'authorized' }, 'authorized'],
+      [
+        'an order that says it was charged',
+        { status: 'captured', booked_at: BOOKED, captured_at: '2026-12-02T20:31:05.000Z', failure_code: 'capture_failed' },
+        'failed',
+      ],
+      ['a declined card', { status: 'totals_verified', failure_code: 'auth_declined' }, 'failed'],
+      ['a lost slot whose hold was not released', { status: 'cancelled', failure_code: 'slot_lost_voided' }, 'failed'],
+      ['a failed capture whose hold was released since', { status: 'booked', failure_code: 'capture_failed' }, 'voided'],
+    ])('refuses %s and asks nothing of Tilopay', async (_what, orderState, cardStatus) => {
+      seedServiceOrder(orderState, { status: cardStatus, tilopay_tpt: '6590905' })
+
+      const res = await act(action)
+
+      expect(res.status).toBe(409)
+      expect((await res.json()).error).toMatch(/no tiene un cobro fallido que cerrar/)
+      expect(world.calls).toEqual([])
+      expect(card().status).toBe(cardStatus)
+      expect(order().status).toBe(orderState.status)
+    })
+  })
+
+  it('leaves nothing to charge afterwards: "Reintentar" is refused and Tilopay is not asked again', async () => {
+    seedCaptureFailed()
+    await act('close_uncharged')
+    world.calls = []
+
+    const again = await act('capture')
+    const rerun = await act('retry')
+
+    expect(again.status).toBe(409)
+    expect(rerun.status).toBe(409)
+    expect(world.calls).toEqual([])
+    expect(order()).toMatchObject({ status: 'cancelled', captured_at: null, mindbody_sale_id: null })
+  })
+})
+
+describe('POST /api/admin/orders/[id] with action "card_value_checked"', () => {
+  const note = 'Valor distinto: la tarjeta MO000012 dice 230.05 y Mindbody la emitió por 200.00 (gift card 10121)'
+  const notes = () => world.tables.gc_orders.map((c) => c.mindbody_error)
+  it('clears the value note of this order’s cards, of no other, and records who said so', async () => {
+    seedGiftCardOrder({ status: 'fulfilled' }, { status: 'captured' })
+    world.tables.gc_orders = [
+      { id: 'g1', order_number: 'MO-0004AB-G1', mindbody_error: note },
+      { id: 'g2', order_number: 'MO-0004AB-G2', mindbody_error: 'No Mindbody GC product mapped' },
+      { id: 'g3', order_number: 'MO-0004AC-G1', mindbody_error: note },           // another purchase
+    ]
+    const res = await act('card_value_checked')
+    expect(res.status).toBe(200)
+    expect(notes()).toEqual([null, 'No Mindbody GC product mapped', note])
+    expect(order().notes).toContain('Valor de la gift card dado por corregido por recepcion@example.com')
+    expect(world.calls).toEqual([])
+  })
+  it('refuses an order none of whose cards carries the note', async () => {
+    seedGiftCardOrder({ status: 'fulfilled' }, { status: 'captured' })
+    const res = await act('card_value_checked')
+    expect(res.status).toBe(409)
+  })
+})
+
+// The order is read in three parts (the order, its items, its payments). A
+// part the database did not answer for used to pass for "no such order" or
+// "this order has no card payment", which is what staff were told.
+describe('POST /api/admin/orders/[id] for an order the database did not answer for', () => {
+  const chargedOrder = () =>
+    seedServiceOrder(
+      {
+        status: 'fulfilled', booked_at: '2026-12-02T20:31:00.000Z', captured_at: '2026-12-02T20:31:05.000Z',
+        mindbody_sale_id: 9001,
+      },
+      { status: 'captured', tilopay_tpt: '6590905' }
+    )
+  const notAnswered = (part: 'orders' | 'order_payments', nth = 1) => {
+    const answers = [...Array<boolean>(nth - 1).fill(true), false]
+    if (part === 'orders') world.rowReadsAnswered.orders = answers
+    else world.listReadsAnswered[part] = answers
+  }
+
+  it.each(['orders', 'order_payments'] as const)(
+    'says the order could not be read and that nothing was changed (%s), and asks nothing of Tilopay',
+    async (part) => {
+      chargedOrder()
+      notAnswered(part)
+
+      const res = await act('refund')
+
+      expect(res.status).toBe(500)
+      expect((await res.json()).error).toMatch(/No se pudo leer el pedido.*No se hizo ningún cambio/)
+      expect(world.calls).toEqual([])
+      expect(order().status).toBe('fulfilled')
+    }
+  )
+
+  it('does the refund when the button is pressed again', async () => {
+    chargedOrder()
+    notAnswered('order_payments')
+    await act('refund')
+
+    const res = await act('refund')
+
+    expect(res.status).toBe(200)
+    expect(world.calls).toEqual(['tilopay:refund', 'credit-note'])
+    expect(order().status).toBe('refunded')
+  })
+
+  // "Reintentar" reads the order once more to show it. The run is over by then.
+  it('answers that "Reintentar" worked when only the read after the run was not answered', async () => {
+    seedGiftCardOrder(
+      { status: 'captured', captured_at: '2026-12-02T20:31:00.000Z', failure_code: 'posting_failed' },
+      { status: 'captured', tilopay_tpt: '6590904' }
+    )
+    // The action reads the order, the run reads it seven times (at its start, before the total check,
+    // the invoice, the sale, the gift cards and the receipt, and at its end), and the action reads it again.
+    notAnswered('orders', 9)
+
+    const res = await retry()
+
+    expect(res.status).toBe(200)
+    expect((await res.json()).ok).toBe(true)
+    expect(order().status).toBe('fulfilled')
+    expect(world.rowReadsAnswered.orders).toEqual([])
+  })
+})
+
+// Gift card staff locked to a branch (the front desks). Online sales are
+// recorded at the branch the shop's setting names, and only that branch's desk
+// works on them: it runs an order again, and leaves to administration whatever
+// moves money or rests on what the Tilopay portal shows.
+describe('POST /api/admin/orders/[id] by gift card staff locked to a branch', () => {
+  /** Seed the order first: the seeds replace every table. */
+  const asDeskOf = (branch: 'cde' | 'sf') => {
+    who.ctx = { email: 'desk@example.com', locationConfigId: `cfg-${branch}` }
+    world.tables.gift_card_serial_config = [
+      { id: 'cfg-cde', mindbody_location_id: 1 },
+      { id: 'cfg-sf', mindbody_location_id: 2 },
+    ]
+    // The shop records its sales at San Francisco (2), and so the order,
+    // which holds only a gift card, was recorded there.
+    world.tables.gc_shop_settings = [{ ...(world.tables.gc_shop_settings?.[0] ?? { id: 1 }), default_mindbody_location_id: 2 }]
+    order().location_id = 2
+  }
+  const paidAndUnfinished = () =>
+    seedGiftCardOrder(
+      { status: 'captured', captured_at: '2026-12-02T20:31:00.000Z', failure_code: 'posting_failed' },
+      { status: 'captured', tilopay_tpt: '6590904' }
+    )
+  const finished = () =>
+    seedGiftCardOrder(
+      { status: 'fulfilled', captured_at: '2026-12-02T20:31:05.000Z', fulfilled_at: '2026-12-02T20:31:09.000Z' },
+      { status: 'captured', tilopay_tpt: '6590905' }
+    )
+
+  it('lets the desk of the branch the sales are recorded at run a paid order again', async () => {
+    paidAndUnfinished()
+    asDeskOf('sf')
+
+    const res = await retry()
+
+    expect(res.status).toBe(200)
+    expect(world.calls).toContain('giftcard:issue MO-0004AB-G1')
+    expect(order().status).toBe('fulfilled')
+  })
+
+  it('refuses that desk a refund, and asks Tilopay for nothing', async () => {
+    finished()
+    asDeskOf('sf')
+
+    const res = await act('refund')
+
+    expect(res.status).toBe(403)
+    expect((await res.json()).error).toMatch(/administración/)
+    expect(world.calls).toEqual([])
+    expect(order().status).toBe('fulfilled')
+    expect(world.tables.order_payments[0].status).toBe('captured')
+  })
+
+  it('refuses that desk the note that a refund was recorded in Mindbody: the whole refund is administration\'s', async () => {
+    seedGiftCardOrder(
+      { status: 'refunded', pos_refund_required: true, pos_refund_done_at: null },
+      { status: 'refunded', tilopay_tpt: '6590906' }
+    )
+    asDeskOf('sf')
+
+    const res = await act('pos_refund_done')
+
+    expect(res.status).toBe(403)
+    expect(order().pos_refund_done_at).toBeNull()
+  })
+
+  it.each(['void', 'capture', 'hold_released', 'charge_confirmed', 'close_uncharged', 'no_charge_confirmed'])(
+    'refuses that desk "%s"',
+    async (action) => {
+      finished()
+      asDeskOf('sf')
+
+      const res = await act(action)
+
+      expect(res.status).toBe(403)
+      expect(world.calls).toEqual([])
+      expect(order().status).toBe('fulfilled')
+    }
+  )
+
+  it('refuses the desk of the other branch, and issues nothing', async () => {
+    paidAndUnfinished()
+    asDeskOf('cde')
+
+    const res = await retry()
+
+    expect(res.status).toBe(403)
+    expect((await res.json()).error).toMatch(/ventas online/)
+    expect(world.calls).toEqual([])
+    expect(order().status).toBe('captured')
+  })
+
+  it('does nothing, and says so, when the access could not be checked', async () => {
+    paidAndUnfinished()
+    asDeskOf('sf')
+    world.failedReads = ['gc_shop_settings']
+
+    const res = await retry()
+
+    expect(res.status).toBe(500)
+    expect((await res.json()).error).toMatch(/No se pudo comprobar/)
+    expect(world.calls).toEqual([])
+    expect(order().status).toBe('captured')
+  })
+
+  it('refuses that desk an order recorded at the other branch, and runs nothing', async () => {
+    paidAndUnfinished()
+    asDeskOf('sf')
+    order().location_id = 1
+
+    const res = await retry()
+
+    expect(res.status).toBe(403)
+    expect((await res.json()).error).toMatch(/otra sucursal/)
+    expect(world.calls).toEqual([])
+    expect(order().status).toBe('captured')
   })
 })

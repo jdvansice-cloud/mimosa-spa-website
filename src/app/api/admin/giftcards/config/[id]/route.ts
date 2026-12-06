@@ -16,9 +16,12 @@ interface UpdatePayload {
   privilege_prefix?: string | null
   privilege_serial_length?: number
   privilege_next_sequence_value?: number
+  /** Who is told when a card waits at this spa. '' or null clears it. Full admins only. */
+  pickup_notify_email?: string | null
 }
 
 const PREFIX_RE = /^[A-Z0-9]{1,8}$/
+const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/
 
 export async function PATCH(
   request: NextRequest,
@@ -79,6 +82,33 @@ export async function PATCH(
   }
 
   const supabase = createClient(supabaseUrl, supabaseServiceKey)
+
+  // --- Pick-up notice address (full admins only) ---
+  // Rejected before anything is written. While the column does not exist yet
+  // (migration pending) the whole request answers a clear error: this field
+  // travels alone from the page, and saving the rest would hide the failure.
+  if (body.pickup_notify_email !== undefined) {
+    if (ctx.locationConfigId) {
+      return NextResponse.json({ error: 'Forbidden — solo la gerencia cambia el correo de entrega en el spa' }, { status: 403 })
+    }
+    const raw = typeof body.pickup_notify_email === 'string' ? body.pickup_notify_email.trim().toLowerCase() : ''
+    if (body.pickup_notify_email !== null && typeof body.pickup_notify_email !== 'string') {
+      return NextResponse.json({ error: 'El correo no es válido.' }, { status: 400 })
+    }
+    if (raw && (raw.length > 160 || !EMAIL_RE.test(raw))) {
+      return NextResponse.json({ error: 'El correo no es válido.' }, { status: 400 })
+    }
+    const { data: cfgRow, error: cfgError } = await supabase
+      .from('gift_card_serial_config').select('*').eq('id', id).maybeSingle()
+    if (cfgError) return NextResponse.json({ error: cfgError.message }, { status: 500 })
+    if (cfgRow && !('pickup_notify_email' in cfgRow)) {
+      return NextResponse.json(
+        { error: 'Falta aplicar la migración de entrega en el spa en Supabase (columna pickup_notify_email). No se guardó ningún cambio.' },
+        { status: 409 },
+      )
+    }
+    update.pickup_notify_email = raw || null
+  }
 
   // --- Privilege series (super admin only: it numbers high-value cards) ---
   const touchesPrivilege =

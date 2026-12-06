@@ -1,5 +1,9 @@
 import { describe, it, expect } from 'vitest'
-import { buildGiftCardLine, giftCardChildRow, isBagChildOrderNumber, parentOrderNumber, giftCardItemExtras, isImmediateCapture } from './giftCardItems'
+import {
+  buildGiftCardLine, buildTreatmentCardLine, giftCardChildRow, isBagChildOrderNumber, parentOrderNumber, giftCardItemExtras, isImmediateCapture, adminCardSummary,
+  TREATMENT_CARD_INVALID, TREATMENT_CARD_NO_WHATSAPP, TREATMENT_CARD_PRICE_CHANGED, TREATMENT_CARD_UNAVAILABLE, type BagGiftCardInput,
+} from './giftCardItems'
+import type { TreatmentCardOptions, TreatmentSelection } from '@/lib/giftshop/treatmentCard'
 
 const item = { id: 'i1', kind: 'monetary' as const, name_es: 'Gift Card $50', name_en: 'Gift Card $50', amount_cents: 5000, is_active: true, default_design_slug: 'general' }
 const exp = { ...item, id: 'i2', kind: 'experience' as const, amount_cents: 10000, treatment_names: ['Mimosa Relax'] }
@@ -105,7 +109,7 @@ describe('giftCardChildRow', () => {
   it('only writes columns that exist on gc_orders (PostgREST rejects the whole insert otherwise)', () => {
     // Columns from supabase/migrations: 20260818_gc_shop, 20260901_bonus_referral,
     // 20260902_gc_payment_method, 20260913_gc_order_location, 20261104_gc_sale_price,
-    // 20261201_gc_receipt_sent.
+    // 20261201_gc_receipt_sent, 20261203_treatment_gift_cards.
     const GC_ORDERS_COLUMNS = new Set([
       'id', 'order_number', 'status', 'catalog_item_id', 'item_kind', 'item_name', 'base_amount_cents',
       'itbms_cents', 'total_cents', 'currency', 'buyer_name', 'buyer_email', 'buyer_phone', 'buyer_country',
@@ -116,15 +120,36 @@ describe('giftCardChildRow', () => {
       'mindbody_error', 'mindbody_attempts', 'mindbody_registered_at', 'refunded_at', 'refund_amount_cents',
       'refunded_by', 'created_at', 'updated_at', 'referral_code_id', 'bonus_card_id', 'tilopay_method',
       'mindbody_tender', 'mindbody_location_id', 'face_value_cents', 'receipt_sent_at',
+      'treatment_names', 'promotion_id', 'promotion_name',
     ])
     const rows = [
       giftCardChildRow(base),
       giftCardChildRow({ ...base, catalog: { kind: 'experience' }, item: { ...base.item, gc_face_value_cents: 10000 }, order: { ...base.order, hasServices: true } }),
+      giftCardChildRow({ ...base, item: { ...base.item, gc_catalog_item_id: null, name_es: 'Promo Navidad',
+        gc_treatment_names: ['Masaje Relajante'], gc_promotion_id: 'p1', gc_promotion_name: 'Promo Navidad' }, catalog: undefined }),
     ]
     for (const row of rows) {
       const unknown = Object.keys(row).filter(k => !GC_ORDERS_COLUMNS.has(k))
       expect(unknown).toEqual([])
     }
+  })
+  it('turns a treatment line into a card order that carries its treatments', () => {
+    const row = giftCardChildRow({ ...base, item: { ...base.item, gc_catalog_item_id: null, name_es: 'Gift Card de tratamientos',
+      total_cents: 23005, tax_cents: 1505, gc_face_value_cents: 23005,
+      gc_treatment_names: ['Masaje Relajante', 'Masaje Relajante', 'Facial Hidratante'] }, catalog: undefined })
+    expect(row).toMatchObject({ item_kind: 'treatments', catalog_item_id: null, item_name: 'Gift Card de tratamientos',
+      base_amount_cents: 21500, itbms_cents: 1505, total_cents: 23005,
+      treatment_names: ['Masaje Relajante', 'Masaje Relajante', 'Facial Hidratante'] })
+    expect(row).not.toHaveProperty('promotion_id')
+  })
+  it('keeps the promotion of a promotion card', () => {
+    const row = giftCardChildRow({ ...base, item: { ...base.item, gc_catalog_item_id: null, name_es: 'Promo Navidad',
+      gc_treatment_names: ['Masaje Relajante'], gc_promotion_id: 'p1', gc_promotion_name: 'Promo Navidad' }, catalog: undefined })
+    expect(row).toMatchObject({ item_kind: 'treatments', promotion_id: 'p1', promotion_name: 'Promo Navidad' })
+  })
+  it('writes none of the new columns for a card from the catalogue', () => {
+    const row = giftCardChildRow(base)
+    for (const k of ['treatment_names', 'promotion_id', 'promotion_name']) expect(row).not.toHaveProperty(k)
   })
 })
 
@@ -191,5 +216,130 @@ describe('bag child order numbers', () => {
   it('derives the parent number', () => {
     expect(parentOrderNumber('MO-0003F8-G2')).toBe('MO-0003F8')
     expect(parentOrderNumber('GC261201-A1B2C3')).toBeNull()
+  })
+})
+
+// The same lists as the pricing tests in treatmentCard.test.ts.
+const options: TreatmentCardOptions = {
+  treatments: [
+    { id: 101, name: 'Masaje Relajante', priceCents: 7500, durationMinutes: 60, group: 'body' },
+    { id: 102, name: 'Masaje Piedras', priceCents: 3333, durationMinutes: 60, group: 'body' },
+    { id: 103, name: 'Masaje Deportivo', priceCents: 8000, durationMinutes: 60, group: 'body' },
+    { id: 201, name: 'Facial Hidratante', priceCents: 6500, durationMinutes: 60, group: 'facial' },
+    { id: 301, name: 'Aromaterapia', priceCents: 1000, durationMinutes: null, group: 'addon' },
+  ],
+  promotions: [{ id: 'p1', titleEs: 'Promo Navidad', titleEn: null, services: ['Masaje Relajante', 'Masaje Relajante'], priceCents: 9900 }],
+}
+
+describe('buildTreatmentCardLine', () => {
+  const input = (o: Partial<BagGiftCardInput> = {}): BagGiftCardInput => ({
+    selection: { treatments: [{ id: 101, qty: 2 }, { id: 201, qty: 1 }] }, expectedTotalCents: 23005,
+    recipientName: 'Ana', recipientEmail: 'ana@example.com', deliveryMethod: 'email', ...o })
+  const build = (o: Partial<BagGiftCardInput> = {}) => buildTreatmentCardLine(input(o), options, { todayIso: '2026-12-03' })
+
+  it('prices a treatment card from the server list, tax included', () => {
+    expect(build()).toMatchObject({ ok: true, line: {
+      catalogItemId: null, kind: 'treatments', nameEs: 'Gift Card de tratamientos', nameEn: 'Treatments gift card',
+      unitPriceCents: 23005, faceValueCents: 23005, discountPercent: null, taxRateCode: '01', taxCents: 1505,
+      treatmentNames: ['Masaje Relajante', 'Masaje Relajante', 'Facial Hidratante'], promotionId: null, promotionName: null,
+      recipientName: 'Ana', recipientEmail: 'ana@example.com', deliveryMethod: 'email', deliveryWhatsapp: false, designSlug: 'general' } })
+  })
+  it('names a card that is one promotion after it and keeps the promotion', () => {
+    expect(build({ selection: { treatments: [], promotionId: 'p1' }, expectedTotalCents: 10593 })).toMatchObject({ ok: true, line: {
+      nameEs: 'Promo Navidad', unitPriceCents: 10593, taxCents: 693, promotionId: 'p1', promotionName: 'Promo Navidad' } })
+  })
+  it('stops when the total is not the one the bag showed', () => {
+    expect(build({ expectedTotalCents: 23000 })).toEqual({ ok: false, error: TREATMENT_CARD_PRICE_CHANGED })
+    expect(build({ expectedTotalCents: undefined })).toEqual({ ok: false, error: TREATMENT_CARD_PRICE_CHANGED })
+  })
+  it('stops when a treatment or the promotion is no longer offered', () => {
+    expect(build({ selection: { treatments: [{ id: 999, qty: 1 }] } })).toEqual({ ok: false, error: TREATMENT_CARD_UNAVAILABLE })
+    expect(build({ selection: { treatments: [], promotionId: 'ended' } })).toEqual({ ok: false, error: TREATMENT_CARD_UNAVAILABLE })
+  })
+  it('refuses a selection that breaks the rules, and WhatsApp delivery', () => {
+    expect(build({ selection: { treatments: [{ id: 301, qty: 1 }] } })).toEqual({ ok: false, error: TREATMENT_CARD_INVALID })
+    expect(build({ selection: { treatments: [{ id: 101, qty: 11 }] } })).toEqual({ ok: false, error: TREATMENT_CARD_INVALID })
+    expect(build({ deliveryMethod: 'whatsapp', recipientPhone: '50760000000' })).toEqual({ ok: false, error: TREATMENT_CARD_NO_WHATSAPP })
+  })
+  it('keeps the recipient rules of every gift card', () => {
+    expect(build({ recipientName: ' ' })).toEqual({ ok: false, error: 'Indica el nombre de quien recibe' })
+    expect(build({ deliveryDate: '2026-12-01' })).toEqual({ ok: false, error: 'La fecha de envío debe ser hoy o después' })
+  })
+  // The selection comes from the browser: a malformed one is refused, never thrown on.
+  it('refuses a selection that is not shaped like one', () => {
+    const malformed: unknown[] = [
+      null, 'x', 7, [], {}, { treatments: 'x' }, { treatments: null }, { treatments: [null] }, { treatments: ['101'] },
+      { treatments: [{ id: '101', qty: 1 }] }, { treatments: [{ id: 101 }] }, { treatments: [{ id: 101, qty: '2' }] },
+      { treatments: [{ id: 101, qty: 1 }], promotionId: 5 }, { treatments: [{ id: 101, qty: 1 }], promotionId: {} },
+    ]
+    for (const selection of malformed) {
+      expect(build({ selection: selection as TreatmentSelection }), JSON.stringify(selection))
+        .toEqual({ ok: false, error: TREATMENT_CARD_INVALID })
+    }
+  })
+})
+
+describe('adminCardSummary', () => {
+  it('keeps what the admin list shows of a card and drops the rest of the row', () => {
+    expect(adminCardSummary({ id: 'g1', order_number: 'MO-001234-G1', status: 'fulfilled', mindbody_error: null,
+      treatment_names: ['Masaje Relajante', 'Masaje Relajante'], promotion_name: 'Promo Navidad', buyer_email: 'juan@x.co' } as never))
+      .toEqual({ id: 'g1', order_number: 'MO-001234-G1', status: 'fulfilled', mindbody_error: null, treatments: '2× Masaje Relajante', promotion_name: 'Promo Navidad' })
+  })
+  it('summarises a card from before the new columns', () => {
+    expect(adminCardSummary({ id: 'g2', order_number: 'MO-001234-G2', status: 'paid' }))
+      .toEqual({ id: 'g2', order_number: 'MO-001234-G2', status: 'paid', mindbody_error: null, treatments: null, promotion_name: null })
+  })
+})
+
+describe('a gift card picked up at a spa', () => {
+  const pickup = { pickupBranches: ['cfg-cde', 'cfg-sfc'] }
+  const card = (o: Partial<BagGiftCardInput> = {}): BagGiftCardInput => ({
+    catalogItemId: 'i1', recipientName: 'María', deliveryMethod: 'pickup', pickupConfigId: 'cfg-cde',
+    message: 'Feliz cumple', deliveryDate: '2026-12-20', recipientEmail: 'stale@x.co', recipientPhone: '50760000000', ...o })
+
+  it('keeps the name and message, takes the spa, and has no contact and no send day', () => {
+    const r = buildGiftCardLine(card(), item, { ...opts, ...pickup })
+    expect(r).toMatchObject({ ok: true, line: {
+      recipientName: 'María', message: 'Feliz cumple', deliveryMethod: 'pickup', pickupConfigId: 'cfg-cde',
+      recipientEmail: null, recipientPhone: null, deliveryEmail: false, deliveryWhatsapp: false, deliveryDate: null } })
+  })
+  it('is refused when the spa does not offer pick-up, or none does', () => {
+    const refused = { ok: false, error: 'Elige el spa donde se recoge la tarjeta' }
+    const off = { ok: false, error: 'La recogida en el spa no está disponible en este momento.' }
+    expect(buildGiftCardLine(card({ pickupConfigId: 'cfg-otra' }), item, { ...opts, ...pickup })).toEqual(refused)
+    expect(buildGiftCardLine(card(), item, opts)).toEqual(off)
+    expect(buildGiftCardLine(card(), item, { ...opts, pickupBranches: [] })).toEqual(off)
+  })
+  it('works for a treatment card too', () => {
+    const r = buildTreatmentCardLine(
+      { ...card(), catalogItemId: undefined, selection: { treatments: [{ id: 101, qty: 2 }, { id: 201, qty: 1 }] }, expectedTotalCents: 23005 },
+      options, { todayIso: '2026-12-03', ...pickup })
+    expect(r).toMatchObject({ ok: true, line: { kind: 'treatments', deliveryMethod: 'pickup', pickupConfigId: 'cfg-cde', recipientEmail: null, deliveryDate: null } })
+  })
+  it('every other card has no spa', () => {
+    const r = buildGiftCardLine({ catalogItemId: 'i1', recipientName: 'A', recipientEmail: 'a@b.co', deliveryMethod: 'email', pickupConfigId: 'cfg-cde' }, item, { ...opts, ...pickup })
+    expect(r.ok && r.line.pickupConfigId).toBe(null)
+  })
+  it('writes the spa on the order line only for a pick-up card (the column comes from a hand-run migration)', () => {
+    expect(giftCardItemExtras({ gcDeliveryMethod: 'pickup', gcPickupConfigId: 'cfg-cde' }))
+      .toEqual({ gc_delivery_method: 'pickup', gc_pickup_config_id: 'cfg-cde' })
+    expect(giftCardItemExtras({ gcDeliveryMethod: 'email' })).not.toHaveProperty('gc_pickup_config_id')
+  })
+  it('writes the spa on the card row only for a pick-up card, with no send day and no contact', () => {
+    const base = {
+      orderNumber: 'MO-001234', index: 0,
+      order: { buyer_name: 'Juan', buyer_email: 'juan@x.co', buyer_phone: null, locale: 'es', location_id: 2, hasServices: false },
+      item: { gc_catalog_item_id: 'i1', name_es: 'Gift Card $50', total_cents: 5000, tax_cents: 0, gc_recipient_name: 'María',
+        gc_recipient_email: null, gc_recipient_phone: null, gc_delivery_method: 'pickup', gc_message: 'Hola',
+        gc_delivery_date: null, gc_design_slug: 'general', gc_pickup_config_id: 'cfg-cde' },
+      catalog: { kind: 'monetary' as const }, payment: { tilopay_tpt: null, tilopay_method: null }, nowIso: '2026-12-05T15:00:00.000Z',
+    }
+    expect(giftCardChildRow(base)).toMatchObject({
+      pickup_config_id: 'cfg-cde', recipient_name: 'María', gift_message: 'Hola', recipient_email: null, recipient_phone: null,
+      delivery_email: false, delivery_whatsapp: false, scheduled_send_at: null, mindbody_location_id: null })
+    const email = giftCardChildRow({ ...base, item: { ...base.item, gc_delivery_method: 'email', gc_recipient_email: 'm@x.co', gc_pickup_config_id: null } })
+    expect(email).not.toHaveProperty('pickup_config_id')
+    const legacy = giftCardChildRow({ ...base, item: { ...base.item, gc_delivery_method: null, gc_pickup_config_id: undefined } })
+    expect(legacy).not.toHaveProperty('pickup_config_id')
   })
 })

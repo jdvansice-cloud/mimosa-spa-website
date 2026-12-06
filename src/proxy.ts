@@ -1,8 +1,10 @@
 import { NextResponse, type NextRequest } from 'next/server'
 import createIntlMiddleware from 'next-intl/middleware'
 import { createServerClient, type CookieOptions } from '@supabase/ssr'
+import { createClient as createServiceClient } from '@supabase/supabase-js'
 import { routing } from './i18n/routing'
 import { updateSession } from './lib/supabase/middleware'
+import { branchDeskMayOpen } from './lib/admin/locationAdminPages'
 
 // next-intl's locale routing (still exported as createMiddleware; runs inside proxy)
 const intlMiddleware = createIntlMiddleware(routing)
@@ -115,15 +117,16 @@ export async function proxy(request: NextRequest) {
 
     // Location-restricted admins are locked to the gift-card area.
     // Allowed: issue, the issued list, a card's detail / print / edit pages,
-    // and the staff manual. Anything else under /admin (including /admin
-    // itself and the /admin/giftcards hub) → redirect to issue.
+    // the staff manual and "Por entregar"; and, for the desk of the branch online sales are
+    // recorded at, the two online sales pages (lib/admin/locationAdminPages.ts).
+    // Anything else under /admin (including /admin itself and the
+    // /admin/giftcards hub) → redirect to issue.
     if (locationConfigId) {
-      const allowed =
-        pathname === '/admin/giftcards/issue' ||
-        pathname === '/admin/giftcards/issued' ||
-        pathname === '/admin/giftcards/manual' ||
-        /^\/admin\/giftcards\/issued\/[^/]+$/.test(pathname) ||
-        /^\/admin\/giftcards\/issued\/[^/]+\/(print|edit)$/.test(pathname)
+      const allowed = await branchDeskMayOpen(pathname, locationConfigId, () =>
+        createServiceClient(process.env.NEXT_PUBLIC_SUPABASE_URL!, process.env.SUPABASE_SERVICE_ROLE_KEY!, {
+          auth: { persistSession: false, autoRefreshToken: false },
+        })
+      )
 
       if (!allowed) {
         return NextResponse.redirect(new URL('/admin/giftcards/issue', request.url))

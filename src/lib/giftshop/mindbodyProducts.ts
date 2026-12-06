@@ -82,3 +82,53 @@ export function defaultSoldOn(name: string): SoldOn {
 export function soldOnOf(value: unknown): SoldOn {
   return value === 'privilege' ? 'privilege' : 'giftcards'
 }
+
+/** Mindbody cards with no fixed value: the kind a treatment card is sold as. */
+export function openValueProducts(products: MbGiftCardProduct[]): MbGiftCardProduct[] {
+  return products.filter(p => p.valueCents === 0 && p.priceCents === 0)
+}
+
+/**
+ * The choices the admin's treatments-card select shows: Mindbody's open-value
+ * cards, plus the stored card when it is not among them (Mindbody's list did
+ * not load, or no longer has it). Without that entry the select would show "do
+ * not sell" while the site sells, and picking "do not sell" would change nothing.
+ */
+export function treatmentsCardChoices(
+  products: MbGiftCardProduct[] | null,
+  storedId: number | null | undefined
+): Array<{ id: number; name: string }> {
+  const choices = openValueProducts(products ?? []).map(p => ({ id: p.id, name: p.name }))
+  if (storedId != null && !choices.some(c => c.id === storedId)) {
+    choices.push({ id: storedId, name: `Tarjeta actual (id ${storedId})` })
+  }
+  return choices
+}
+
+/**
+ * Is the treatments-card value a save carries a different choice from the one
+ * stored? A choice is checked with Mindbody when it is made, not on every save
+ * of the other settings, so an unchanged one is neither checked nor written.
+ */
+export function treatmentsCardChanged(incoming: unknown, stored: unknown): boolean {
+  const read = (v: unknown) => (v == null || v === '' ? null : Number(v))
+  return read(incoming) !== read(stored)
+}
+
+/**
+ * What to store for the treatments-card setting, or why not. `products` is
+ * null when Mindbody did not answer: a choice is not saved unconfirmed, but
+ * clearing it never needs Mindbody.
+ */
+export function treatmentsCardSetting(
+  raw: unknown,
+  products: MbGiftCardProduct[] | null
+): { ok: true; value: number | null } | { ok: false; status: 400 | 503; error: string } {
+  if (raw == null || raw === '') return { ok: true, value: null }
+  if (!products) return { ok: false, status: 503, error: 'No se pudo consultar Mindbody. Intenta de nuevo.' }
+  const id = Number(raw)
+  if (!Number.isInteger(id) || !openValueProducts(products).some(p => p.id === id)) {
+    return { ok: false, status: 400, error: 'Elige una tarjeta de Mindbody sin valor fijo.' }
+  }
+  return { ok: true, value: id }
+}

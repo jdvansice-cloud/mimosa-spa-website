@@ -56,7 +56,6 @@ function setup(options?: FakeApiOptions) {
 
 const sources = (over: Partial<PortalClientSources> = {}): PortalClientSources => ({
   userId: 'user-1',
-  urlClientId: null,
   storedClientId: null,
   metadataClientId: undefined,
   ...over,
@@ -67,30 +66,29 @@ afterEach(() => {
 })
 
 describe('portal client loader: which client id', () => {
-  it('uses the id in the URL without asking for the linked one', async () => {
+  // The dashboard used to hand over `clientId` from the page URL, and it won
+  // over the linked id. The profile route answers only for the client linked
+  // to the signed-in user, so a URL can name nothing the linked id does not.
+  it('takes no id from the page URL', async () => {
     const { loader, requests, stored } = setup({ linked: 501 })
-    await loader.load(sources({ urlClientId: '77', storedClientId: 12 }))
-    expect(requests).toEqual(['/api/portal/profile?clientId=77'])
-    expect(stored).toEqual([{ client: clientOf(77), clientId: 77 }])
+    await loader.load({ ...sources(), urlClientId: '77' } as PortalClientSources)
+    expect(requests).toEqual(['/api/portal/client-id', '/api/portal/profile?clientId=501'])
+    expect(stored).toEqual([{ client: clientOf(501), clientId: 501 }])
   })
 
-  it('asks for the linked id, and puts it ahead of the stored one and the user metadata', async () => {
+  it('asks for the linked id, and puts it ahead of the user metadata and the stored one', async () => {
     const { loader, requests, stored } = setup({ linked: 501 })
     await loader.load(sources({ storedClientId: 12, metadataClientId: 34 }))
     expect(requests).toEqual(['/api/portal/client-id', '/api/portal/profile?clientId=501'])
     expect(stored).toEqual([{ client: clientOf(501), clientId: 501 }])
   })
 
-  it('ignores a URL id that is not a number and asks for the linked one', async () => {
-    const { loader, stored } = setup({ linked: 501 })
-    await loader.load(sources({ urlClientId: 'abc' }))
-    expect(stored.map(s => s.clientId)).toEqual([501])
-  })
-
-  it('falls back to the stored id when no id is linked', async () => {
+  // Both are guesses, which the profile route refuses unless they are the
+  // linked id. The stored id is whoever last used this browser.
+  it('tries the user metadata, ahead of the stored id, when no linked id comes back', async () => {
     const { loader, stored } = setup({ linked: 'none' })
     await loader.load(sources({ storedClientId: 12, metadataClientId: 34 }))
-    expect(stored.map(s => s.clientId)).toEqual([12])
+    expect(stored.map(s => s.clientId)).toEqual([34])
   })
 
   it('falls back to the stored id when the linked-id request fails, and says so', async () => {
@@ -101,10 +99,16 @@ describe('portal client loader: which client id', () => {
     expect(logged).toHaveBeenCalledTimes(1)
   })
 
-  it('uses the user metadata last, as a number', async () => {
+  it('reads the user metadata as a number', async () => {
     const { loader, stored } = setup({ linked: 'none' })
     await loader.load(sources({ metadataClientId: '34' }))
     expect(stored).toEqual([{ client: clientOf(34), clientId: 34 }])
+  })
+
+  it('uses the stored id last', async () => {
+    const { loader, stored } = setup({ linked: 'none' })
+    await loader.load(sources({ storedClientId: 12 }))
+    expect(stored.map(s => s.clientId)).toEqual([12])
   })
 
   it('asks for no profile when there is no id anywhere', async () => {
@@ -146,19 +150,18 @@ describe('portal client loader: once per page load', () => {
     expect(profileRequests()).toHaveLength(2)
   })
 
-  it('loads again when the id in the URL changes', async () => {
-    const { loader, stored } = setup()
-    await loader.load(sources({ urlClientId: '77' }))
-    await loader.load(sources({ urlClientId: '78' }))
-    await loader.load(sources({ urlClientId: '78' }))
-    expect(stored.map(s => s.clientId)).toEqual([77, 78])
-  })
-
   it('does not repeat a profile request that failed', async () => {
     const { loader, profileRequests, stored } = setup({ linked: 501, profileStatus: 500 })
     await loader.load(sources())
     await loader.load(sources())
     expect(profileRequests()).toHaveLength(1)
+    expect(stored).toEqual([])
+  })
+
+  it('hands over nothing when the profile route refuses the id', async () => {
+    const { loader, profileRequests, stored } = setup({ linked: 'none', profileStatus: 403 })
+    await loader.load(sources({ storedClientId: 12 }))
+    expect(profileRequests()).toEqual(['/api/portal/profile?clientId=12'])
     expect(stored).toEqual([])
   })
 
@@ -169,8 +172,8 @@ describe('portal client loader: once per page load', () => {
       beforeProfileAnswer: clientId => (clientId === 77 ? firstHeld : undefined),
     })
 
-    const first = loader.load(sources({ userId: 'user-1', urlClientId: '77' }))
-    const second = loader.load(sources({ userId: 'user-2', urlClientId: '78' }))
+    const first = loader.load(sources({ userId: 'user-1', metadataClientId: 77 }))
+    const second = loader.load(sources({ userId: 'user-2', metadataClientId: 78 }))
     await second
     releaseFirst()
     await first

@@ -3,7 +3,7 @@
 // that, one by one, a few seconds each. So every card is listed from the
 // purchase's own lines, and gets its link when it exists. Pure (no I/O).
 
-import { isSelfDelivery, thankYouSentence, type ThankYouOrder } from './thankYou'
+import { cardValueLine, isSelfDelivery, thankYouSentence, type ThankYouOrder } from './thankYou'
 import { positionInPurchase, type CardPosition } from './cardNumbering'
 import { lineDelivery } from './delivery'
 
@@ -16,6 +16,23 @@ export interface ThankYouLine {
   gc_recipient_phone?: string | null
   gc_delivery_method?: string | null
   gc_delivery_date: string | null
+  /** A pick-up card's spa (pick-up migration); read only where the column may be absent. */
+  gc_pickup_config_id?: string | null
+  item_type?: string
+  gc_catalog_item_id?: string | null
+  total_cents?: number
+  tax_cents?: number
+}
+
+/**
+ * A treatment gift card's line: the checkout stores no catalogue item for a
+ * card built from treatments (every other gift card is a catalogue item), and
+ * its price always carries the treatments' ITBMS.
+ */
+export function isTreatmentCardLine(
+  l: { item_type?: string; gc_catalog_item_id?: string | null; tax_cents?: number }
+): boolean {
+  return l.item_type === 'gift_card' && l.gc_catalog_item_id === null && (l.tax_cents ?? 0) > 0
 }
 
 /** A card's own row (gc_orders `<order>-G<n>`), once the pipeline made it. */
@@ -38,6 +55,10 @@ export interface ThankYouCard {
   selfDelivery: boolean
   /** Under a card that has no link yet: what is happening to it. */
   waitingNote: string | null
+  /** A treatment card, once issued: what it holds, one treatment per line. The key is set only then. */
+  treatments?: string | null
+  /** A treatment card: "Valor de la gift card: $230.05", from its line. The key is set only then. */
+  valueLine?: string
 }
 
 export interface ThankYouCards {
@@ -64,12 +85,16 @@ export function thankYouCards(input: {
   issued: IssuedCard[]
   /** view_token by gift_cards id. */
   tokens: Map<string, string>
+  /** Formatted treatments by gift_cards id; only treatment cards have one. */
+  treatments?: Map<string, string>
+  /** Spa names by gift_card_serial_config id, for pick-up cards; a missing name reads "el spa". */
+  spaNames?: Map<string, string>
   /** When the payment was recorded (orders.captured_at); null when the order was never charged. */
   paidAt: string | null
   now: Date
   locale: 'es' | 'en'
 }): ThankYouCards {
-  const { orderNumber, buyer, lines, issued, tokens, paidAt, now, locale } = input
+  const { orderNumber, buyer, lines, issued, tokens, treatments, spaNames, paidAt, now, locale } = input
   const en = locale === 'en'
   const byNumber = new Map(issued.map((c) => [c.order_number, c]))
   // No payment time means the order was never charged (a service order whose
@@ -89,12 +114,15 @@ export function thankYouCards(input: {
     const token = row?.gift_card_id ? tokens.get(row.gift_card_id) ?? null : null
     // Before its row exists the card is described from the line, the way the
     // row will be written (orders/giftCardItems.ts giftCardChildRow).
-    const card: ThankYouOrder = row ?? {
+    const described: ThankYouOrder = row ?? {
       recipient_name: line.gc_recipient_name ?? buyer.name ?? buyer.email ?? '',
       recipient_email: line.gc_recipient_email,
       recipient_phone: line.gc_recipient_phone ?? null,
       ...lineDelivery(line),
     }
+    // The spa of a pick-up card comes from its line, issued or not.
+    const pickupId = line.gc_delivery_method === 'pickup' ? line.gc_pickup_config_id ?? null : null
+    const card: ThankYouOrder = pickupId ? { ...described, pickup_config_id: pickupId } : described
     const selfDelivery = isSelfDelivery(card)
     // "Here is the card" is only true once there is a card to hand over.
     const sentence =
@@ -102,7 +130,10 @@ export function thankYouCards(input: {
         ? en
           ? `We are preparing ${card.recipient_name}'s gift card.`
           : `Estamos preparando la gift card para ${card.recipient_name}.`
-        : thankYouSentence(card, locale)
+        : thankYouSentence(card, locale, card.pickup_config_id ? spaNames?.get(card.pickup_config_id) : null)
+    const held = row?.gift_card_id ? treatments?.get(row.gift_card_id) : undefined
+    // The value put on the card, as on the receipt; never an ITBMS figure.
+    const valueLine = isTreatmentCardLine(line) ? cardValueLine(line.total_cents ?? 0, locale) : null
     return {
       key: row?.id ?? `line-${n + 1}`,
       position: positionInPurchase(n, lines.length),
@@ -112,6 +143,8 @@ export function thankYouCards(input: {
       token,
       selfDelivery,
       waitingNote: token ? null : waitingNote,
+      ...(held ? { treatments: held } : {}),
+      ...(valueLine ? { valueLine } : {}),
     }
   })
 

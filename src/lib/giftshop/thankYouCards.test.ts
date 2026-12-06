@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest'
-import { thankYouCards, type IssuedCard, type ThankYouLine } from './thankYouCards'
+import { isTreatmentCardLine, thankYouCards, type IssuedCard, type ThankYouLine } from './thankYouCards'
 
 // The buyer reaches the thank-you page as soon as the payment is recorded; the
 // cards are issued after that, one by one, a few seconds each.
@@ -176,5 +176,67 @@ describe('thankYouCards naming a card on the English page', () => {
   it('falls back to the Spanish name when the line has no English one', () => {
     const { cards } = page({ locale: 'en', lines: [line({ name_es: 'Masaje Relajante', name_en: null })] })
     expect(cards[0].name).toBe('Masaje Relajante')
+  })
+})
+
+describe('thankYouCards for a treatment gift card', () => {
+  it('shows what the card holds once the card exists', () => {
+    const { cards } = page({ lines: [line({ name_es: 'Gift Card de tratamientos' })], issued: [issued(1)],
+      tokens: new Map([['card1', 'tok1']]), treatments: new Map([['card1', '2× Masaje Relajante · Facial Hidratante']]) })
+    expect(cards[0].treatments).toBe('2× Masaje Relajante · Facial Hidratante')
+  })
+  it('has nothing to show for a card with no treatments, or one not issued yet', () => {
+    expect(page().cards.every((c) => c.treatments == null)).toBe(true)
+  })
+})
+
+describe('the value stated under a treatment gift card', () => {
+  // As the checkout stores them: no catalogue item, $215.00 plus $15.05 ITBMS.
+  const treatmentLine = line({ name_es: 'Gift Card de tratamientos', item_type: 'gift_card', gc_catalog_item_id: null, total_cents: 23005, tax_cents: 1505 })
+  it('states the value of a treatment card, from the purchase line, and never mentions ITBMS', () => {
+    expect(page({ lines: [treatmentLine] }).cards[0].valueLine).toBe('Valor de la gift card: $230.05')
+    expect(page({ lines: [treatmentLine], locale: 'en' }).cards[0].valueLine).toBe('Gift card value: $230.05')
+  })
+  it('shows none for an experience card, a dollar card, or a treatment card with no tax', () => {
+    const experience = line({ item_type: 'gift_card', gc_catalog_item_id: 'cat-exp', total_cents: 10700, tax_cents: 700 })
+    const dollar = line({ item_type: 'gift_card', gc_catalog_item_id: 'cat1', total_cents: 10000, tax_cents: 0 })
+    const untaxed = line({ item_type: 'gift_card', gc_catalog_item_id: null, total_cents: 10000, tax_cents: 0 })
+    const { cards } = page({ lines: [experience, dollar, untaxed] })
+    expect(cards.map((c) => c.valueLine ?? null)).toEqual([null, null, null])
+  })
+  it('counts only a gift card line with no catalogue item and tax above 0 as a treatment card', () => {
+    expect(isTreatmentCardLine(treatmentLine)).toBe(true)
+    expect(isTreatmentCardLine({ item_type: 'service', gc_catalog_item_id: null, tax_cents: 700 })).toBe(false)
+    expect(isTreatmentCardLine({ item_type: 'gift_card', gc_catalog_item_id: 'cat-exp', tax_cents: 700 })).toBe(false)
+    expect(isTreatmentCardLine({ item_type: 'gift_card', gc_catalog_item_id: null, tax_cents: 0 })).toBe(false)
+  })
+})
+
+describe('thankYouCards for a card picked up at a spa', () => {
+  const pickupLine = line({ gc_delivery_method: 'pickup', gc_recipient_email: null, gc_pickup_config_id: 'cfg-cde' })
+  const spaNames = new Map([['cfg-cde', 'Costa del Este']])
+
+  it('says where it is picked up before the card exists, not that the buyer hands it over', () => {
+    const { cards } = page({ lines: [pickupLine], spaNames })
+    expect(cards[0]).toMatchObject({
+      sentence: 'Para recoger en Costa del Este: te avisaremos por correo cuando esté lista.',
+      selfDelivery: false,
+      token: null,
+    })
+  })
+
+  it('says the same once the card is issued, with its link', () => {
+    const row = issued(1, { recipient_email: null, delivery_email: false })
+    const { cards } = page({ lines: [pickupLine], issued: [row], tokens: new Map([['card1', 'tok-1']]), spaNames, now: secondsLater(5) })
+    expect(cards[0]).toMatchObject({
+      sentence: 'Para recoger en Costa del Este: te avisaremos por correo cuando esté lista.',
+      selfDelivery: false,
+      token: 'tok-1',
+    })
+  })
+
+  it('falls back to "the spa" when its name is not known', () => {
+    const { cards } = page({ lines: [pickupLine], locale: 'en' })
+    expect(cards[0].sentence).toBe('To pick up at the spa: we will let you know by email when it is ready.')
   })
 })

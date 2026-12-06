@@ -22,6 +22,7 @@ import { sendOrderReceipt } from './orderReceipt'
 import { centsToDollars } from './totals'
 import { PANAMA_TIMEZONE } from '@/lib/booking/constants'
 import { stepTimer } from '@/lib/timing'
+import type { EmitOutcome } from '@/lib/efactura/emit'
 
 /**
  * Paid-order pipeline: authorized → booked → captured → posted → fulfilled.
@@ -98,6 +99,12 @@ export interface OrderItemRow {
   gc_delivery_method?: string | null
   gc_design_slug?: string | null
   gc_face_value_cents?: number | null
+  // A treatment card's (migration 20261203_treatment_gift_cards).
+  gc_treatment_names?: string[] | null
+  gc_promotion_id?: string | null
+  gc_promotion_name?: string | null
+  // A pick-up card's spa (pick-up migration).
+  gc_pickup_config_id?: string | null
   sort_order: number
 }
 
@@ -119,32 +126,64 @@ export interface LoadedOrder {
   payments: OrderPaymentRow[]
 }
 
+/**
+ * The order with its items and its payments, or null when the database
+ * answers that there is no such order.
+ *
+ * Throws when the database did not answer for the order, its items or its
+ * payments. Supabase answers `{ data, error }` instead of throwing, and a read
+ * that was not answered is not an empty answer: an order taken to have no
+ * items is one with nothing to book, a card that was charged at once and no
+ * gift card to issue; one taken to have no payments has no hold to capture or
+ * release, no gift card that paid part of it and no payment method; and a real
+ * order is not one that does not exist. Every caller stops there with the
+ * order as it was, and whatever runs it next (the buyer's page loaded again,
+ * the orders cron, the button pressed again) reads it afresh.
+ */
 export async function loadOrder(
   supabase: SupabaseClient,
   orderId: string
 ): Promise<LoadedOrder | null> {
   // The three reads do not depend on each other: asked together, one wait.
-  const [{ data: order }, { data: items }, { data: payments }] = await Promise.all([
-    supabase.from('orders').select('*').eq('id', orderId).single(),
+  // maybeSingle, not single: "no such order" is then an answer with no row and
+  // no error, which an error can be told from.
+  const [order, items, payments] = await Promise.all([
+    supabase.from('orders').select('*').eq('id', orderId).maybeSingle(),
     supabase.from('order_items').select('*').eq('order_id', orderId).order('sort_order'),
     supabase.from('order_payments').select('*').eq('order_id', orderId),
   ])
-  if (!order) return null
-  return { order, items: items ?? [], payments: payments ?? [] }
+  // Asked for by something that is not an id at all (a mangled link): the
+  // database says so with an error, and that is an answer. No order has it.
+  if (order.error?.code === NOT_A_UUID) return null
+  if (order.error) throw orderNotRead(orderId, null, order.error)
+  if (items.error) throw orderNotRead(orderId, 'items', items.error)
+  if (payments.error) throw orderNotRead(orderId, 'payments', payments.error)
+  if (!order.data) return null
+  return { order: order.data, items: items.data ?? [], payments: payments.data ?? [] }
 }
+
+/** Postgres: "invalid input syntax for type uuid". */
+const NOT_A_UUID = '22P02'
+
+const orderNotRead = (orderId: string, part: 'items' | 'payments' | null, error: { message: string }) =>
+  new Error(`order ${orderId} could not be read${part ? ` (its ${part})` : ''}: ${error.message}`)
 
 const nowIso = () => new Date().toISOString()
 
+/**
+ * Writes to the order, and answers whether the database took the write.
+ * Supabase answers `{ error }` instead of throwing, and a write that was not
+ * answered saved nothing that can be counted on. It is logged here; what it
+ * means for the step that made it is the caller's to say.
+ */
 async function setOrder(
   supabase: SupabaseClient,
   orderId: string,
-  patch: Record<string, unknown>,
-  guardStatus?: string
+  patch: Record<string, unknown>
 ): Promise<boolean> {
-  let q = supabase.from('orders').update({ ...patch, updated_at: nowIso() }).eq('id', orderId)
-  if (guardStatus) q = q.eq('status', guardStatus)
-  const { data } = await q.select('id')
-  return !!data && data.length > 0
+  const { error } = await supabase.from('orders').update({ ...patch, updated_at: nowIso() }).eq('id', orderId)
+  if (error) console.error(`order ${orderId}: a write was not taken (${Object.keys(patch).join(', ')}):`, error.message)
+  return !error
 }
 
 async function fail(
@@ -153,10 +192,9 @@ async function fail(
   code: string,
   detail: string
 ) {
-  await supabase
-    .from('orders')
-    .update({ failure_code: code, failure_detail: detail.slice(0, 500), updated_at: nowIso() })
-    .eq('id', orderId)
+  // Through setOrder so a failure the database did not take is at least in
+  // the log: without the code on the order, nothing else says the run failed.
+  await setOrder(supabase, orderId, { failure_code: code, failure_detail: detail.slice(0, 500) })
 }
 
 /**
@@ -168,6 +206,8 @@ const spaLocalDate = (iso: string) =>
   new Intl.DateTimeFormat('en-CA', { timeZone: PANAMA_TIMEZONE }).format(new Date(iso))
 
 const serviceItems = (l: LoadedOrder) => l.items.filter(i => i.item_type === 'service')
+/** The order's appointment exists in Mindbody: its ids are on a service line, written as soon as it is booked. */
+const hasAppointment = (l: LoadedOrder) => serviceItems(l).some(i => (i.mindbody_appointment_ids ?? []).length > 0)
 const giftCardItems = (l: LoadedOrder) => l.items.filter(i => i.item_type === 'gift_card')
 const tilopayPayment = (l: LoadedOrder) => l.payments.find(p => p.kind === 'tilopay')
 const giftCardPayments = (l: LoadedOrder) => l.payments.filter(p => p.kind === 'gift_card')
@@ -225,10 +265,26 @@ export async function runPaidOrderPipeline(
 
   // ---- STEP 1: book appointments (before any money is captured) ----
   if (serviceItems(loaded).length > 0 && !loaded.order.booked_at) {
-    const booking = loaded
-    const outcome = await timer.step('booking', () => bookOrderServices(supabase, booking, origin))
-    if (!outcome.ok) return ended(outcome)
-    loaded = (await loadOrder(supabase, orderId))!
+    // A booking is written in two places: the appointment's ids on the order's
+    // line, then "booked" on the order. A line that carries them is booked,
+    // whatever the order says: its mark was not saved. Booking again would
+    // leave the buyer two appointments, or find the time taken by the first
+    // one and cancel as "slot lost" an order that may already be charged (the
+    // callback runs the order twice in one request). The order is put right
+    // instead, as it is for a charge whose card row was not saved.
+    if (!hasAppointment(loaded)) {
+      const booking = loaded
+      const outcome = await timer.step('booking', () => bookOrderServices(supabase, booking, origin))
+      if (!outcome.ok) return ended(outcome)
+      loaded = (await loadOrder(supabase, orderId))!
+    }
+    if (!loaded.order.booked_at && hasAppointment(loaded)) {
+      await setOrder(supabase, orderId, {
+        booked_at: nowIso(),
+        // Only an order that has gone no further: one already charged keeps its status.
+        ...(loaded.order.status === 'authorized' ? { status: 'booked' } : {}),
+      })
+    }
   }
 
   // ---- STEP 2: capture the card hold ----
@@ -252,6 +308,8 @@ export async function runPaidOrderPipeline(
   // into a "capture failed" one, so the row is put right instead.
   const alreadyCharged = rowNotCaptured && !!loaded.order.captured_at
   const needsCapture = rowNotCaptured && !alreadyCharged
+  // Whether the card row took an approved capture made by this run.
+  let cardRowMarked = true
   if (tp && alreadyCharged) {
     await supabase.from('order_payments')
       .update({ status: 'captured', updated_at: nowIso() }).eq('id', tp.id)
@@ -296,11 +354,28 @@ export async function runPaidOrderPipeline(
       // capture or cancel the appointment). Do NOT auto-cancel a real slot.
       return ended({ ok: false, reason: 'capture_failed' })
     }
-    await supabase.from('order_payments')
+    const { error: rowError } = await supabase.from('order_payments')
       .update({ status: 'captured', updated_at: nowIso() }).eq('id', tp.id)
+    cardRowMarked = !rowError
   }
   if (!loaded.order.captured_at) {
-    await setOrder(supabase, orderId, { status: 'captured', captured_at: nowIso(), failure_code: null, failure_detail: null })
+    const marked = await setOrder(supabase, orderId, { status: 'captured', captured_at: nowIso(), failure_code: null, failure_detail: null })
+    // A charge is written in two places, the card row and the order, and one
+    // is enough for the next run (see above). With neither, nothing says the
+    // hold was captured: the next run asks for the capture again, Tilopay
+    // refuses a hold it has already captured, and a charged order then says
+    // "capture failed". The callback is the nearest next run, right after its
+    // answer to the buyer, so the run stops here, and says what a person will
+    // need to know when that refusal shows up.
+    if (!marked && !cardRowMarked) {
+      console.error(
+        `ALARM: order ${orderNumber} was charged (Tilopay approved the capture) and that could not be written ` +
+        'on the order or on its card row. The next run will ask for the capture again and be refused, ' +
+        'and the order will then say "capture failed" although it is charged: ' +
+        `confirm it with "Ya está cobrado" in ${origin}/admin/pedidos.`
+      )
+      throw new Error(`order ${orderNumber} was charged and could not be marked as charged`)
+    }
   }
   if (opts.stopOnceCharged) return ended({ ok: true }, 'charged')
 
@@ -311,26 +386,43 @@ export async function runPaidOrderPipeline(
   // before a fiscal document exists. Only then do we emit the factura — and
   // the resulting CUFE + invoice number ride along in the Mindbody sale's
   // SalesNotes, so Mindbody ↔ efactura reconcile without leaving Mindbody.
-  let invoiceFailed = false
+  let invoiceError: string | null = null
   const posted = await timer.step('sale and invoice', async () => {
     const preflight = await preflightServiceSale(supabase, orderId, lookups)
     if (!preflight.ok) return false
 
+    // The order is read here, not inside the invoice step. A read that was not
+    // answered stops the run, as at every other step, and the next run
+    // invoices the order. Inside the invoice step it counted as an invoice
+    // that failed, which never holds the sale back: the sale was posted, the
+    // order finished without its invoice, and nothing runs a finished order
+    // again.
+    const toInvoice = await loadOrder(supabase, orderId)
+
     // Invoicing never blocks the customer: on failure the order stays paid and
     // booked, and the efactura cron drains the queue (the sale still posts,
     // just without the CUFE in its note).
+    let inv: EmitOutcome
     try {
       const { emitInvoiceForOrder } = await import('@/lib/efactura/emit')
-      const inv = await emitInvoiceForOrder(orderId, { supabase })
-      if (!inv.ok) {
-        invoiceFailed = true
-        await fail(supabase, orderId, 'invoice_failed', inv.error)
-      }
+      inv = await emitInvoiceForOrder(orderId, { supabase, loaded: toInvoice ?? undefined })
     } catch (e) {
-      invoiceFailed = true
-      await fail(supabase, orderId, 'invoice_failed', e instanceof Error ? e.message : 'unknown')
+      inv = { ok: false, error: e instanceof Error ? e.message : 'unknown' }
     }
-    return commitServiceSale(supabase, orderId, lookups)
+    // The database did not answer inside the invoice step. That is not an
+    // invoice that failed: the provider was asked for nothing, and nothing is
+    // known about the order's documents. The run stops here like it does for
+    // an order it could not read, and the next run invoices and sells.
+    if (!inv.ok && inv.unanswered) throw new Error(inv.error)
+    if (!inv.ok) invoiceError = inv.error
+
+    const sold = await commitServiceSale(supabase, orderId, lookups)
+    // Recorded after the sale, not before it: the sale's own write clears
+    // whatever failure the order carried, and it took this one with it. A sale
+    // that failed has recorded its own failure, and the next run invoices
+    // again with it.
+    if (sold && invoiceError !== null) await fail(supabase, orderId, 'invoice_failed', invoiceError)
+    return sold
   })
 
   // ---- STEP 4: hand gift-card items to the gc_orders engine ----
@@ -364,7 +456,7 @@ export async function runPaidOrderPipeline(
       // saying "failed" in the admin list. The one thing that can still be
       // owed is the invoice, and only this run knows: when it failed just
       // now, what it recorded stays, so the list can offer to run it again.
-      ...(invoiceFailed ? {} : { failure_code: null, failure_detail: null }),
+      ...(invoiceError !== null ? {} : { failure_code: null, failure_detail: null }),
     })
   }
   return ended({ ok: true })
@@ -426,18 +518,27 @@ async function bookOrderServices(
         .update({ status: v.ok ? 'voided' : 'failed', updated_at: nowIso() }).eq('id', tp.id)
       if (!v.ok) notReleased = JSON.stringify(v.raw).slice(0, 300)
     }
-    await setOrder(supabase, order.id, { status: 'cancelled', cancelled_at: nowIso() })
     // The code is `slot_lost_voided` either way (the only lost-slot code the
     // database accepts). Whether the hold is still on the card is on the card
     // row, which the admin list goes by (holdNotReleased) to count the order
     // and offer "Liberar retención". The detail keeps what Tilopay answered;
     // it says "at the time" because it stays after a later release.
-    await fail(
-      supabase, order.id, 'slot_lost_voided',
-      notReleased === null
-        ? 'Slot no longer available after retries'
-        : `Slot no longer available after retries. Tilopay did not release the hold at the time: ${notReleased}`
-    )
+    //
+    // One write, not two: the admin list needs the status and the code
+    // together, and with the code written apart and lost, an order was
+    // cancelled with its hold still on the card and showed nowhere. When this
+    // write is lost the order is as it was, and the next run finds the time
+    // taken again.
+    await setOrder(supabase, order.id, {
+      status: 'cancelled',
+      cancelled_at: nowIso(),
+      failure_code: 'slot_lost_voided',
+      failure_detail: (
+        notReleased === null
+          ? 'Slot no longer available after retries'
+          : `Slot no longer available after retries. Tilopay did not release the hold at the time: ${notReleased}`
+      ).slice(0, 500),
+    })
     if (notReleased !== null) {
       // Nobody is looking at the admin list when this happens.
       console.error(
@@ -458,14 +559,40 @@ async function bookOrderServices(
     .filter((id: unknown): id is number => typeof id === 'number')
   // The book call chains all services consecutively under one visit — store
   // the full id list on the first service line.
-  await supabase.from('order_items')
+  const { error: lineError } = await supabase.from('order_items')
     .update({ mindbody_appointment_ids: appointmentIds })
     .eq('id', serviceItems(loaded)[0].id)
-  await setOrder(supabase, order.id, {
+  const marked = await setOrder(supabase, order.id, {
     status: 'booked',
     booked_at: nowIso(),
     notes: [loaded.order.notes, `Reserva ${json.confirmationNumber}`].filter(Boolean).join(' | '),
   })
+  // The appointment exists now, whatever the database took. One of the two
+  // writes is enough for the next run to know the order is booked (see step 1
+  // of the run); the ids come back from the booking only this once.
+  if (lineError) {
+    const booked =
+      `order ${order.order_number} was booked in Mindbody ` +
+      `(${json.confirmationNumber}, appointment ${appointmentIds.join(', ')})`
+    if (!marked) {
+      // Nothing says the order is booked, so the next run books it again: a
+      // second appointment, or the time found taken by this one and the order
+      // cancelled as "slot lost". Not with the card charged: the run stops
+      // here, before the capture.
+      console.error(
+        `ALARM: ${booked} and that could not be written on the order or on its line. ` +
+        'Its hold was not captured. The next run will book it again: ' +
+        `check the client's appointments in Mindbody and the order in ${origin}/admin/pedidos:`,
+        lineError.message
+      )
+      throw new Error(`order ${order.order_number} was booked and that could not be written: ${lineError.message}`)
+    }
+    console.error(
+      `ALARM: ${booked} and the appointment could not be written on its line. ` +
+      'Its Mindbody sale will be posted without the appointment: attach it there by hand:',
+      lineError.message
+    )
+  }
   return { ok: true }
 }
 
@@ -614,9 +741,14 @@ async function commitServiceSale(
       }
     }
 
-    await supabase.from('orders')
+    // Counted BEFORE the sale is posted: the count is what makes the next run
+    // look for this sale (above) should its number not be saved. A sale posted
+    // with no count and no number is posted again by the next run, so an
+    // attempt that could not be counted is not made.
+    const { error: countError } = await supabase.from('orders')
       .update({ posting_attempts: order.posting_attempts + 1, updated_at: nowIso() })
       .eq('id', orderId)
+    if (countError) throw new Error(`sale not posted, the attempt could not be counted on the order: ${countError.message}`)
 
     // Fiscal reference for the accountant: readable back as PurchasedItems[].Notes.
     const { data: inv } = await supabase
@@ -703,7 +835,8 @@ async function handoffGiftCardItems(
 
     if (!childId) {
       const cat = item.gc_catalog_item_id ? catalog.get(item.gc_catalog_item_id) : undefined
-      if (!cat) console.error('handoff: catalog row missing', item.gc_catalog_item_id)
+      // A treatment card has no catalogue item, so only a line that names one can miss it.
+      if (item.gc_catalog_item_id && !cat) console.error('handoff: catalog row missing', item.gc_catalog_item_id)
       const row = giftCardChildRow({
         orderNumber: order.order_number,
         index: n,
@@ -716,7 +849,7 @@ async function handoffGiftCardItems(
           hasServices,
         },
         item: {
-          gc_catalog_item_id: item.gc_catalog_item_id ?? '',
+          gc_catalog_item_id: item.gc_catalog_item_id,
           name_es: item.name_es,
           total_cents: item.total_cents,
           tax_cents: item.tax_cents,
@@ -728,6 +861,10 @@ async function handoffGiftCardItems(
           gc_delivery_date: item.gc_delivery_date,
           gc_design_slug: item.gc_design_slug ?? null,
           gc_face_value_cents: item.gc_face_value_cents ?? null,
+          gc_treatment_names: item.gc_treatment_names ?? null,
+          gc_promotion_id: item.gc_promotion_id ?? null,
+          gc_promotion_name: item.gc_promotion_name ?? null,
+          gc_pickup_config_id: item.gc_pickup_config_id ?? null,
         },
         catalog: cat ? { kind: cat.kind } : undefined,
         payment: { tilopay_tpt: tp?.tilopay_tpt ?? null, tilopay_method: tp?.tilopay_method ?? null },

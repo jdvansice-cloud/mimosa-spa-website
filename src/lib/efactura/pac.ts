@@ -28,17 +28,33 @@ export interface EfacturaConfig {
   enabled: boolean
 }
 
-export async function loadEfacturaConfig(
+/**
+ * The invoicing set-up of a branch, or null when the database answers that it
+ * has none (no row, no key, or switched off).
+ *
+ * Throws when the database did not answer. That is not "not set up": an order
+ * with no set-up to invoice it under is skipped as done.
+ */
+export async function readEfacturaConfig(
   supabase: SupabaseClient,
   locationId: number
 ): Promise<EfacturaConfig | null> {
-  const { data } = await supabase
+  const { data, error } = await supabase
     .from('efactura_config')
     .select('*')
     .eq('location_id', locationId)
     .maybeSingle<EfacturaConfig>()
+  if (error) throw new Error(`the invoicing set-up of branch ${locationId} could not be read: ${error.message}`)
   if (!data?.api_key || !data.enabled) return null
   return data
+}
+
+/** The same, with a read that was not answered taken for "not set up". */
+export async function loadEfacturaConfig(
+  supabase: SupabaseClient,
+  locationId: number
+): Promise<EfacturaConfig | null> {
+  return readEfacturaConfig(supabase, locationId).catch(() => null)
 }
 
 async function pacRequest(

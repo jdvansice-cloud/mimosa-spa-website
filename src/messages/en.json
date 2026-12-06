@@ -23,6 +23,22 @@
       "cta": "Book Now",
       "secondaryCta": "View Treatments"
     },
+    "giftHero": {
+      "season": {
+        "dic8": "Mother's Day · December 8",
+        "navidad": "Christmas",
+        "feb14": "Valentine's Day · February 14"
+      },
+      "title": "Give a spa day",
+      "subtitleTreatments": "Gift cards for an amount or with the treatments you choose. It arrives by email in minutes, or on the day you choose.",
+      "subtitleAmount": "Mimosa gift cards for the amount you choose. It arrives by email in minutes, or on the day you choose.",
+      "cta": "Give a gift card",
+      "bookCta": "Book my appointment",
+      "step1Treatments": "Choose an amount or treatments",
+      "step1Amount": "Choose the amount",
+      "step2": "Write your message",
+      "step3": "It arrives by email"
+    },
     "featured": {
       "title": "Our Services",
       "subtitle": "Explore our variety of treatments"
@@ -121,6 +137,7 @@
     "validUntil": "Promotion valid until",
     "priceNote": "Price does not include ITBM",
     "bookNow": "Book Now",
+    "giftThis": "Gift this promotion",
     "whatsappMessage": "Hi, I'd like to book the {title} promotion.",
     "noPromotions": "No promotions available at this time.",
     "loading": "Loading promotions...",
@@ -233,6 +250,25 @@
     "whatsappNow": "Message us on WhatsApp now"
   },
   "giftShop": {
+    "modeAmount": "Give an amount",
+    "modeTreatments": "Give treatments",
+    "groupBody": "Massages and body",
+    "groupFacial": "Facials",
+    "groupAddon": "Add-ons",
+    "groupPromos": "Promotions",
+    "yourGift": "Your gift",
+    "subtotal": "Subtotal",
+    "itbms": "ITBMS (7%)",
+    "total": "Total",
+    "builderNote": "The gift card is loaded with this value. The person receiving it sees the treatments, not the amount.",
+    "builderEmpty": "Choose at least one treatment or a promotion.",
+    "builderAddonOnly": "Add-ons are given alongside a treatment or a promotion.",
+    "builderMax": "At most 20 treatments per gift card.",
+    "builderLoadError": "We could not load the treatments. Please try again.",
+    "itbmsIncluded": "ITBMS included",
+    "add": "Add",
+    "remove": "Remove",
+    "noCodeOnGiftCards": "Discount codes do not apply to gift cards.",
     "youPay": "You pay",
     "value": "Value",
     "buys": "Buy",
@@ -266,6 +302,11 @@
     "deliveryWhatsappHint": "They get a WhatsApp message with the link to their gift card.",
     "deliverySelf": "I'll give it myself",
     "deliverySelfHint": "You'll get the gift card link in your receipt, to share whenever you like.",
+    "deliveryPickup": "Pick up at the spa",
+    "deliveryPickupHint": "A physical card in its case, at no cost. The spa lets you know by email when it is ready.",
+    "labelPickupBranch": "Spa where it is picked up",
+    "phPickupBranch": "Choose a spa",
+    "errPickupBranch": "Choose the spa where the card is picked up",
     "errRecipientName": "Enter the recipient's name",
     "errRecipientEmail": "Enter a valid email for the recipient",
     "errRecipientPhone": "Enter the recipient's WhatsApp",

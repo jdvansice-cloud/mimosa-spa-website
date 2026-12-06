@@ -1,10 +1,18 @@
 import { NextRequest, NextResponse } from 'next/server'
-import { createClient } from '@supabase/supabase-js'
+import { createClient, type SupabaseClient } from '@supabase/supabase-js'
 import { getGiftCardAdminContext } from '@/lib/giftcards/auth'
+import { mayDoCardAction, type CardAction } from '@/lib/giftcards/cardAccess'
+import { originLabel } from '@/lib/giftcards/cardOrigin'
+import { refundedCardOrders, type PickupOrderRow } from '@/lib/giftshop/pickupRows'
 import { PRIVILEGE_BEARER, PRIVILEGE_FORMAT, privilegeExpiresAt, privilegeValueError } from '@/lib/giftcards/privilege'
 
 const supabaseUrl = process.env.NEXT_PUBLIC_SUPABASE_URL!
 const supabaseServiceKey = process.env.SUPABASE_SERVICE_ROLE_KEY!
+
+const CARD_ACTIONS: CardAction[] = [
+  'view', 'print', 'sync', 'resend', 'edit', 'void', 'delete', 'mark_sold', 'print_options',
+]
+const FOREIGN_CARD = 'Esta tarjeta es de otra sede: solo consulta.'
 
 export async function GET(
   _request: NextRequest,
@@ -26,14 +34,10 @@ export async function GET(
     return NextResponse.json({ error: error?.message || 'Not found' }, { status: 404 })
   }
 
-  // Location-restricted admins can only view their own location's cards.
-  if (
-    ctx.locationConfigId &&
-    data.gift_card_serial_config_id &&
-    data.gift_card_serial_config_id !== ctx.locationConfigId
-  ) {
-    return NextResponse.json({ error: 'Forbidden' }, { status: 403 })
-  }
+  // Every desk may open any card; what it may change is in `may`.
+  const may = Object.fromEntries(
+    CARD_ACTIONS.map(action => [action, mayDoCardAction(ctx, data, action)]),
+  ) as Record<CardAction, boolean>
 
   // Resolve the two UUIDs the detail view would otherwise show raw: who
   // issued the card and which sede's serial series it belongs to.
@@ -53,7 +57,47 @@ export async function GET(
     locationName = cfg ? `${cfg.location_name} (${cfg.prefix})` : null
   }
 
-  return NextResponse.json({ data: { ...data, issued_by_email: issuedByEmail, location_label: locationName } })
+  // Origin label. If either read fails the card still answers: it reads "Sin sede".
+  const [{ data: configRows, error: configError }, { data: shopRow, error: shopError }] = await Promise.all([
+    supabase.from('gift_card_serial_config').select('id, location_name'),
+    supabase.from('gc_shop_settings').select('serial_config_id').limit(1).maybeSingle(),
+  ])
+  if (configError) console.error('gift_card_serial_config read error:', configError)
+  if (shopError) console.error('gc_shop_settings read error:', shopError)
+  const shopSeriesId = (shopRow as { serial_config_id: string | null } | null)?.serial_config_id ?? null
+  const origin = originLabel(
+    data.gift_card_serial_config_id,
+    (configRows ?? []) as { id: string; location_name: string }[],
+    shopSeriesId,
+  )
+
+  // The online order this card was sold in, if any: the card page sends its email again.
+  // A read that fails is "none": the card still answers, without the button.
+  const orderRow = await pickupOrderOf(supabase, data.id)
+
+  // The print page's four switches: exactly when a PATCH of the print options
+  // would be accepted (a pick-up card not handed over, see printOptionsOnly).
+  // This is the print-options-only path; a full edit goes by `may.edit`.
+  may.print_options =
+    !!orderRow?.pickup_config_id &&
+    !orderRow.pickup_delivered_at &&
+    !data.voided_at &&
+    (await printOptionsRefusal(supabase, ctx, data, orderRow)) === null
+
+  const onlineOrder = orderRow
+    ? {
+        id: orderRow.id as string,
+        scheduled_send_at: (orderRow.scheduled_send_at as string | null) ?? null,
+        email_sent_at: (orderRow.email_sent_at as string | null) ?? null,
+      }
+    : null
+
+  return NextResponse.json({
+    data: { ...data, issued_by_email: issuedByEmail, location_label: locationName },
+    may,
+    origin,
+    onlineOrder,
+  })
 }
 
 interface EditPayload {
@@ -101,12 +145,18 @@ export async function PATCH(
   if (loadError || !card) {
     return NextResponse.json({ error: loadError?.message || 'Not found' }, { status: 404 })
   }
-  if (
-    ctx.locationConfigId &&
-    card.gift_card_serial_config_id &&
-    card.gift_card_serial_config_id !== ctx.locationConfigId
-  ) {
-    return NextResponse.json({ error: 'Forbidden' }, { status: 403 })
+  if (!mayDoCardAction(ctx, card, 'edit')) {
+    return printOptionsOnly(request, supabase, ctx, card)
+  }
+  // A body of print options only, on a card to be picked up and not yet handed
+  // over, goes the same way for everyone who may edit too (the spec gives it to
+  // the pick-up spa's desk and a full admin): a synced online card is "sold",
+  // and the label is not money. Any other body is the whole edit, as before.
+  if (isPrintOnlyBody(await request.clone().json().catch(() => null))) {
+    const order = await pickupOrderOf(supabase, card.id)
+    if (order?.pickup_config_id && !order.pickup_delivered_at) {
+      return printOptionsOnly(request, supabase, ctx, card, order)
+    }
   }
   if (card.sold_at || card.redeemed_at || card.voided_at) {
     return NextResponse.json(
@@ -182,6 +232,111 @@ export async function PATCH(
     .single()
   if (error) {
     console.error('gift_cards edit error:', error)
+    return NextResponse.json({ error: error.message }, { status: 500 })
+  }
+  return NextResponse.json({ data })
+}
+
+const PRINT_KEYS = ['print_amount', 'print_message', 'print_recipient', 'print_treatments'] as const
+
+const isPrintOnlyBody = (body: unknown): boolean =>
+  !!body && typeof body === 'object' && !Array.isArray(body) &&
+  Object.keys(body).length > 0 &&
+  Object.keys(body).every(k => (PRINT_KEYS as readonly string[]).includes(k))
+
+/**
+ * The card's online order (gc_orders), read with '*' because the pick-up
+ * columns may not exist yet. An order that cannot be read is "not a pick-up card".
+ */
+async function pickupOrderOf(supabase: SupabaseClient, cardId: string): Promise<PickupOrderRow | null> {
+  const { data, error } = await supabase
+    .from('gc_orders')
+    .select('*')
+    .eq('gift_card_id', cardId)
+    .limit(1)
+    .maybeSingle()
+  if (error) console.error('gc_orders read error:', error)
+  return (data as PickupOrderRow | null) ?? null
+}
+
+/**
+ * Who may switch the print options of this card, given its online order: the
+ * answer to give when not (null when allowed). Shared by the PATCH and the
+ * GET's `may.print_options`.
+ */
+async function printOptionsRefusal(
+  supabase: SupabaseClient,
+  ctx: { locationConfigId: string | null },
+  card: { gift_card_serial_config_id: string | null },
+  order: PickupOrderRow | null,
+): Promise<NextResponse | null> {
+  const ref = { ...card, pickup_config_id: order?.pickup_config_id ?? null, pickup_delivered_at: order?.pickup_delivered_at ?? null }
+  if (!mayDoCardAction(ctx, ref, 'print_options')) {
+    return NextResponse.json({ error: FOREIGN_CARD }, { status: 403 })
+  }
+  if (ctx.locationConfigId && order?.pickup_config_id) {
+    const refunded = await refundedCardOrders(supabase, [order])
+    if (!refunded) return NextResponse.json({ error: 'No se pudo comprobar si hubo reembolso.' }, { status: 500 })
+    if (refunded.has(order.id)) {
+      return NextResponse.json({ error: 'Con reembolso: consultar a la gerencia' }, { status: 403 })
+    }
+  }
+  return null
+}
+
+/**
+ * What a printed pick-up card shows (mayDoCardAction 'print_options'): open to
+ * a desk that may not edit the card when the card is to be picked up at that
+ * desk's spa and has not been handed over, and to anyone who may edit with a
+ * body of print options only. Only the four print fields: a body with any
+ * other key is refused and nothing is written. A desk is refused on a refunded
+ * purchase, as on the "Por entregar" list; a full admin is not. An online card
+ * becomes "sold" as soon as its balance is synced with Mindbody, so the sold
+ * card's 409 does not apply here (the label is not money); a voided card is
+ * still refused.
+ */
+async function printOptionsOnly(
+  request: NextRequest,
+  supabase: SupabaseClient,
+  ctx: { locationConfigId: string | null },
+  card: { id: string; gift_card_serial_config_id: string | null; voided_at: string | null },
+  known?: PickupOrderRow | null,
+) {
+  const order = known === undefined ? await pickupOrderOf(supabase, card.id) : known
+  const refusal = await printOptionsRefusal(supabase, ctx, card, order)
+  if (refusal) return refusal
+
+  let body: Record<string, unknown>
+  try {
+    body = await request.json()
+  } catch {
+    return NextResponse.json({ error: 'Invalid JSON' }, { status: 400 })
+  }
+  if (!body || typeof body !== 'object' || Array.isArray(body)) {
+    return NextResponse.json({ error: 'Invalid JSON' }, { status: 400 })
+  }
+  const keys = Object.keys(body)
+  if (keys.some(k => !(PRINT_KEYS as readonly string[]).includes(k))) {
+    return NextResponse.json(
+      { error: 'En esta tarjeta solo se puede cambiar lo que se imprime.' },
+      { status: 403 }
+    )
+  }
+  if (keys.length === 0 || keys.some(k => typeof body[k] !== 'boolean')) {
+    return NextResponse.json({ error: 'Opciones de impresión no válidas' }, { status: 400 })
+  }
+  if (card.voided_at) {
+    return NextResponse.json({ error: 'La Gift Card está anulada.' }, { status: 409 })
+  }
+
+  const { data, error } = await supabase
+    .from('gift_cards')
+    .update(Object.fromEntries(keys.map(k => [k, body[k]])))
+    .eq('id', card.id)
+    .select()
+    .single()
+  if (error) {
+    console.error('gift_cards print options error:', error)
     return NextResponse.json({ error: error.message }, { status: 500 })
   }
   return NextResponse.json({ data })

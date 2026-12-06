@@ -1,17 +1,32 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { getActiveCatalog, getShopSettings, itbmsCentsFor } from '@/lib/giftshop/data'
 import { isTilopayConfigured } from '@/lib/payments/tilopay'
+import { treatmentCardsEnabled } from '@/lib/giftshop/treatmentOptions'
 import { soldOnOf, type SoldOn } from '@/lib/giftshop/mindbodyProducts'
+import { isCheckoutEnabled } from '@/lib/orders/checkoutEnabled'
+import { FEATURES } from '@/lib/nav'
 
 // Public: active catalog + shop state. `?page=privilege` returns the cards
 // offered on the Privilege page; the default is the gift card shop.
+// `shopEnabled` is what the shop page, the Privilege page and the promotions
+// list go by: true only when a card can really be paid for. With the bag on,
+// cards are paid through POST /api/checkout, which refuses every payment while
+// the bag's online payment is switched off, so that switch counts here too
+// (off, never set or not read: closed). With the bag off it is not asked.
 export async function GET(request: NextRequest) {
   const page: SoldOn = request.nextUrl.searchParams.get('page') === 'privilege' ? 'privilege' : 'giftcards'
-  const [settings, catalog] = await Promise.all([getShopSettings(), getActiveCatalog()])
+  const [settings, catalog, paymentOn] = await Promise.all([
+    getShopSettings(),
+    getActiveCatalog(),
+    FEATURES.bag ? isCheckoutEnabled() : true,
+  ])
   return NextResponse.json({
-    shopEnabled: settings.shop_enabled && isTilopayConfigured(),
+    shopEnabled: settings.shop_enabled && isTilopayConfigured() && paymentOn,
     whatsappDeliveryEnabled: settings.whatsapp_delivery_enabled,
     occasion: settings.occasion_slug,
+    treatmentCards: page === 'giftcards' && treatmentCardsEnabled(settings),
+    // The spas where a physical card can be picked up; none on the Privilege page.
+    pickupBranches: page === 'giftcards' ? settings.pickupBranches ?? [] : [],
     items: catalog
       .filter((i) => soldOnOf(i.sold_on) === page)
       .map((i) => {

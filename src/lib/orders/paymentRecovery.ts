@@ -12,7 +12,7 @@
 // migration.
 
 import type { SupabaseClient } from '@supabase/supabase-js'
-import type { LoadedOrder, OrderItemRow, OrderPaymentRow, OrderRow } from './pipeline'
+import { loadOrder } from './pipeline'
 import { isImmediateCapture } from './giftCardItems'
 import {
   reconcilePendingPayment,
@@ -50,22 +50,14 @@ export interface RecoveryOptions {
   hint?: MethodHint
 }
 
-/** Narrow loader: the pipeline's loadOrder, without importing the pipeline (and Mindbody with it). */
-async function loadForRecovery(supabase: SupabaseClient, orderId: string): Promise<LoadedOrder | null> {
-  const { data: order } = await supabase.from('orders').select('*').eq('id', orderId).single()
-  if (!order) return null
-  const { data: items } = await supabase.from('order_items').select('*').eq('order_id', orderId).order('sort_order')
-  const { data: payments } = await supabase.from('order_payments').select('*').eq('order_id', orderId)
-  return {
-    order: order as OrderRow,
-    items: (items ?? []) as OrderItemRow[],
-    payments: (payments ?? []) as OrderPaymentRow[],
-  }
-}
-
 /**
  * Ask Tilopay about one bag order and act on the answer. Skips (without a
  * call to Tilopay) anything that is not waiting for a card payment.
+ *
+ * Throws when the order could not be read: "skipped" is an answer about an
+ * order the database described, and on the last look before an order expires
+ * it lets the order expire. The caller stops there with the order as it was,
+ * and the next cron run asks again.
  */
 export async function recoverOrderPayment(
   supabase: SupabaseClient,
@@ -73,7 +65,8 @@ export async function recoverOrderPayment(
   svc: RecoveryServices,
   opts: RecoveryOptions = {}
 ): Promise<RecoveryOutcome> {
-  const loaded = await loadForRecovery(supabase, orderId)
+  // The pipeline's own loader: it throws when the order, its items or its payments were not answered.
+  const loaded = await loadOrder(supabase, orderId)
   const tp = loaded?.payments.find((p) => p.kind === 'tilopay')
   if (!loaded || !tp || loaded.order.status !== 'totals_verified' || tp.status !== 'pending') {
     return { result: 'skipped' }
@@ -93,12 +86,16 @@ export async function recoverOrderPayment(
     // taken, so the order goes straight to `captured`, as in the redirect.
     async claimPaid(tx, method) {
       const now = svc.now().toISOString()
-      const { data: claimed } = await supabase
+      const { data: claimed, error } = await supabase
         .from('orders')
         .update({ status: 'captured', authorized_at: now, captured_at: now, updated_at: now })
         .eq('id', order.id)
         .eq('status', 'totals_verified')
         .select('id')
+      // No row changed is "something else took the order". A write that was not
+      // answered changes none either and is not that: Tilopay has the money, and
+      // on the last look "taken elsewhere" let the order expire with no alarm.
+      if (error) throw new Error(`order ${order.id} could not be marked as paid: ${error.message}`)
       if (!claimed || claimed.length === 0) return false
       await supabase
         .from('order_payments')
@@ -149,18 +146,27 @@ interface GcOrderRow {
   buyer_phone: string | null
 }
 
-/** The same for an order of the standalone gift-card shop. */
+/**
+ * The same for an order of the standalone gift-card shop.
+ *
+ * Throws when the order could not be read, for the same reason: "skipped" is
+ * an answer about an order the database described, and on the last look
+ * before an order is abandoned it lets the order be abandoned.
+ */
 export async function recoverGiftCardOrderPayment(
   supabase: SupabaseClient,
   gcOrderId: string,
   svc: RecoveryServices,
   opts: RecoveryOptions = {}
 ): Promise<RecoveryOutcome> {
-  const { data } = await supabase
+  // maybeSingle, not single: "no such order" is then an answer with no row and
+  // no error, which an error can be told from.
+  const { data, error } = await supabase
     .from('gc_orders')
     .select('id, order_number, status, total_cents, buyer_name, buyer_email, buyer_phone')
     .eq('id', gcOrderId)
-    .single()
+    .maybeSingle()
+  if (error) throw new Error(`gift card order ${gcOrderId} could not be read: ${error.message}`)
   const row = data as GcOrderRow | null
   if (!row || row.status !== 'pending') return { result: 'skipped' }
   let alertDetail: string | null = null
@@ -175,7 +181,7 @@ export async function recoverGiftCardOrderPayment(
 
     async claimPaid(tx, method) {
       const now = svc.now().toISOString()
-      const { data: claimed } = await supabase
+      const { data: claimed, error } = await supabase
         .from('gc_orders')
         .update({
           status: 'paid',
@@ -190,6 +196,10 @@ export async function recoverGiftCardOrderPayment(
         .eq('id', row.id)
         .eq('status', 'pending')
         .select('id')
+      // As for a bag order: no row changed is "something else took the order",
+      // and a write that was not answered is not that. Tilopay has the money,
+      // and on the last look "taken elsewhere" let the order be abandoned.
+      if (error) throw new Error(`gift card order ${row.id} could not be marked as paid: ${error.message}`)
       return !!claimed && claimed.length > 0
     },
 
@@ -209,13 +219,17 @@ export async function recoverGiftCardOrderPayment(
     },
 
     async claimAlert(detail) {
-      const { data: marked } = await supabase
+      const { data: marked, error } = await supabase
         .from('gc_orders')
         .update({ fulfillment_error: detail, updated_at: svc.now().toISOString() })
         .eq('id', row.id)
         .eq('status', 'pending')
         .is('fulfillment_error', null)
         .select('id')
+      // No row changed is "staff were told already". A write that was not
+      // answered is not that: nobody was told, and the gift card cron raises
+      // no alarm of its own when it abandons the order after its last look.
+      if (error) throw new Error(`gift card order ${row.id} could not be marked as reported to staff: ${error.message}`)
       const won = !!marked && marked.length > 0
       if (won) alertDetail = detail
       return won
@@ -243,10 +257,13 @@ const windowFor = (now: Date) => ({
  * Bag orders worth asking Tilopay about on this cron run: unpaid, sent to
  * Tilopay (pending card row), not yet alerted, 4 minutes to 2 hours old.
  * Newest first, so a pile of stale checkouts cannot hold back a fresh one.
+ *
+ * Throws when the orders (or their card payments) were not answered: that is
+ * not "no order is waiting", and the cron logs the pass as one that failed.
  */
 export async function pendingOrderIds(supabase: SupabaseClient, now: Date, limit = 25): Promise<string[]> {
   const { newest, oldest } = windowFor(now)
-  const { data: orders } = await supabase
+  const { data: orders, error } = await supabase
     .from('orders')
     .select('id')
     .eq('status', 'totals_verified')
@@ -255,28 +272,40 @@ export async function pendingOrderIds(supabase: SupabaseClient, now: Date, limit
     .gte('created_at', oldest)
     .order('created_at', { ascending: false })
     .limit(limit * 4)
+  if (error) throw new Error(`the orders waiting for a card payment could not be read: ${error.message}`)
   const ids = (orders ?? []).map((o) => o.id as string)
   if (ids.length === 0) return []
   return (await withPendingCardPayment(supabase, ids)).slice(0, limit)
 }
 
-/** Of these orders, the ones whose card payment is still open at Tilopay — in the order given. */
+/**
+ * Of these orders, the ones whose card payment is still open at Tilopay — in the order given.
+ *
+ * Throws when the payments were not answered: "none of them" is what lets the
+ * cron expire a day-old order without asking Tilopay about it.
+ */
 export async function withPendingCardPayment(supabase: SupabaseClient, orderIds: string[]): Promise<string[]> {
   if (orderIds.length === 0) return []
-  const { data: rows } = await supabase
+  const { data: rows, error } = await supabase
     .from('order_payments')
     .select('order_id')
     .eq('kind', 'tilopay')
     .eq('status', 'pending')
     .in('order_id', orderIds)
+  if (error) throw new Error(`the open card payments of ${orderIds.length} order(s) could not be read: ${error.message}`)
   const open = new Set((rows ?? []).map((r) => r.order_id as string))
   return orderIds.filter((id) => open.has(id))
 }
 
-/** Standalone gift-card orders worth asking about (bag children are created already paid). */
+/**
+ * Standalone gift-card orders worth asking about (bag children are created already paid).
+ *
+ * Throws when the orders were not answered: that is not "no order is
+ * waiting", and the cron logs the pass as one that failed.
+ */
 export async function pendingGiftCardOrderIds(supabase: SupabaseClient, now: Date, limit = 25): Promise<string[]> {
   const { newest, oldest } = windowFor(now)
-  const { data } = await supabase
+  const { data, error } = await supabase
     .from('gc_orders')
     .select('id')
     .eq('status', 'pending')
@@ -285,6 +314,7 @@ export async function pendingGiftCardOrderIds(supabase: SupabaseClient, now: Dat
     .gte('created_at', oldest)
     .order('created_at', { ascending: false })
     .limit(limit)
+  if (error) throw new Error(`the gift card orders waiting for a card payment could not be read: ${error.message}`)
   return (data ?? []).map((o) => o.id as string)
 }
 
@@ -320,6 +350,11 @@ export interface RecoveryTally {
   /** Tilopay could not be asked, or the order threw. */
   failed: number
   outcomes: Record<string, RecoveryOutcome>
+  /**
+   * Orders whose check threw (the order could not be read, for one). Nothing
+   * was learned about them: not "not paid", and not "Tilopay has no answer".
+   */
+  threw: string[]
 }
 
 /**
@@ -334,7 +369,7 @@ export async function recoverPendingPayments(
 ): Promise<RecoveryTally> {
   const clock = opts.clock ?? Date.now
   const deadline = clock() + (opts.budgetMs ?? 120_000)
-  const tally: RecoveryTally = { checked: 0, recovered: 0, needReview: 0, failed: 0, outcomes: {} }
+  const tally: RecoveryTally = { checked: 0, recovered: 0, needReview: 0, failed: 0, outcomes: {}, threw: [] }
   let failuresInARow = 0
 
   for (const id of ids) {
@@ -346,6 +381,7 @@ export async function recoverPendingPayments(
     } catch (e) {
       console.error('payment recovery: order failed', id, e)
       tally.failed++
+      tally.threw.push(id)
       // A broken order is not a sign that Tilopay is down.
       continue
     }

@@ -45,6 +45,7 @@ export default async function AdminLayout({
           isLocationRestricted={scope.isLocationRestricted}
           locationName={scope.locationName}
           isMobileManager={scope.isMobileManager}
+          onlineSales={scope.onlineSales}
         >
           {children}
         </AdminLayoutClient>

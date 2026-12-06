@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { revalidateTag } from 'next/cache'
 import { requireAdmin } from '@/lib/auth/require-admin'
+import { getGiftCardAdminContext } from '@/lib/giftcards/auth'
 import { giftshopAdminClient, GIFTSHOP_TAG } from '@/lib/giftshop/data'
 import { getGiftCardProducts } from '@/lib/booking/mindbody'
 import {
@@ -8,6 +9,8 @@ import {
   shopValuesFromProduct,
   divergenceFromProduct,
   defaultSoldOn,
+  treatmentsCardSetting,
+  treatmentsCardChanged,
   type MbGiftCardProduct,
 } from '@/lib/giftshop/mindbodyProducts'
 import { validityMonthsOf } from '@/lib/giftshop/validity'
@@ -121,6 +124,49 @@ export async function PUT(request: NextRequest) {
 
   if (body.settings) {
     const s = body.settings
+    // Only a page that loaded the column sends the key; without it the update
+    // is the same as before, nothing extra is read and Mindbody is not called.
+    // The page sends the whole settings object on every save, so the choice is
+    // checked only when it differs from the stored one: switching the shop off
+    // must not depend on Mindbody being up or on the stored card still fitting.
+    // The stored row is read with '*' because the column may not exist yet.
+    let treatmentsCard: { treatments_mindbody_giftcard_id?: number | null } = {}
+    if ('treatments_mindbody_giftcard_id' in s) {
+      const raw = s.treatments_mindbody_giftcard_id
+      const { data: stored } = await supabase.from('gc_shop_settings').select('*').eq('id', 1).single()
+      if (treatmentsCardChanged(raw, stored?.treatments_mindbody_giftcard_id)) {
+        const empty = raw == null || raw === ''
+        const checked = treatmentsCardSetting(raw, empty ? [] : await loadMindbodyGiftCards())
+        if (!checked.ok) return NextResponse.json({ error: checked.error }, { status: checked.status })
+        treatmentsCard = { treatments_mindbody_giftcard_id: checked.value }
+      }
+    }
+    // Pick-up at a spa. The page sends the whole settings object on every save,
+    // so the key is a write only when it differs from the stored value: an
+    // unchanged value (any desk) is ignored and the rest saves as before. A
+    // change is for full admins only (a branch desk is also role 'admin' and
+    // passes requireAdmin). When the stored row has no such column (migration
+    // pending) nothing at all is saved: a clear answer beats half a save.
+    let pickup: { pickup_enabled?: boolean } = {}
+    if ('pickup_enabled' in s) {
+      const { data: stored, error: storedError } = await supabase.from('gc_shop_settings').select('*').eq('id', 1).single()
+      if (storedError || !stored) {
+        return NextResponse.json({ error: storedError?.message ?? 'No se pudieron leer los ajustes de la tienda.' }, { status: 500 })
+      }
+      if (!('pickup_enabled' in stored)) {
+        return NextResponse.json(
+          { error: 'Falta aplicar la migración de entrega en el spa en Supabase (columna pickup_enabled). No se guardó ningún cambio.' },
+          { status: 409 }
+        )
+      }
+      if (!!s.pickup_enabled !== !!stored.pickup_enabled) {
+        const ctx = await getGiftCardAdminContext()
+        if (!ctx || ctx.locationConfigId) {
+          return NextResponse.json({ error: 'Solo la gerencia cambia la entrega en el spa.' }, { status: 403 })
+        }
+        pickup = { pickup_enabled: !!s.pickup_enabled }
+      }
+    }
     const { error } = await supabase
       .from('gc_shop_settings')
       .update({
@@ -132,6 +178,8 @@ export async function PUT(request: NextRequest) {
         serial_config_id: s.serial_config_id || null,
         whatsapp_delivery_enabled: !!s.whatsapp_delivery_enabled,
         notify_email: s.notify_email ?? null,
+        ...treatmentsCard,
+        ...pickup,
         updated_at: new Date().toISOString(),
       })
       .eq('id', 1)

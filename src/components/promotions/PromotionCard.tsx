@@ -1,6 +1,7 @@
 'use client'
 
 import Image from 'next/image'
+import Link from 'next/link'
 import { useTranslations, useLocale } from 'next-intl'
 import { Card } from '@/components/ui'
 import { formatPrice, formatDate, getLocalizedContent } from '@/lib/utils'
@@ -12,9 +13,11 @@ interface PromotionCardProps {
   promotion: Promotion
   /** Render the details section expanded (promotions page); home stays collapsed */
   defaultOpen?: boolean
+  /** Where "Regalar esta promoción" goes, locale-relative; no link when absent */
+  giftHref?: string | null
 }
 
-export function PromotionCard({ promotion, defaultOpen = false }: PromotionCardProps) {
+export function PromotionCard({ promotion, defaultOpen = false, giftHref }: PromotionCardProps) {
   const t = useTranslations('promotions')
   const locale = useLocale()
 
@@ -96,6 +99,11 @@ export function PromotionCard({ promotion, defaultOpen = false }: PromotionCardP
             label={t('bookNow')}
             className="w-full"
           />
+          {giftHref && (
+            <Link href={`/${locale}${giftHref}`} className="btn-secondary w-full mt-3">
+              {t('giftThis')}
+            </Link>
+          )}
         </div>
       </div>
     </Card>

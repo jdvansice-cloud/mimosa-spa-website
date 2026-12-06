@@ -9,6 +9,7 @@ import { OtpInput } from '@/components/ui'
 import { OtpChannelChoice } from '@/components/auth'
 import { cn } from '@/lib/utils'
 import { getClient } from '@/lib/supabase/client'
+import { channelsAfterRegistration } from '@/lib/portal/signInChannels'
 
 type LoginStep =
   | 'credential'
@@ -265,6 +266,22 @@ function PortalLoginContent() {
     }
   }
 
+  // After an email code: the server links the client only if this email is
+  // the client's in Mindbody. Without the link the portal has nothing to show,
+  // so a refusal sends the user back to choose the other channel.
+  const linkClient = async (clientId: number) => {
+    const res = await fetch('/api/portal/auth/link-account', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ clientId }),
+    })
+    if (res.ok) return
+    const body = await res.json().catch(() => null)
+    setStep('channel-choice')
+    setOtpChannel(null)
+    throw new Error(body?.error || 'No pudimos vincular tu cuenta')
+  }
+
   const handleVerifyOtp = async (code: string) => {
     if (!selectedClient) return
     setIsVerifying(true)
@@ -280,23 +297,7 @@ function PortalLoginContent() {
         })
         if (verifyError) throw new Error(verifyError.message)
 
-        await Promise.all([
-          fetch('/api/portal/auth/save-profile', {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ clientId: selectedClient.clientId }),
-          }),
-          fetch('/api/portal/auth/link-account', {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({
-              credential: selectedClient.email,
-              credentialType: 'email',
-              clientId: selectedClient.clientId,
-              clientName: selectedClient.clientName,
-            }),
-          }),
-        ])
+        await linkClient(selectedClient.clientId)
       } else {
         // WhatsApp OTP: try our server-side code first
         const response = await fetch('/api/portal/auth/verify-otp', {
@@ -305,9 +306,7 @@ function PortalLoginContent() {
           body: JSON.stringify({
             phone: selectedClient.phone,
             otp_code: code,
-            email: selectedClient.email,
             clientId: selectedClient.clientId,
-            clientName: selectedClient.clientName,
           }),
         })
         const data = await response.json()
@@ -319,7 +318,7 @@ function PortalLoginContent() {
             type: 'magiclink',
           })
           if (sessionError) throw new Error(sessionError.message)
-        } else if (emailAlsoSent && selectedClient.email) {
+        } else if (response.status === 401 && emailAlsoSent && selectedClient.email) {
           // WhatsApp code failed — try the email OTP code as fallback
           const supabase = getSupabase()
           const { error: emailVerifyError } = await supabase.auth.verifyOtp({
@@ -329,16 +328,7 @@ function PortalLoginContent() {
           })
           if (emailVerifyError) throw new Error('Código incorrecto')
 
-          await fetch('/api/portal/auth/link-account', {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({
-              credential: selectedClient.email,
-              credentialType: 'email',
-              clientId: selectedClient.clientId,
-              clientName: selectedClient.clientName,
-            }),
-          })
+          await linkClient(selectedClient.clientId)
         } else {
           throw new Error(data.error || 'Código incorrecto')
         }
@@ -423,8 +413,7 @@ function PortalLoginContent() {
       setSelectedClient({
         clientId: data.client.Id,
         clientName: `${firstName} ${lastName}`.trim(),
-        email: regEmail,
-        phone: fullPhone,
+        ...channelsAfterRegistration(data, { email: regEmail, phone: fullPhone }),
       })
       setStep('channel-choice')
 

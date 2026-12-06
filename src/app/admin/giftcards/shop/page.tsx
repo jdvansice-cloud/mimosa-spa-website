@@ -3,6 +3,7 @@
 import { useState, useEffect, useCallback } from 'react'
 import { Save, Loader2, Eye, EyeOff, Plus } from 'lucide-react'
 import { Button, Card, CardHeader, CardTitle, CardContent, Spinner } from '@/components/ui'
+import { treatmentsCardChoices } from '@/lib/giftshop/mindbodyProducts'
 import { AdminTable, CardField, type AdminColumn } from '@/components/admin/AdminTable'
 
 interface ShopSettings {
@@ -12,6 +13,10 @@ interface ShopSettings {
   serial_config_id: string | null
   whatsapp_delivery_enabled: boolean
   notify_email: string | null
+  /** Present only once the treatment gift cards migration has run. */
+  treatments_mindbody_giftcard_id?: number | null
+  /** Present only once the pick-up migration has run. */
+  pickup_enabled?: boolean
 }
 
 interface CatalogItem {
@@ -101,7 +106,12 @@ export default function AdminGcShopPage() {
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ settings }),
       })
-      setStatus(res.ok ? 'Guardado' : 'Error al guardar')
+      if (res.ok) {
+        setStatus('Guardado')
+      } else {
+        const body = await res.json().catch(() => null)
+        setStatus(typeof body?.error === 'string' ? body.error : 'Error al guardar')
+      }
     } finally {
       setIsSaving(false)
     }
@@ -387,6 +397,22 @@ export default function AdminGcShopPage() {
             />
             Entrega por WhatsApp activa (requiere plantilla WATI aprobada)
           </label>
+          {'pickup_enabled' in settings && (
+            <label className="flex items-center gap-3 text-sm">
+              <input
+                type="checkbox"
+                checked={!!settings.pickup_enabled}
+                onChange={(e) => setSettings({ ...settings, pickup_enabled: e.target.checked })}
+              />
+              <span>
+                Recoger en el spa activo
+                <span className="block text-xs text-warm-gray-500">
+                  Quien compra puede elegir recoger una tarjeta física en cualquiera de las ubicaciones activas
+                  (menos la serie de la tienda). El correo que avisa a cada spa se pone en Gift Cards → Configuración.
+                </span>
+              </span>
+            </label>
+          )}
           <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
             <div>
               <label className="label">Campaña de temporada</label>
@@ -449,6 +475,33 @@ export default function AdminGcShopPage() {
                 onChange={(e) => setSettings({ ...settings, notify_email: e.target.value })}
               />
             </div>
+            {'treatments_mindbody_giftcard_id' in settings && (
+              <div>
+                <label className="label" htmlFor="treatments-mb-card">Tarjeta de Mindbody para gift cards de tratamientos</label>
+                <select
+                  id="treatments-mb-card"
+                  className={inputCls}
+                  value={settings.treatments_mindbody_giftcard_id ?? ''}
+                  onChange={(e) =>
+                    setSettings({
+                      ...settings,
+                      treatments_mindbody_giftcard_id: e.target.value === '' ? null : Number(e.target.value),
+                    })
+                  }
+                >
+                  <option value="">No vender gift cards de tratamientos</option>
+                  {treatmentsCardChoices(mbProducts, settings.treatments_mindbody_giftcard_id).map((p) => (
+                    <option key={p.id} value={p.id}>{p.name}</option>
+                  ))}
+                </select>
+                {mbProducts === null && (
+                  <p className="text-xs text-red-600 mt-1">No se pudo cargar la lista de tarjetas de Mindbody.</p>
+                )}
+                <p className="text-xs text-warm-gray-500 mt-1">
+                  Es la tarjeta sin valor fijo que recepción usa para esta venta. Mientras esté vacío, &quot;Regala tratamientos&quot; no aparece en la tienda.
+                </p>
+              </div>
+            )}
           </div>
           <div className="flex items-center gap-3">
             <Button onClick={saveSettings} disabled={isSaving}>

@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { createClient, SupabaseClient } from '@supabase/supabase-js'
 import { requireAdmin } from '@/lib/auth/require-admin'
+import { panamaToday } from '@/lib/giftshop/treatmentOptions'
 
 // Lazy-initialized Supabase client to avoid build-time errors
 let supabaseAdmin: SupabaseClient | null = null
@@ -42,7 +43,8 @@ export async function GET(request: NextRequest) {
     }
 
     // Auto-deactivate expired promotions
-    const today = new Date().toISOString().split('T')[0]
+    // Panama's date, not UTC's: a promotion lasts until the end of its last day there.
+    const today = panamaToday()
     await supabase
       .from('promotions')
       .update({ is_active: false, updated_at: new Date().toISOString() })

@@ -15,6 +15,15 @@ import { SITE_URL } from '@/lib/nav'
 export const maxDuration = 300
 
 /**
+ * How many day-old unpaid orders one run closes, oldest first. They are named
+ * by id in the request that asks which of them reached Tilopay and in the one
+ * that closes them, and a request only takes so many: a pile too large for
+ * one would fail that read on every run, and nothing would ever be closed.
+ * Whatever is left is closed by the next runs.
+ */
+const EXPIRE_PER_RUN = 100
+
+/**
  * GET /api/cron/orders — every 10 min. Finishes what the callback started
  * whenever a step died mid-flight, and expires abandoned drafts.
  *
@@ -94,11 +103,27 @@ export async function GET(request: NextRequest) {
   }
 
   // Expire abandoned checkouts (never paid).
-  const { data: toExpire } = await supabase
+  const { data: toExpire, error: toExpireError } = await supabase
     .from('orders')
     .select('id, order_number')
     .in('status', ['draft', 'totals_verified'])
     .lt('created_at', dayAgo)
+    .order('created_at')
+    .limit(EXPIRE_PER_RUN)
+  // A list that was not answered is not "no order to look at": the update
+  // below would then close every day-old order with no last look at Tilopay.
+  // Nothing is expired on this run, and the next one reads the list again.
+  let lastLookMade = !toExpireError
+  if (toExpireError) {
+    console.error(
+      'cron orders: nothing was expired on this run, the orders to expire could not be read:',
+      toExpireError.message
+    )
+  }
+  // An order whose own last look stopped before it learned anything (the
+  // order could not be read) is not closed on this run either: it stays as it
+  // is, and the next run looks again.
+  const notLookedAt = new Set<string>()
   if (toExpire && toExpire.length > 0) {
     // Last look before an unpaid order is closed for good. Only orders that
     // reached Tilopay (a processPayment failure marks its row 'failed'). One
@@ -112,6 +137,14 @@ export async function GET(request: NextRequest) {
       for (const o of toExpire) {
         const id = o.id as string
         if (!open.includes(id)) continue
+        if (lastLook.threw.includes(id)) {
+          notLookedAt.add(id)
+          console.error(
+            'cron orders: not expired on this run, its last payment check could not be made (the next run looks again):',
+            o.order_number
+          )
+          continue
+        }
         const result = lastLook.outcomes[id]?.result
         if (result === 'review' || result === 'unknown' || result === undefined) {
           console.error(
@@ -124,16 +157,26 @@ export async function GET(request: NextRequest) {
         }
       }
     } catch (e) {
-      console.error('cron orders: last payment check before expiry failed', e)
+      // Which of the orders reached Tilopay could not be read: none of them
+      // has had its last look, so none is closed. The next run asks again.
+      lastLookMade = false
+      console.error('cron orders: nothing was expired on this run, the last payment check before expiry failed', e)
     }
   }
-  const { data: expired } = await supabase
-    .from('orders')
-    .update({ status: 'expired', updated_at: new Date().toISOString() })
-    .in('status', ['draft', 'totals_verified'])
-    .lt('created_at', dayAgo)
-    .select('id')
-  results.expired = expired?.length ?? 0
+  // By id: the orders listed above and no other, each after its last look.
+  // Still guarded by status, so one that was just finished is not closed.
+  const expiring = lastLookMade
+    ? (toExpire ?? []).map(o => o.id as string).filter(id => !notLookedAt.has(id))
+    : []
+  if (expiring.length > 0) {
+    const { data: expired } = await supabase
+      .from('orders')
+      .update({ status: 'expired', updated_at: new Date().toISOString() })
+      .in('id', expiring)
+      .in('status', ['draft', 'totals_verified'])
+      .select('id')
+    results.expired = expired?.length ?? 0
+  }
 
   // Alarm: anything sitting authorized >1h means capture never ran.
   const hourAgo = new Date(Date.now() - 60 * 60 * 1000).toISOString()

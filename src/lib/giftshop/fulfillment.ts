@@ -1,12 +1,13 @@
 import crypto from 'crypto'
-import { giftshopAdminClient, getShopSettings } from './data'
+import { giftshopAdminClient, getShopSettings, requireShopSettings } from './data'
 import { sendEmail, isEmailConfigured } from '@/lib/email/resend'
-import { recipientGiftEmail } from '@/lib/email/templates/giftcard'
+import { esc, recipientGiftEmail } from '@/lib/email/templates/giftcard'
 import { orderReceiptEmail } from '@/lib/email/templates/orderReceipt'
-import { buildSingleCardReceiptData } from '@/lib/orders/orderReceipt'
+import { buildSingleCardReceiptData, pickupNotices, sendPickupNotices, staffPickupLabel } from '@/lib/orders/orderReceipt'
+import { pickupSpas } from '@/lib/giftshop/pickupBranches'
 import { isBagChildOrderNumber } from '@/lib/orders/giftCardItems'
 import { deliveryPlan } from '@/lib/giftshop/deliveryPlan'
-import { expiryDate } from '@/lib/giftshop/validity'
+import { expiryDate, validityMonthLabel } from '@/lib/giftshop/validity'
 import { usdWhole } from '@/lib/money'
 import { recipientPosition } from '@/lib/giftshop/recipientPosition'
 import {
@@ -17,6 +18,7 @@ import {
   type CustomPaymentMethod,
 } from '@/lib/booking/mindbody'
 import { stepTimer, type StepTimer } from '@/lib/timing'
+import { readTreatmentsCardId } from '@/lib/giftshop/treatmentOptions'
 import { sendTemplateMessage, isWatiConfigured } from '@/lib/booking/wati'
 import { SITE_URL } from '@/lib/nav'
 
@@ -193,16 +195,25 @@ export async function resolvePaymentInfo(
   }
 }
 
+export interface FulfillOptions {
+  /**
+   * Post a Mindbody sale that failed once more. Asked for by the cron's retry
+   * pass and by "retry" in the admin list; every other run leaves a failed sale
+   * as it is. The caller does not mark the order first: see registerInMindbody.
+   */
+  retryFailedSale?: boolean
+}
+
 /**
  * `lookups` is shared by the cards of one purchase (see PurchaseLookups); a
  * card issued by itself (the standalone shop, a cron retry) brings its own.
  */
 export async function fulfillOrder(
   orderId: string,
-  lookups: PurchaseLookups = purchaseLookups()
+  lookups: PurchaseLookups = purchaseLookups(),
+  opts: FulfillOptions = {}
 ): Promise<void> {
   const supabase = giftshopAdminClient()
-  const settings = await getShopSettings()
   // Where this card's time goes, logged once it is issued.
   const timer = stepTimer()
 
@@ -214,16 +225,78 @@ export async function fulfillOrder(
   if (error || !order) throw new Error(`Order not found: ${orderId}`)
   if (order.status !== 'paid' && order.status !== 'fulfilled') return
 
-  // A gift card bought alongside a booking registers at the spa delivering the
-  // service (carried on the order); a gift-card-only sale has no location the
-  // customer picked, so it falls back to the shop's configured branch.
-  const locationId: number =
-    order.mindbody_location_id ?? settings.default_mindbody_location_id
-
   let giftCardId: string | null = order.gift_card_id
 
   // --- Step 1: mint serial + gift_cards row (skip if already done) ---------
   if (!giftCardId) giftCardId = await timer.step('card', async () => {
+    // An online order's card is saved under the order's own id. The card is
+    // made first and noted on the order second, and that second write can be
+    // lost (or the run killed before it). The card is then still this order's:
+    // the next run finds it here by its id and notes it, instead of making the
+    // order a second card with a new serial and selling that one too. Nothing
+    // has been sold or sent for a card found this way, because a run that could
+    // not note its card stops before both (recordCardOnOrder).
+    const cardId = orderId
+    const recordCardOnOrder = async (serial: string) => {
+      const { error: recordError } = await supabase
+        .from('gc_orders')
+        .update({ gift_card_id: cardId })
+        .eq('id', orderId)
+      if (!recordError) return
+      const problem =
+        `gift card ${serial} (${cardId}) could not be recorded on order ${order.order_number}: ${recordError.message}`
+      console.error(`${problem}. Nothing was sold or sent for it; the next run records this same card.`)
+      throw new Error(problem)
+    }
+    const { data: made, error: madeError } = await supabase
+      .from('gift_cards')
+      .select('serial')
+      .eq('id', cardId)
+      .maybeSingle()
+    // Not knowing is not "there is none": a second card cannot be taken back.
+    if (madeError) {
+      throw new Error(`the card of order ${order.order_number} could not be looked for: ${madeError.message}`)
+    }
+    if (made) {
+      await recordCardOnOrder(made.serial as string)
+      return cardId
+    }
+
+    // The serial series and the branch come from the shop settings, and a card
+    // cannot be re-issued: when they cannot be read, nothing is issued (not on
+    // the defaults, which are the legacy series and branch 1). The order stays
+    // paid and the cron runs it again.
+    const settings = await requireShopSettings()
+    // A gift card bought alongside a booking registers at the spa delivering the
+    // service (carried on the order); a gift-card-only sale has no location the
+    // customer picked, so it falls back to the shop's configured branch.
+    const locationId: number =
+      order.mindbody_location_id ?? settings.default_mindbody_location_id
+
+    // Validity comes from the catalogue item when it sets one (Privilege cards
+    // differ by tier); otherwise one year. select('*') tolerates the column
+    // not existing yet (migration 20261202 pending).
+    //
+    // "Sets none" is an answer the catalogue gave (so is an item that is gone).
+    // A read the database did not answer is not: the card's expiry is written
+    // once, so a six-month card issued on it would carry a year for good. It is
+    // read before the serial is claimed, and nothing is issued without it: the
+    // order stays paid and the cron runs it again.
+    let validityMonths: unknown = null
+    if (order.catalog_item_id) {
+      const { data: catItem, error: catError } = await supabase
+        .from('gc_catalog_items')
+        .select('*')
+        .eq('id', order.catalog_item_id)
+        .maybeSingle()
+      if (catError) {
+        throw new Error(
+          `the catalogue item of order ${order.order_number} could not be read for its card's validity: ${catError.message}`
+        )
+      }
+      validityMonths = (catItem as { validity_months?: number | null } | null)?.validity_months ?? null
+    }
+
     // Mint from the admin-managed sequence when one is configured (so the
     // online channel has its own prefix and counter, visible in
     // /admin/giftcards/config); otherwise fall back to the legacy MW- series.
@@ -240,21 +313,27 @@ export async function fulfillOrder(
       throw new Error(`Serial mint failed: ${serialError?.message}`)
     }
     const isExperience = order.item_kind === 'experience'
-    // Validity comes from the catalogue item when it sets one (Privilege cards
-    // differ by tier); otherwise one year. select('*') tolerates the column
-    // not existing yet (migration 20261202 pending).
-    let validityMonths: unknown = null
-    if (order.catalog_item_id) {
-      const { data: catItem } = await supabase
-        .from('gc_catalog_items')
-        .select('*')
-        .eq('id', order.catalog_item_id)
+    // A treatment card is worth what was paid, kept with its tax like an
+    // experience; it shows its treatments and never a dollar figure.
+    const isTreatments = order.item_kind === 'treatments'
+    const keepsTax = isExperience || isTreatments
+    // gift_cards.promotion_id points at promotions (a foreign key), so a
+    // promotion deleted after payment would refuse the insert on every retry:
+    // a paid card must not wait on it. Linked only while the promotion is still
+    // there (a failed look-up counts as gone); its name is the snapshot and stays.
+    let promotionId: string | null = null
+    if (isTreatments && order.promotion_id) {
+      const { data: promotion, error: promotionError } = await supabase
+        .from('promotions')
+        .select('id')
+        .eq('id', order.promotion_id)
         .maybeSingle()
-      validityMonths = (catItem as { validity_months?: number | null } | null)?.validity_months ?? null
+      if (!promotionError && promotion) promotionId = order.promotion_id
     }
     const { data: card, error: cardError } = await supabase
       .from('gift_cards')
       .insert({
+        id: cardId,
         serial: serialData as string,
         format: 'gift_card',
         channel: 'online',
@@ -265,41 +344,72 @@ export async function fulfillOrder(
         recipient_email: order.recipient_email,
         // Issued at face value; a discounted order was charged less (total_cents).
         amount_cents: order.face_value_cents ?? order.total_cents,
-        base_amount_cents: isExperience ? order.base_amount_cents : null,
-        tax_cents: isExperience ? order.itbms_cents : null,
-        gift_treatment_names: isExperience && order.item_name ? [order.item_name] : null,
+        base_amount_cents: keepsTax ? order.base_amount_cents : null,
+        tax_cents: keepsTax ? order.itbms_cents : null,
+        gift_treatment_names: isTreatments
+          ? order.treatment_names
+          : isExperience && order.item_name ? [order.item_name] : null,
         message: order.gift_message,
         view_token: viewToken(),
         expires_at: expiryDate(new Date(), validityMonths).toISOString(),
-        print_amount: true,
+        print_amount: !isTreatments,
         print_message: !!order.gift_message,
         print_recipient: true,
-        print_treatments: isExperience,
+        print_treatments: keepsTax,
         gift_card_serial_config_id: settings.serial_config_id ?? null,
         mindbody_location_id: locationId,
+        // Only a treatment card can hold a promotion; other cards insert what they always did.
+        ...(promotionId ? { promotion_id: promotionId } : {}),
+        ...(isTreatments && order.promotion_name ? { promotion_name: order.promotion_name } : {}),
       })
       .select('id')
       .single()
     if (cardError || !card) throw new Error(`Card insert failed: ${cardError?.message}`)
-    await supabase.from('gc_orders').update({ gift_card_id: card.id }).eq('id', orderId)
-    return card.id as string
+    await recordCardOnOrder(serialData as string)
+    return cardId
   })
 
   // --- Step 2: Mindbody registration (async, retryable, never blocks) ------
-  if (order.mindbody_status === 'pending') {
-    await registerInMindbody(orderId, giftCardId!, lookups, timer)
-  }
+  // A waiting sale is posted by the run that finishes the order, and by no
+  // other. On a finished order "waiting" no longer means "not posted yet": a
+  // run began the sale and never wrote how it ended (it was killed, or the
+  // write was lost), or another run took a failed sale a moment ago and is
+  // posting it now. Mindbody may have the sale either way, so no run posts it,
+  // whoever starts it: the cron reports the order until staff settle it
+  // (pass (h)).
+  const saleIsDue =
+    (order.mindbody_status === 'pending' && order.status === 'paid') ||
+    (order.mindbody_status === 'failed' && opts.retryFailedSale === true)
+  // False only when Mindbody took the sale in this run and that could not be
+  // written on the order (see registerInMindbody and step 4).
+  const saleOnRecord = saleIsDue ? await registerInMindbody(order, giftCardId!, lookups, timer) : true
 
-  // --- Step 3: bonus card (skip if already issued) --------------------------
-  if (!order.bonus_card_id) {
-    await maybeIssueBonusCard(orderId, order)
-  }
-
-  // --- Step 4: delivery -----------------------------------------------------
+  // --- Step 3: bonus card (skip if already issued), step 4: delivery --------
   // The buyer's receipt always goes now; only the gift itself waits for
   // scheduled_send_at (the cron sends it when due).
   const scheduled = !!order.scheduled_send_at && new Date(order.scheduled_send_at) > new Date()
-  await timer.step('emails', () => deliverOrder(orderId, { receiptOnly: scheduled }))
+  // A bonus card that could not be settled, or a delivery that could not read
+  // what it needs, throws, and the run ends here: a paid order stays paid, the
+  // cron runs it again, and the stamps make each email go once. Finishing it
+  // instead would leave it with no bonus, or with nothing sent, and no pass of
+  // the cron to make up for either. The bonus is settled before the first
+  // email because the receipt is what tells the buyer about it.
+  //
+  // One order must not stay paid, though: the one whose sale Mindbody took in
+  // this run and the run could not record. It still says the sale is waiting,
+  // and the run of a paid order posts a waiting sale, so the cron would sell
+  // the same card a second time. That order is finished whatever its delivery
+  // did: nothing posts the sale of a finished order, and the cron reports it
+  // until staff settle it (pass (h)). Its emails have not gone, and the throw
+  // after the write says so to whoever started this run.
+  let deliveryFailure: unknown = null
+  try {
+    if (!order.bonus_card_id) await maybeIssueBonusCard(orderId, order)
+    await timer.step('emails', () => deliverOrder(orderId, { receiptOnly: scheduled }))
+  } catch (e) {
+    if (saleOnRecord) throw e
+    deliveryFailure = e
+  }
 
   await supabase
     .from('gc_orders')
@@ -310,43 +420,148 @@ export async function fulfillOrder(
     })
     .eq('id', orderId)
 
+  if (deliveryFailure) {
+    const why = deliveryFailure instanceof Error ? deliveryFailure.message : String(deliveryFailure)
+    throw new Error(
+      `gift card ${order.order_number}: its Mindbody sale is not on the order, and its emails were not sent (${why})`
+    )
+  }
+
   console.log(`gift card ${order.order_number} issued in ${timer.elapsed()}: ${timer.summary()}`)
 }
 
+/** What the Mindbody sale reads of a gc_orders row. */
+interface OrderToSell {
+  id: string
+  order_number: string
+  catalog_item_id: string | null
+  /** 'treatments' is sold as the open-value card the shop settings name, not as a catalogue item. */
+  item_kind: string | null
+  item_name: string | null
+  total_cents: number
+  buyer_email: string
+  buyer_name: string | null
+  buyer_phone: string | null
+  recipient_name: string
+  recipient_email: string | null
+  gift_message: string | null
+  tilopay_method: string | null
+  mindbody_location_id: number | null
+  mindbody_status: string
+  mindbody_attempts: number | null
+}
+
+/**
+ * `order` is the row fulfillOrder read. It is not read a second time here: a
+ * second read that failed used to end this step without a word, and the order
+ * went on to "fulfilled" still waiting for a sale that nothing would post.
+ *
+ * Waiting ('pending') on a finished order therefore means one thing: a run
+ * began this sale and its outcome was never written (the run was killed, or the
+ * write failed). Mindbody may or may not have that sale, so nothing retries it:
+ * the cron reports it instead (pass (h)), and fulfillOrder does not come here
+ * for it, whoever started the run (see saleIsDue).
+ *
+ * Answers `false` in one case: Mindbody took the sale, and that could not be
+ * written on the order. The order still says 'pending' then, so the caller must
+ * not leave it paid: the next run of a paid order would post the sale again.
+ * (A sale that failed is different: trying it again is what the cron does.)
+ */
 async function registerInMindbody(
-  orderId: string,
+  order: OrderToSell,
   giftCardId: string,
   lookups: PurchaseLookups,
   timer: StepTimer
-) {
+): Promise<boolean> {
   const supabase = giftshopAdminClient()
-  const settings = await getShopSettings()
+  const orderId = order.id
 
-  const { data: order } = await supabase.from('gc_orders').select('*').eq('id', orderId).single()
-  if (!order) return
-
-  const locationId: number =
-    order.mindbody_location_id ?? settings.default_mindbody_location_id
-
-  // Catalog item must be mapped to a Mindbody GC product; otherwise the card
-  // stays app-native and front desk sells our serial at first redemption.
-  const { data: item } = order.catalog_item_id
-    ? await supabase
-        .from('gc_catalog_items')
-        .select('mindbody_giftcard_id, mindbody_layout_id')
-        .eq('id', order.catalog_item_id)
-        .single()
-    : { data: null }
-
-  if (!item?.mindbody_giftcard_id) {
-    await supabase
+  // A failed sale is taken by the run that posts it again: failed → pending,
+  // and only while it is still failed. This is the last thing before the sale,
+  // not something the caller does before the run: a run that cannot read the
+  // order leaves it failed, where the next cron run finds it again. The
+  // condition also makes two runs at once post one sale (the cron and "retry"
+  // in the admin list, or "retry" on a list that still shows a sale the cron
+  // has posted since).
+  if (order.mindbody_status === 'failed') {
+    const { data: taken, error: takeError } = await supabase
       .from('gc_orders')
-      .update({ mindbody_status: 'skipped', mindbody_error: 'No Mindbody GC product mapped' })
+      .update({ mindbody_status: 'pending' })
       .eq('id', orderId)
-    return
+      .eq('mindbody_status', 'failed')
+      .select('id')
+    if (takeError) {
+      console.error(`gift card sale of ${order.order_number} not retried: the order could not be taken:`, takeError.message)
+    }
+    if (takeError || !taken?.length) return true
+  }
+
+  // A treatment card is sold as the open-value card the shop settings name,
+  // with no layout, read fresh (checkout read it fresh to sell the card). It
+  // was paid for, so without a card it must not end quietly: it is recorded
+  // as a failed sale, which the cron retries and staff can retry, once the
+  // owner fills the setting in.
+  let item: { mindbody_giftcard_id: number | string | null; mindbody_layout_id: number | string | null } | null
+  if (order.item_kind === 'treatments') {
+    const treatmentsCard = await readTreatmentsCardId(supabase)
+    if (!treatmentsCard.ok || treatmentsCard.cardId === null) {
+      const msg = treatmentsCard.ok
+        ? 'No hay tarjeta de Mindbody elegida para gift cards de tratamientos'
+        : `No se pudo leer la tarjeta de Mindbody elegida para gift cards de tratamientos: ${treatmentsCard.error}`
+      await supabase
+        .from('gc_orders')
+        .update({
+          mindbody_status: 'failed',
+          mindbody_error: msg.slice(0, 500),
+          mindbody_attempts: (order.mindbody_attempts ?? 0) + 1,
+        })
+        .eq('id', orderId)
+      return true
+    }
+    item = { mindbody_giftcard_id: treatmentsCard.cardId, mindbody_layout_id: null }
+  } else {
+    // Catalog item must be mapped to a Mindbody GC product; otherwise the card
+    // stays app-native and front desk sells our serial at first redemption.
+    // "Not mapped" is an answer the catalogue gave (the item has no product,
+    // or is gone). A read the database did not answer is not that answer:
+    // 'skipped' is for good, so it is recorded as a failed sale, like the
+    // treatment card's setting above, and the cron retries it.
+    const { data: catalogItem, error: catalogError } = order.catalog_item_id
+      ? await supabase
+          .from('gc_catalog_items')
+          .select('mindbody_giftcard_id, mindbody_layout_id')
+          .eq('id', order.catalog_item_id)
+          .maybeSingle()
+      : { data: null, error: null }
+    if (catalogError) {
+      await supabase
+        .from('gc_orders')
+        .update({
+          mindbody_status: 'failed',
+          mindbody_error: `catalogue item could not be read: ${catalogError.message}`.slice(0, 500),
+          mindbody_attempts: (order.mindbody_attempts ?? 0) + 1,
+        })
+        .eq('id', orderId)
+      return true
+    }
+    item = catalogItem
+
+    if (!item?.mindbody_giftcard_id) {
+      await supabase
+        .from('gc_orders')
+        .update({ mindbody_status: 'skipped', mindbody_error: 'No Mindbody GC product mapped' })
+        .eq('id', orderId)
+      return true
+    }
   }
 
   try {
+    // An order that names no branch is sold at the shop's. When the settings
+    // cannot be read there is no sale (not one at branch 1): the throw lands in
+    // the catch below like any other failed attempt, and the cron retries it.
+    const locationId: number =
+      order.mindbody_location_id ?? (await requireShopSettings()).default_mindbody_location_id
+
     // Find-or-create the buyer as a Mindbody client: once per purchase.
     const clientId = await timer.step('client lookup', () =>
       lookups.buyerClientId({ email: order.buyer_email, name: order.buyer_name, phone: order.buyer_phone })
@@ -362,12 +577,20 @@ async function registerInMindbody(
     // (verified in sandbox), so the number printed on the card, the one the
     // front desk scans, and the one we track are all the same — instead of the
     // customer holding MO000002 while Mindbody knows it as 756806372052.
-    const { data: cardRow } = await supabase
+    const { data: cardRow, error: cardError } = await supabase
       .from('gift_cards')
       .select('serial, amount_cents')
       .eq('id', giftCardId)
       .single()
+    // Without the card there is no serial to post the sale under: Mindbody
+    // would give the card a number of its own, and the order would say it was
+    // sold. A read that was not answered is a failed attempt like any other
+    // (the catch below), posted by the cron's retry once the card can be read.
+    if (cardError || !cardRow) {
+      throw new Error(`the card could not be read for its sale: ${cardError?.message ?? 'no row'}`)
+    }
 
+    const isTreatmentCard = order.item_kind === 'treatments'
     const result = await timer.step('Mindbody sale', () => purchaseGiftCard({
       test: process.env.GIFTCARD_TEST_MODE === '1',
       locationId,
@@ -376,8 +599,11 @@ async function registerInMindbody(
       barcodeId: cardRow?.serial || undefined,
       purchaserClientId: clientId,
       recipientName: order.recipient_name,
-      recipientEmail: order.recipient_email || undefined,
-      giftMessage: order.gift_message || undefined,
+      // A treatment card carries neither to Mindbody: whatever Mindbody might
+      // send the recipient could show the card's value, and the site sends its
+      // own gift email, which shows none.
+      recipientEmail: isTreatmentCard ? undefined : order.recipient_email || undefined,
+      giftMessage: isTreatmentCard ? undefined : order.gift_message || undefined,
       title: order.item_name || undefined,
       paymentInfo,
     }))
@@ -395,10 +621,15 @@ async function registerInMindbody(
         .update({ mindbody_barcode_id: result.BarcodeId })
         .eq('id', giftCardId)
     }
-    // Mindbody issues the card at ITS product's value, whatever we charged. If
-    // that is not the value our card shows, the buyer holds a card that says one
-    // amount and redeems for another: flag it loudly. (The admin picker prevents
-    // it by taking value and price from Mindbody.)
+    // Mindbody decides what the card is worth. If that is not the value our card
+    // shows, the buyer holds a card that says one amount and redeems for
+    // another: flag it loudly. Two things keep them equal: the admin picker
+    // takes value and price from Mindbody's product, and the sale is always for
+    // the product's full price, because Mindbody sets the value from the amount
+    // paid. The open-value card a treatment card is sold as does so by design
+    // (spec 7.1), and a fixed $50 card posted for $45 came back worth $45 (test
+    // order MO-000405, 2026-12-05), which is why no discount code applies to a
+    // gift card (takesNoDiscountCode in lib/orders/promo.ts).
     let valueNote: string | null = null
     if (typeof result?.Value === 'number' && typeof cardRow?.amount_cents === 'number') {
       const mindbodyCents = Math.round(result.Value * 100)
@@ -409,7 +640,7 @@ async function registerInMindbody(
         console.error(`ALARM: gift card value mismatch on ${order.order_number}: ${valueNote}`)
       }
     }
-    await supabase
+    const { error: recordError } = await supabase
       .from('gc_orders')
       .update({
         mindbody_status: 'registered',
@@ -418,6 +649,14 @@ async function registerInMindbody(
         mindbody_error: valueNote,
       })
       .eq('id', orderId)
+    if (recordError) {
+      console.error(
+        `ALERT: gift card sale of ${order.order_number} was posted in Mindbody and could not be recorded on the order:`,
+        recordError.message
+      )
+      return false
+    }
+    return true
   } catch (e) {
     const msg = e instanceof Error ? e.message : 'Mindbody registration failed'
     await supabase
@@ -428,29 +667,85 @@ async function registerInMindbody(
         mindbody_attempts: (order.mindbody_attempts ?? 0) + 1,
       })
       .eq('id', orderId)
+    return true
   }
 }
 
+/**
+ * Settles the order's bonus card before the emails: the one a run already
+ * issued for it, a new one when a rule grants it, or none.
+ *
+ * The buyer learns of the bonus card from the receipt, which goes once, in the
+ * step right after this one. So "none" has to be an answer the database gave
+ * (no rule applies). A read or a write it did not answer throws instead: the
+ * order is not finished with no bonus (nothing looks at a finished order's
+ * bonus again), and the run that does settle it still has the receipt to send.
+ */
 async function maybeIssueBonusCard(
   orderId: string,
-  order: { total_cents: number; buyer_name: string | null; buyer_email: string; buyer_phone: string | null }
+  order: {
+    order_number: string
+    total_cents: number
+    buyer_name: string | null
+    buyer_email: string
+    buyer_phone: string | null
+  }
 ) {
   const supabase = giftshopAdminClient()
+  const recordOnOrder = async (bonusCardId: string) => {
+    const { error: recordError } = await supabase
+      .from('gc_orders')
+      .update({ bonus_card_id: bonusCardId })
+      .eq('id', orderId)
+    if (recordError) {
+      throw new Error(
+        `bonus card ${bonusCardId} could not be recorded on order ${order.order_number}: ${recordError.message}`
+      )
+    }
+  }
+
+  // The bonus card is made first and noted on the order second, and that second
+  // write can be lost (or the run killed before it). The card names its order,
+  // so the next run finds it here and notes it, whatever the rules say by then,
+  // instead of issuing the buyer a second one. Not knowing is not "there is
+  // none": a look that was not answered issues nothing.
+  const { data: issued, error: issuedError } = await supabase
+    .from('bonus_cards')
+    .select('id')
+    .eq('source_order_id', orderId)
+    .eq('kind', 'promo')
+    .order('issued_at', { ascending: true })
+    .limit(1)
+    .maybeSingle()
+  if (issuedError) {
+    throw new Error(`the bonus card of order ${order.order_number} could not be looked for: ${issuedError.message}`)
+  }
+  if (issued) {
+    await recordOnOrder(issued.id as string)
+    return
+  }
+
   const now = new Date().toISOString()
-  const { data: rules } = await supabase
+  const { data: rules, error: rulesError } = await supabase
     .from('bonus_rules')
     .select('*')
     .eq('is_active', true)
     .lte('min_total_cents', order.total_cents)
     .order('bonus_cents', { ascending: false })
     .limit(5)
+  if (rulesError) {
+    throw new Error(`the bonus rules could not be read for order ${order.order_number}: ${rulesError.message}`)
+  }
 
   const rule = (rules || []).find(
     (r) => (!r.starts_at || r.starts_at <= now) && (!r.ends_at || r.ends_at >= now)
   )
-  if (!rule) return
+  // A rule that grants nothing is no bonus: the table refuses a card worth
+  // nothing, which would hold the order on every run.
+  if (!rule || !(rule.bonus_cents > 0)) return
 
   // Serial collision retry (random alphabet, unique constraint backs us up).
+  let refusal = 'no free serial in three tries'
   for (let attempt = 0; attempt < 3; attempt++) {
     const { data: bonus, error } = await supabase
       .from('bonus_cards')
@@ -470,11 +765,15 @@ async function maybeIssueBonusCard(
       .select('id')
       .single()
     if (!error && bonus) {
-      await supabase.from('gc_orders').update({ bonus_card_id: bonus.id }).eq('id', orderId)
+      await recordOnOrder(bonus.id as string)
       return
     }
-    if (error && !/duplicate|unique/i.test(error.message)) return
+    if (!error || !/duplicate|unique/i.test(error.message)) {
+      refusal = error?.message ?? 'no row'
+      break
+    }
   }
+  throw new Error(`the bonus card of order ${order.order_number} could not be issued: ${refusal}`)
 }
 
 /**
@@ -493,17 +792,35 @@ export async function deliverOrder(
   opts: { receiptOnly?: boolean; forceReceipt?: boolean } = {}
 ): Promise<void> {
   const supabase = giftshopAdminClient()
-  const settings = await getShopSettings()
 
-  const { data: order } = await supabase.from('gc_orders').select('*').eq('id', orderId).single()
-  if (!order || !order.gift_card_id) return
+  // "Nothing to send" is an answer: the order has no card yet. A read the
+  // database did not answer is not that answer. Returning on it told the caller
+  // the delivery was done, and a first run then finished its order with no gift
+  // email and no receipt, which no pass of the cron sends later for an order
+  // that is not scheduled. It throws instead, before the first email: the cron
+  // keeps the order on its list (a first run leaves it paid, see fulfillOrder)
+  // and the stamps make the pass that does read it send each email once.
+  const { data: order, error: orderError } = await supabase
+    .from('gc_orders')
+    .select('*')
+    .eq('id', orderId)
+    .single()
+  if (orderError || !order) {
+    throw new Error(`order ${orderId} could not be read for its emails: ${orderError?.message ?? 'no row'}`)
+  }
+  if (!order.gift_card_id) return
 
-  const { data: card } = await supabase
+  const { data: card, error: cardError } = await supabase
     .from('gift_cards')
     .select('serial, view_token, mindbody_barcode_id')
     .eq('id', order.gift_card_id)
     .single()
-  if (!card?.view_token) return
+  if (cardError || !card) {
+    throw new Error(
+      `the card of order ${order.order_number} could not be read for its emails: ${cardError?.message ?? 'no row'}`
+    )
+  }
+  if (!card.view_token) return
 
   const giftUrl = `${SITE_URL}/gift/${card.view_token}`
   const cardValueCents: number = order.face_value_cents ?? order.total_cents
@@ -515,6 +832,36 @@ export async function deliverOrder(
 
   const bagChild = isBagChildOrderNumber(order.order_number)
   const plan = deliveryPlan(order, { ...opts, orderLevelReceipt: bagChild })
+
+  // The staff notice goes out with the buyer's receipt, once, to an address kept
+  // in the shop settings. A pass that owes the receipt therefore sends nothing
+  // when they cannot be read (the throw is before the first email), and the
+  // next pass sends it all. A pass that owes no receipt only asks whether
+  // WhatsApp delivery is on: "off" is a safe answer there, the cron's WhatsApp
+  // pass sends that copy later.
+  const settings = plan.sendReceipt ? await requireShopSettings() : await getShopSettings()
+
+  // The receipt is where the buyer is told about the bonus card their purchase
+  // earned, and it goes once. A bonus card that cannot be read is not "no
+  // bonus": the pass stops here, before the first email like the reads above,
+  // and the pass that does read it sends a receipt that names the card.
+  let bonusLabel: string | null = null
+  if (plan.sendReceipt && isEmailConfigured() && order.bonus_card_id) {
+    const { data: bonus, error: bonusError } = await supabase
+      .from('bonus_cards')
+      .select('amount_cents, expires_at, serial')
+      .eq('id', order.bonus_card_id)
+      .single()
+    if (bonusError || !bonus) {
+      throw new Error(
+        `the bonus card of order ${order.order_number} could not be read for its receipt: ${bonusError?.message ?? 'no row'}`
+      )
+    }
+    bonusLabel =
+      order.locale === 'en'
+        ? `Your purchase earned a $${(bonus.amount_cents / 100).toFixed(0)} bonus card (${bonus.serial}), valid until ${validityMonthLabel(bonus.expires_at, 'en')}.`
+        : `Tu compra ganó una bonus card de $${(bonus.amount_cents / 100).toFixed(0)} (${bonus.serial}), válida hasta ${validityMonthLabel(bonus.expires_at)}.`
+  }
 
   if (plan.sendGift && isEmailConfigured()) {
     // Recipient email — ALWAYS when we have an address, even if the buyer
@@ -530,6 +877,8 @@ export async function deliverOrder(
         itemName,
         message: order.gift_message,
         giftUrl,
+        treatments: order.item_kind === 'treatments' ? order.treatment_names ?? null : null,
+        hideAmount: order.item_kind === 'treatments',
         // "1 de 2" when the same person gets several cards from this purchase.
         position: bagChild ? await recipientPosition(supabase, order.order_number) : null,
       })
@@ -549,23 +898,14 @@ export async function deliverOrder(
   }
 
   if (plan.sendReceipt && isEmailConfigured()) {
+    // A pick-up card's spa: its name for the receipt, its address for the spa
+    // notice. Read only for a pick-up card; a failed read never holds the
+    // receipt (it then says "el spa" and no spa notice goes).
+    const spas = await pickupSpas(supabase, [order.pickup_config_id])
+    const spa = order.pickup_config_id ? spas.get(order.pickup_config_id) : undefined
     // Buyer receipt — once, at purchase, also when the gift is scheduled.
-    let bonusLabel: string | null = null
-    if (order.bonus_card_id) {
-      const { data: bonus } = await supabase
-        .from('bonus_cards')
-        .select('amount_cents, expires_at, serial')
-        .eq('id', order.bonus_card_id)
-        .single()
-      if (bonus) {
-        bonusLabel =
-          order.locale === 'en'
-            ? `Your purchase earned a $${(bonus.amount_cents / 100).toFixed(0)} bonus card (${bonus.serial}), valid until ${new Date(bonus.expires_at).toLocaleDateString('en-US')}.`
-            : `Tu compra ganó una bonus card de $${(bonus.amount_cents / 100).toFixed(0)} (${bonus.serial}), válida hasta ${new Date(bonus.expires_at).toLocaleDateString('es-PA')}.`
-      }
-    }
     const receipt = orderReceiptEmail(
-      buildSingleCardReceiptData({ order, card, bonusLabel, siteUrl: SITE_URL, now: new Date() })
+      buildSingleCardReceiptData({ order, card, bonusLabel, spaName: spa?.name, siteUrl: SITE_URL, now: new Date() })
     )
     const sent = await sendEmail({ to: order.buyer_email, ...receipt, kind: 'purchase' })
     if (sent.ok) {
@@ -582,8 +922,16 @@ export async function deliverOrder(
         await sendEmail({
           to: settings.notify_email,
           subject: `Venta online: ${itemName} ${amountLabel} (${order.order_number})`,
-          html: `<p>Comprador: ${order.buyer_email}<br/>Destinatario: ${order.recipient_name}<br/>Serial: ${card.serial}<br/>Mindbody: ${order.mindbody_status}</p>`,
+          html: `<p>Comprador: ${esc(order.buyer_email)}<br/>Destinatario: ${esc(order.recipient_name)}<br/>Serial: ${card.serial}<br/>Mindbody: ${order.mindbody_status}${order.pickup_config_id ? `<br/>${esc(staffPickupLabel(spa?.name))}` : ''}</p>`,
         })
+      }
+      // The spa is told about a card to pick up there, when it has an address
+      // (not again for a copy of the receipt staff asked for).
+      if (!bagChild && !opts.forceReceipt) {
+        await sendPickupNotices(pickupNotices({
+          children: [order], cards: new Map([[order.gift_card_id, card]]), spas,
+          orderNumber: order.order_number, buyerName: order.buyer_name, buyerEmail: order.buyer_email,
+        }))
       }
     } else {
       console.error(`buyer receipt for ${order.order_number} was not accepted:`, sent.error)
@@ -593,8 +941,15 @@ export async function deliverOrder(
   // The gift is not due yet (scheduled): WhatsApp waits with it.
   if (opts.receiptOnly) return
 
+  // A treatment card never goes by WhatsApp: the template states the amount.
+  // Checkout refuses that choice, so reaching here would be a bug.
+  if (order.item_kind === 'treatments' && order.delivery_whatsapp && !order.whatsapp_sent_at) {
+    console.error(`ALARM: treatment gift card ${order.order_number} asks for WhatsApp delivery; not sent`)
+  }
+
   // WhatsApp delivery via approved template (opt-in + flag + template approved)
   if (
+    order.item_kind !== 'treatments' &&
     !order.whatsapp_sent_at &&
     order.delivery_whatsapp &&
     order.recipient_phone &&

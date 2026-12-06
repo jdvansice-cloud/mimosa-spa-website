@@ -12,6 +12,7 @@ import {
   LabelCard,
   formatLabelMoney,
 } from '@/components/admin/giftcards/labels'
+import type { CardAction } from '@/lib/giftcards/cardAccess'
 import { printGiftCardLabel, printTestLabel, savePrinter, QzError } from '@/lib/qz/qzPrint'
 
 interface GiftCard extends LabelCard {
@@ -30,16 +31,31 @@ interface GiftCard extends LabelCard {
 
 const PREVIEW_SCALE = 1 // 1 logical px per dot ≈ 2× physical size on screen
 
+type PrintKey = 'print_amount' | 'print_message' | 'print_recipient' | 'print_treatments'
+
+// What the label shows, switched by the pick-up spa's desk or a full admin
+// before printing a card to be picked up (shown when the GET's may.print_options).
+const PRINT_SWITCHES: ReadonlyArray<{ key: PrintKey; label: string }> = [
+  { key: 'print_amount', label: 'Imprimir el monto' },
+  { key: 'print_message', label: 'Imprimir el mensaje' },
+  { key: 'print_recipient', label: 'Imprimir el destinatario' },
+  { key: 'print_treatments', label: 'Imprimir los tratamientos incluidos' },
+]
+
 export default function GiftCardPrintPage() {
   const params = useParams<{ id: string }>()
   const id = params?.id
   const [card, setCard] = useState<GiftCard | null>(null)
   const [error, setError] = useState<string | null>(null)
+  const [may, setMay] = useState<Partial<Record<CardAction, boolean>>>({})
+  const [origin, setOrigin] = useState<string | null>(null)
   const [syncing, setSyncing] = useState(false)
   const [syncMessage, setSyncMessage] = useState<string | null>(null)
   const [printing, setPrinting] = useState(false)
   const [printMessage, setPrintMessage] = useState<string | null>(null)
   const [printerChoices, setPrinterChoices] = useState<string[] | null>(null)
+  const [savingOption, setSavingOption] = useState<PrintKey | null>(null)
+  const [optionMessage, setOptionMessage] = useState<string | null>(null)
 
   useEffect(() => {
     if (!id) return
@@ -49,6 +65,8 @@ export default function GiftCardPrintPage() {
         const data = await res.json()
         if (!res.ok) throw new Error(data?.error || 'No encontrada')
         setCard(data.data)
+        setMay(data.may ?? {})
+        setOrigin(data.origin ?? null)
       } catch (e) {
         setError(e instanceof Error ? e.message : 'No encontrada')
       }
@@ -67,13 +85,34 @@ export default function GiftCardPrintPage() {
         setSyncMessage(data.message || 'No encontrada en Mindbody todavía.')
       } else {
         setSyncMessage('Sincronizada con Mindbody.')
-        setCard(data.data)
+        setCard(prev => (prev ? { ...prev, ...data.data } : data.data))
       }
     } catch (e) {
       setSyncMessage(e instanceof Error ? e.message : 'Error al sincronizar')
     } finally {
       setSyncing(false)
       setTimeout(() => setSyncMessage(null), 4000)
+    }
+  }
+
+  // One switch at a time: the body holds only that print option.
+  const handlePrintOption = async (key: PrintKey, value: boolean) => {
+    if (!id || savingOption) return
+    setSavingOption(key)
+    setOptionMessage(null)
+    try {
+      const res = await fetch(`/api/admin/giftcards/issued/${id}`, {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ [key]: value }),
+      })
+      const data = await res.json().catch(() => null)
+      if (!res.ok) throw new Error(data?.error || 'No se pudo guardar.')
+      setCard(prev => (prev ? { ...prev, [key]: value } : prev))
+    } catch (e) {
+      setOptionMessage(e instanceof Error ? e.message : 'No se pudo guardar.')
+    } finally {
+      setSavingOption(null)
     }
   }
 
@@ -132,6 +171,15 @@ export default function GiftCardPrintPage() {
 
   return (
     <div>
+      {(origin || may.edit === false) && (
+        <div className="mb-4 no-print text-sm text-warm-gray">
+          {origin && <span>Origen: <span className="font-medium text-dark">{origin}</span></span>}
+          {may.edit === false && (
+            <span className="ml-3 text-amber-700">Tarjeta de otra sede: solo consulta</span>
+          )}
+        </div>
+      )}
+
       {/* Mindbody sync status */}
       <div className="mb-4 no-print">
         <div className="rounded-lg border border-beige-300 bg-white p-4 flex flex-wrap items-center gap-4">
@@ -180,7 +228,7 @@ export default function GiftCardPrintPage() {
           <Link href="/admin/giftcards/manual">
             <Button variant="outline" leftIcon={<BookOpen className="h-4 w-4" />}>Manual</Button>
           </Link>
-          {!card.sold_at && !card.redeemed_at && !card.voided_at && (
+          {may.edit !== false && !card.sold_at && !card.redeemed_at && !card.voided_at && (
             <Link href={`/admin/giftcards/issued/${card.id}/edit`}>
               <Button variant="outline" leftIcon={<Pencil className="h-4 w-4" />}>Editar</Button>
             </Link>
@@ -209,6 +257,29 @@ export default function GiftCardPrintPage() {
           </Button>
         </div>
       </div>
+
+      {/* What prints: the pick-up spa's desk (or a full admin) decides before printing. */}
+      {may.print_options && (
+        <div className="mb-4 no-print rounded-lg border border-beige-300 bg-white p-4">
+          <div className="text-xs uppercase tracking-widest text-warm-gray mb-2">Qué se imprime</div>
+          <div className="flex flex-wrap gap-x-6 gap-y-2">
+            {PRINT_SWITCHES.map(({ key, label }) => (
+              <label key={key} className="flex items-center gap-2 cursor-pointer min-h-[44px]">
+                <input
+                  type="checkbox"
+                  className="w-4 h-4 text-gold focus:ring-gold rounded"
+                  checked={!!card[key]}
+                  disabled={savingOption !== null}
+                  onChange={e => void handlePrintOption(key, e.target.checked)}
+                />
+                <span className="text-dark">{label}</span>
+                {savingOption === key && <Loader2 className="h-4 w-4 animate-spin text-gold" />}
+              </label>
+            ))}
+          </div>
+          {optionMessage && <div className="mt-2 text-sm text-red-600">{optionMessage}</div>}
+        </div>
+      )}
 
       {/* QZ print feedback */}
       {(printMessage || printerChoices) && (

@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useMemo, useState } from 'react'
 import Link from 'next/link'
+import { useTranslations } from 'next-intl'
 import { Calendar, Gift, Loader2, ShoppingBag, Tag, X } from 'lucide-react'
 import { bagDisplayTotals, useBagStore } from '@/lib/bag/store'
 import { bagGiftCardsToCheckout } from '@/lib/bag/checkoutPayload'
@@ -10,6 +11,8 @@ import { GIFT_SHOP_PATH } from '@/lib/nav'
 import { readBuyerDraft, writeBuyerDraft } from '@/lib/bag/buyerDraft'
 import { PhoneInput } from '@/components/shared/PhoneInput'
 import { usd as money, usdWhole } from '@/lib/money'
+import { formatTreatmentNames } from '@/lib/giftcards/treatments'
+import { codeBoxFor } from '@/lib/orders/promo'
 
 interface CheckoutConfig {
   enabled: boolean
@@ -33,6 +36,7 @@ interface AppliedGc {
  */
 export function CheckoutClient({ locale }: { locale: string }) {
   const en = locale === 'en'
+  const tShop = useTranslations('giftShop')
   const { session, giftCards, clearBag, clearSession } = useBagStore()
   const [mounted, setMounted] = useState(false)
   const [config, setConfig] = useState<CheckoutConfig | null>(null)
@@ -220,15 +224,15 @@ export function CheckoutClient({ locale }: { locale: string }) {
         itemType: 'gift_card' as const,
         unitPriceCents: g.amountCents,
         ...(g.faceValueCents ? { faceValueCents: g.faceValueCents } : {}),
+        ...(g.selection ? { treatments: true } : {}),
       })),
     ],
     [session, giftCards]
   )
 
-  // Privilege and seasonal cards are worth more than they cost and take no
-  // discount code. A bag holding nothing else has no use for the code field.
-  const codesCanApply =
-    hasServices || giftCards.some(g => !(g.faceValueCents && g.faceValueCents > g.amountCents))
+  // No discount code takes anything off a gift card (takesNoDiscountCode says
+  // why), so a bag holding nothing else has no use for the code box.
+  const codeBox = codeBoxFor({ services: session?.services.length ?? 0, giftCards: giftCards.length })
 
   const applyPromo = useCallback(async () => {
     const code = promoInput.trim()
@@ -544,7 +548,7 @@ export function CheckoutClient({ locale }: { locale: string }) {
           </section>
         )}
 
-        {(codesCanApply || promo) && (
+        {(codeBox.shown || promo) && (
         <section className="rounded-2xl bg-white p-6 shadow-card">
           {!promoOpen && !promo ? (
             <button
@@ -594,6 +598,9 @@ export function CheckoutClient({ locale }: { locale: string }) {
           )}
         </section>
         )}
+        {codeBox.giftCardNote && (
+          <p className="px-2 text-xs text-gray-500">{tShop('noCodeOnGiftCards')}</p>
+        )}
       </div>
 
       {/* Right: order summary + pay */}
@@ -624,8 +631,14 @@ export function CheckoutClient({ locale }: { locale: string }) {
                   // "Compra 1,000, recibe 1,350": the buyer sees what the card is worth before paying.
                   <span className="text-rose-700"> · {en ? 'get' : 'recibe'} {usdWhole(g.faceValueCents)}</span>
                 ) : null}
+                {g.treatmentNames?.length ? (
+                  <span className="block text-xs text-gray-500">{formatTreatmentNames(g.treatmentNames)}</span>
+                ) : null}
               </dt>
-              <dd className="shrink-0">{money(g.amountCents)}</dd>
+              <dd className="shrink-0 text-right">
+                {money(g.amountCents)}
+                {g.itbmsCents ? <span className="block text-xs text-gray-500">{tShop('itbmsIncluded')}</span> : null}
+              </dd>
             </div>
           ))}
           {discountCents > 0 && (

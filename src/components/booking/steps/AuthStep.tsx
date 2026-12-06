@@ -10,6 +10,7 @@ import { WhatsAppBookingLink } from '@/components/shared/WhatsAppBookingLink'
 import { PhoneInput } from '@/components/shared/PhoneInput'
 import type { MindbodyClient } from '@/types/booking'
 import { getClient } from '@/lib/supabase/client'
+import { channelsAfterRegistration } from '@/lib/portal/signInChannels'
 
 type AuthState =
   | 'credential'
@@ -336,24 +337,22 @@ function AuthStepContent() {
           return
         }
 
-        // Save profile and link (fire-and-forget)
-        Promise.all([
-          fetch('/api/portal/auth/save-profile', {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ clientId: selectedClient.clientId }),
-          }),
-          fetch('/api/portal/auth/link-account', {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({
-              credential: selectedClient.email,
-              credentialType: 'email',
-              clientId: selectedClient.clientId,
-              clientName: selectedClient.clientName,
-            }),
-          }),
-        ]).catch(err => console.error('Error saving profile/link:', err))
+        // Link the client, and wait for it: the profile read below is
+        // answered only for the client linked to this user. The server links
+        // it only if this email is the client's in Mindbody (one Mindbody
+        // read, so one request). A refusal ends here: without the link there
+        // is no client to book for.
+        const linkRes = await fetch('/api/portal/auth/link-account', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ clientId: selectedClient.clientId }),
+        })
+        if (!linkRes.ok) {
+          const linkBody = await linkRes.json().catch(() => null)
+          setAuthState('channel-choice')
+          setOtpChannel(null)
+          throw new Error(linkBody?.error || 'No pudimos vincular tu cuenta')
+        }
 
       } else {
         const response = await fetch('/api/portal/auth/verify-otp', {
@@ -362,9 +361,10 @@ function AuthStepContent() {
           body: JSON.stringify({
             phone: selectedClient.phone,
             otp_code: code,
-            email: selectedClient.email,
             clientId: selectedClient.clientId,
-            clientName: selectedClient.clientName,
+            // Second step of the claim: stay signed in with the email; this
+            // code only proves the phone.
+            keepSession: dualStage === 'whatsapp',
           }),
         })
         const data = await response.json()
@@ -485,8 +485,7 @@ function AuthStepContent() {
       const foundClient: SelectedClient = {
         clientId: data.client.Id,
         clientName: accountName || typedName,
-        email: data.client.Email || regEmail,
-        phone: data.client.MobilePhone || phone,
+        ...channelsAfterRegistration(data, { email: regEmail, phone }),
       }
 
       // The email/phone matched an existing account under a DIFFERENT name:
@@ -539,7 +538,10 @@ function AuthStepContent() {
               <span className="font-semibold text-dark">{channelLabel}</span>
             </p>
 
-            <OtpInput onComplete={handleVerifyOtp} disabled={isVerifying} error={!!error} />
+            {/* Keyed by channel: the second step of the claim starts with empty
+                boxes. Left filled with the email code, the first digit typed
+                there sent a wrong WhatsApp code, and a code gets five tries. */}
+            <OtpInput key={otpChannel} onComplete={handleVerifyOtp} disabled={isVerifying} error={!!error} />
 
             {isVerifying && (
               <div className="mt-4 flex items-center justify-center gap-2 text-warm-gray">

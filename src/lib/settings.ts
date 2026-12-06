@@ -106,25 +106,45 @@ export const DEFAULT_SETTINGS: ServerSiteSettings = {
   google_reviews_url_sfc: null,
 }
 
-/**
- * Server-side cached read of the single site_settings row.
- * Revalidated via revalidateTag(SETTINGS_TAG) from the admin settings PUT.
- */
-export const getServerSettings = unstable_cache(
+// The cached reader THROWS when the database did not answer. Next's data cache
+// keeps whatever a reader returns, so the defaults returned from inside it would
+// be the site's phones and hours for the next hour. A reader that throws leaves
+// nothing in the cache: getServerSettings applies the defaults outside it, for
+// that one call, and the next call reads again. Once an answer is in the cache,
+// a later read that throws does not replace it: Next keeps handing out the last
+// good one. Supabase answers { data, error } instead of throwing, hence the
+// explicit checks.
+const readServerSettings = unstable_cache(
   async (): Promise<ServerSiteSettings> => {
-    try {
-      const supabase = createClient(supabaseUrl, supabaseServiceKey)
-      const { data, error } = await supabase
-        .from('site_settings')
-        .select('*')
-        .limit(1)
+    const supabase = createClient(supabaseUrl, supabaseServiceKey)
+    const { data, error } = await supabase
+      .from('site_settings')
+      .select('*')
+      .limit(1)
 
-      if (error || !data || data.length === 0) return DEFAULT_SETTINGS
-      return { ...DEFAULT_SETTINGS, ...data[0] }
-    } catch {
-      return DEFAULT_SETTINGS
-    }
+    if (error) throw new Error(error.message)
+    if (!data) throw new Error('site_settings answered without a list')
+    // A table with no row is an answer, and it is kept: nothing has been saved
+    // yet. No migration seeds this table (the live one comes from
+    // scripts/create-site-settings-table.sql), and the admin page inserts the
+    // first row on its first save, which drops this entry (SETTINGS_TAG).
+    if (data.length === 0) return DEFAULT_SETTINGS
+    return { ...DEFAULT_SETTINGS, ...data[0] }
   },
   ['site-settings'],
   { tags: [SETTINGS_TAG], revalidate: 3600 }
 )
+
+/**
+ * The single site_settings row, read on the server through the data cache; the
+ * defaults, for this call only, when it could not be read.
+ * Revalidated via revalidateTag(SETTINGS_TAG) from the admin settings PUT.
+ */
+export async function getServerSettings(): Promise<ServerSiteSettings> {
+  try {
+    return await readServerSettings()
+  } catch (e) {
+    console.error('site settings not read, defaults used for this call:', e instanceof Error ? e.message : e)
+    return DEFAULT_SETTINGS
+  }
+}

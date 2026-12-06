@@ -46,11 +46,31 @@ export async function GET(request: NextRequest) {
       orderId = null
     }
   }
-  let loaded = orderId ? await loadOrder(supabase, orderId) : null
-  if (!loaded && q.get('order')) {
-    const { data } = await supabase
-      .from('orders').select('id').eq('order_number', q.get('order')).single()
-    loaded = data ? await loadOrder(supabase, data.id) : null
+  // An order the database did not answer for is not one that does not exist
+  // (loadOrder throws for it), and the buyer may have just paid: an error page
+  // with nothing on it, or "we could not find the order", tells them nothing
+  // true. Nothing is done here on an order nobody could read: it is left as it
+  // was, and the orders cron asks Tilopay about it and finishes it. The
+  // redirect cannot be checked without the order either, so what it claims only
+  // picks between two fixed pages, as for a signature that does not validate:
+  // "we are verifying your payment, do not pay again", or "we could not verify
+  // it". Neither shows anything about the order, and the language is not known.
+  let loaded: Awaited<ReturnType<typeof loadOrder>> = null
+  try {
+    loaded = orderId ? await loadOrder(supabase, orderId) : null
+    if (!loaded && q.get('order')) {
+      const { data, error } = await supabase
+        .from('orders').select('id').eq('order_number', q.get('order')).maybeSingle()
+      if (error) throw new Error(`order ${q.get('order')} could not be looked up: ${error.message}`)
+      loaded = data ? await loadOrder(supabase, data.id) : null
+    }
+  } catch (e) {
+    console.error(
+      'Checkout callback: the order could not be read, nothing was done (the cron asks Tilopay):',
+      q.get('order') ?? orderId, '-', e instanceof Error ? e.message : e
+    )
+    const page = q.get('code') === '1' ? 'verifying' : 'invalid'
+    return NextResponse.redirect(`${SITE_URL}/es/checkout/error?reason=${page}`, 303)
   }
   if (!loaded) {
     return NextResponse.redirect(`${SITE_URL}/es/checkout/error?reason=notfound`, 303)
@@ -146,7 +166,7 @@ export async function GET(request: NextRequest) {
   const now = new Date().toISOString()
 
   // Idempotent claim: only one request flips totals_verified → authorized/captured.
-  const { data: claimed } = await supabase
+  const { data: claimed, error: claimError } = await supabase
     .from('orders')
     .update(immediate
       ? { status: 'captured', authorized_at: now, captured_at: now, updated_at: now }
@@ -154,6 +174,18 @@ export async function GET(request: NextRequest) {
     .eq('id', order.id)
     .eq('status', 'totals_verified')
     .select('id')
+  // A claim the database did not answer brings no row back, like a claim
+  // another request won, but nothing took the order: nothing is booked,
+  // charged or issued here. The buyer goes where an order that is not charged
+  // yet goes (the thank-you page says "we are confirming your payment"), the
+  // same link opened again claims it, and the cron's payment check asks
+  // Tilopay about it. Said in the log, so it is not passed over in silence.
+  if (claimError) {
+    console.error(
+      `Checkout callback: ${order.order_number} could not be claimed, nothing was done (the cron asks Tilopay):`,
+      claimError.message
+    )
+  }
 
   if (claimed && claimed.length > 0) {
     // On record before the buyer leaves: the card payment as Tilopay reported
@@ -181,7 +213,23 @@ export async function GET(request: NextRequest) {
     const origin = request.nextUrl.origin
     // A gift-card-only order is charged already and has nothing to book.
     if (!immediate) {
-      const outcome = await runPaidOrderPipeline(order.id, origin, { stopOnceCharged: true })
+      let outcome: Awaited<ReturnType<typeof runPaidOrderPipeline>>
+      try {
+        outcome = await runPaidOrderPipeline(order.id, origin, { stopOnceCharged: true })
+      } catch (e) {
+        // The run stopped somewhere between here and an order marked as
+        // charged: on a read the database did not answer, or on a booking or
+        // a charge it could write nowhere (it throws for those, and raises the
+        // last two itself). The payment is verified and on record, and the order is
+        // one the orders cron runs again. The thank-you page shows what is
+        // true of it when it is opened: "we are confirming your payment" until
+        // it is charged, the order after that.
+        console.error(
+          `Checkout callback: ${order.order_number} stopped before it was marked as charged (the cron runs it again):`,
+          e instanceof Error ? e.message : e
+        )
+        return NextResponse.redirect(graciasUrl, 303)
+      }
       if (!outcome.ok) {
         if (outcome.reason === 'slot_lost') return NextResponse.redirect(errorUrl('slot'), 303)
         if (outcome.reason === 'capture_failed') return NextResponse.redirect(errorUrl('pending'), 303)

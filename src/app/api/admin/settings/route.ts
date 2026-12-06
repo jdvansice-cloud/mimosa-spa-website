@@ -3,6 +3,7 @@ import { createClient } from '@supabase/supabase-js'
 import { revalidateTag } from 'next/cache'
 import { requireAdmin } from '@/lib/auth/require-admin'
 import { SETTINGS_TAG } from '@/lib/settings'
+import { asDiscountPercent } from '@/lib/orders/onlineDiscount'
 
 const supabaseUrl = process.env.NEXT_PUBLIC_SUPABASE_URL!
 const supabaseServiceKey = process.env.SUPABASE_SERVICE_ROLE_KEY!
@@ -76,7 +77,12 @@ export async function GET() {
       })
     }
 
-    return NextResponse.json({ data: data[0] })
+    // The booking widget prices the treatments it shows from this answer: a
+    // stored percent checkout would not take off is handed out as 0.
+    const row = data[0]
+    return NextResponse.json({
+      data: { ...row, online_discount_percent: asDiscountPercent(row.online_discount_percent) ?? 0 },
+    })
   } catch (error) {
     console.error('Error in site settings API:', error)
     return NextResponse.json(
@@ -96,6 +102,15 @@ export async function PUT(request: NextRequest) {
     const body: SiteSettings = await request.json()
 
     console.log('PUT /api/admin/settings - body:', body)
+
+    // The page keeps the field between 0 and 100 in the browser only.
+    const onlineDiscountPercent = asDiscountPercent(body.online_discount_percent ?? 0)
+    if (onlineDiscountPercent === null) {
+      return NextResponse.json(
+        { error: 'El descuento online debe ser un número entre 0 y 100' },
+        { status: 400 }
+      )
+    }
 
     // Get the first row to update
     const { data: existing, error: fetchError } = await supabase
@@ -124,7 +139,7 @@ export async function PUT(request: NextRequest) {
       facebook_url: body.facebook_url,
       whatsapp_dual_channel: body.whatsapp_dual_channel ?? true,
       online_discount_active: body.online_discount_active ?? false,
-      online_discount_percent: body.online_discount_percent ?? 0,
+      online_discount_percent: onlineDiscountPercent,
       google_rating: body.google_rating ?? 4.8,
       google_review_count: body.google_review_count ?? 96,
       google_reviews_url: body.google_reviews_url ?? '',

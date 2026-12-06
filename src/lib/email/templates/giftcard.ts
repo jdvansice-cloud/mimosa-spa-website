@@ -1,6 +1,8 @@
 // Inline-styled HTML emails for gift-card delivery (brand: gold/cream, serif display).
 
 import { positionLabel, type CardPosition } from '@/lib/giftshop/cardNumbering'
+import { formatTreatmentNames } from '@/lib/giftcards/treatments'
+import { TREATMENT_CARD_NAME, TREATMENT_CARD_NOTE, TREATMENT_CARD_SUBJECT } from '@/lib/giftshop/treatmentCard'
 
 export const GOLD = '#FCCF08'
 export const CREAM = '#FDFAF5'
@@ -41,6 +43,13 @@ interface GiftEmailData {
    * sent twice.
    */
   position?: CardPosition | null
+  /** A treatment card: its treatments are shown in place of the amount. */
+  treatments?: string[] | null
+  /**
+   * A treatment card, said by the caller from the card's kind: the amount is
+   * never shown, even if the treatments did not come through.
+   */
+  hideAmount?: boolean
 }
 
 export function recipientGiftEmail(d: GiftEmailData): { subject: string; html: string } {
@@ -52,7 +61,13 @@ export function recipientGiftEmail(d: GiftEmailData): { subject: string; html: s
   // cards of the same name would share a subject otherwise.
   const pos = d.position && d.position.total > 1 ? d.position : null
   const numbered = pos ? (en ? ` (${pos.index} of ${pos.total})` : ` (${pos.index} de ${pos.total})`) : ''
-  const card = d.itemName.replace(/\s+/g, ' ').trim() + numbered
+  // A treatment card shows what it holds and a note, never a dollar figure.
+  const treatments = d.treatments && d.treatments.length > 0 ? formatTreatmentNames(d.treatments) : null
+  const lang = en ? 'en' : 'es'
+  // The plain card name is long for a subject line; the promotion's own title stays as it is.
+  const itemName =
+    (treatments || d.hideAmount) && d.itemName === TREATMENT_CARD_NAME.es ? TREATMENT_CARD_SUBJECT[lang] : d.itemName
+  const card = itemName.replace(/\s+/g, ' ').trim() + numbered
   const subject = en
     ? `${d.buyerName} sent you a Mimosa Spa gift: ${card} 🎁`
     : `${d.buyerName} te envió un regalo de Mimosa Spa: ${card} 🎁`
@@ -79,9 +94,16 @@ export function recipientGiftEmail(d: GiftEmailData): { subject: string; html: s
             ? `<div style="font-size:11px;font-weight:bold;letter-spacing:1px;text-transform:uppercase;color:#a3701c;margin-bottom:8px">${positionLabel(pos, en ? 'en' : 'es')}</div>`
             : ''
         }
-        <div style="font-size:13px;color:#8B8680;margin-bottom:4px">${esc(d.itemName)}</div>
-        <div style="font-family:Georgia,serif;font-size:34px;color:#a3701c">${esc(d.amountLabel)}</div>
+        <div style="font-size:13px;color:#8B8680;margin-bottom:4px">${esc(itemName)}</div>
+        ${
+          treatments
+            ? `<div style="font-family:Georgia,serif;font-size:20px;color:#a3701c">${esc(treatments)}</div>`
+            : d.hideAmount
+              ? ''
+              : `<div style="font-family:Georgia,serif;font-size:34px;color:#a3701c">${esc(d.amountLabel)}</div>`
+        }
       </div>
+      ${treatments ? `<p style="font-size:13px;color:#5c6157;margin:-6px 0 20px">${esc(TREATMENT_CARD_NOTE[lang])}</p>` : ''}
       ${several ? `<p style="font-size:13px;color:#5c6157;margin:-6px 0 20px">${several}</p>` : ''}
       ${
         d.message

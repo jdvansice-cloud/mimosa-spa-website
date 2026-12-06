@@ -10,10 +10,18 @@ import {
 import { recoveryServices } from '@/lib/orders/paymentRecoveryServices'
 import { SITE_URL } from '@/lib/nav'
 
+/**
+ * How many day-old unpaid orders one run looks at and abandons, oldest first.
+ * Every one of them reached Tilopay, so each costs a question to Tilopay.
+ * Whatever is left is looked at by the next runs.
+ */
+const ABANDON_PER_RUN = 25
+
 // Reconciliation cron for the online gift-card shop:
 // (a) complete stuck paid orders, (b) send due scheduled deliveries,
 // (c) retry failed Mindbody registrations, (d) expire abandoned orders,
-// (g) ask Tilopay about pending orders that may have been paid after all.
+// (g) ask Tilopay about pending orders that may have been paid after all,
+// (h) report finished orders whose Mindbody sale has an unknown outcome.
 export async function GET(request: NextRequest) {
   const authHeader = request.headers.get('authorization')
   if (authHeader !== `Bearer ${process.env.CRON_SECRET}`) {
@@ -24,6 +32,7 @@ export async function GET(request: NextRequest) {
   const now = Date.now()
   const summary = {
     refulfilled: 0, scheduledSent: 0, whatsappSent: 0, mindbodyRetried: 0, abandoned: 0, flagged: 0,
+    saleOutcomeUnknown: 0,
     paymentsChecked: 0, paymentsRecovered: 0, paymentsNeedReview: 0, paymentChecksFailed: 0,
   }
 
@@ -107,7 +116,12 @@ export async function GET(request: NextRequest) {
     }
   }
 
-  // (c) retry failed Mindbody registrations (≤5 attempts) via full pipeline
+  // (c) retry failed Mindbody registrations (≤5 attempts) via full pipeline.
+  // The order is NOT marked as waiting here first. That used to strand it: a
+  // run that then could not read the order stopped, the order stayed waiting,
+  // and no pass looks at a finished order that is waiting. The engine takes the
+  // sale itself, once it has read the order and is about to post, so until then
+  // the order stays failed and the next run finds it here again.
   const { data: mbFailed } = await supabase
     .from('gc_orders')
     .select('id')
@@ -117,8 +131,7 @@ export async function GET(request: NextRequest) {
     .limit(10)
   for (const o of mbFailed || []) {
     try {
-      await supabase.from('gc_orders').update({ mindbody_status: 'pending' }).eq('id', o.id)
-      await fulfillOrder(o.id)
+      await fulfillOrder(o.id, undefined, { retryFailedSale: true })
       summary.mindbodyRetried++
     } catch (e) {
       console.error('cron mindbody retry failed', o.id, e)
@@ -128,24 +141,63 @@ export async function GET(request: NextRequest) {
   // (d) pending > 24h → abandoned, after one last look at Tilopay: an order
   // that turns out paid is completed and no longer matches the update below.
   const dayAgo = new Date(now - 24 * 3600 * 1000).toISOString()
-  try {
-    const { data: closing } = await supabase
-      .from('gc_orders')
-      .select('id')
-      .eq('status', 'pending')
-      .lte('created_at', dayAgo)
-      .limit(25)
-    addTally(await recoverPendingPayments((closing ?? []).map((o) => o.id as string), recoverOne))
-  } catch (e) {
-    console.error('cron last payment check before abandoning failed', e)
-  }
-  const { data: old } = await supabase
+  const { data: closing, error: closingError } = await supabase
     .from('gc_orders')
-    .update({ status: 'abandoned', updated_at: new Date().toISOString() })
+    .select('id, order_number')
     .eq('status', 'pending')
     .lte('created_at', dayAgo)
-    .select('id')
-  summary.abandoned = old?.length ?? 0
+    .order('created_at')
+    .limit(ABANDON_PER_RUN)
+  // A list that was not answered is not "no order to look at": nothing is
+  // abandoned on this run, and the next one reads the list again.
+  if (closingError) {
+    console.error(
+      'cron gift card orders: nothing was abandoned on this run, the orders to abandon could not be read:',
+      closingError.message
+    )
+  }
+  // By id: the orders listed above and no other, each after its last look.
+  let abandoning: string[] = []
+  if (closing && closing.length > 0) {
+    try {
+      const lastLook = await recoverPendingPayments(closing.map((o) => o.id as string), recoverOne)
+      addTally(lastLook)
+      const numbers = (orders: typeof closing) => orders.map((o) => o.order_number).join(', ')
+      // An order whose own last look stopped before it learned anything (the
+      // order could not be read) is not abandoned on this run: it stays as it
+      // is, and the next run looks again.
+      const threw = closing.filter((o) => lastLook.threw.includes(o.id as string))
+      if (threw.length > 0) {
+        console.error(
+          'cron gift card orders: not abandoned on this run, their last payment check could not be made (the next run looks again):',
+          numbers(threw)
+        )
+      }
+      // Nor is one the pass did not get to: it stops when its time is spent,
+      // or when Tilopay fails to answer twice in a row.
+      const looked = (o: (typeof closing)[number]) => lastLook.outcomes[o.id as string] !== undefined
+      const notReached = closing.filter((o) => !looked(o) && !threw.includes(o))
+      if (notReached.length > 0) {
+        console.error(
+          'cron gift card orders: not abandoned on this run, the last payment check stopped before it got to them (the next run looks again):',
+          numbers(notReached)
+        )
+      }
+      abandoning = closing.filter(looked).map((o) => o.id as string)
+    } catch (e) {
+      console.error('cron gift card orders: nothing was abandoned on this run, the last payment check before abandoning failed', e)
+    }
+  }
+  if (abandoning.length > 0) {
+    // Still guarded by status, so one that was just completed is not abandoned.
+    const { data: old } = await supabase
+      .from('gc_orders')
+      .update({ status: 'abandoned', updated_at: new Date().toISOString() })
+      .in('id', abandoning)
+      .eq('status', 'pending')
+      .select('id')
+    summary.abandoned = old?.length ?? 0
+  }
 
   // (e) flag paid > 1h unfulfilled (should never happen after (a))
   const hourAgo = new Date(now - 3600 * 1000).toISOString()
@@ -157,6 +209,29 @@ export async function GET(request: NextRequest) {
   summary.flagged = count ?? 0
   if (summary.flagged > 0) {
     console.error(`ALERT: ${summary.flagged} paid gift-card orders unfulfilled > 1h`)
+  }
+
+  // (h) finished, and still waiting for its Mindbody sale: the run that was
+  // posting the sale stopped before it could write the outcome (it was killed,
+  // or that write failed). Mindbody may or may not have the sale, and there is
+  // no proven way yet to ask it by card number for a sale posted through the
+  // API, so posting again here could sell the card twice. It is reported on
+  // every run until staff look the card up in Mindbody and settle the order
+  // (sold there: mindbody_status = 'registered'; not sold: 'failed', which
+  // pass (c) then retries).
+  const { data: unknownSales } = await supabase
+    .from('gc_orders')
+    .select('order_number')
+    .eq('status', 'fulfilled')
+    .eq('mindbody_status', 'pending')
+    .limit(25)
+  summary.saleOutcomeUnknown = unknownSales?.length ?? 0
+  if (summary.saleOutcomeUnknown > 0) {
+    console.error(
+      `ALERT: ${summary.saleOutcomeUnknown} gift-card order(s) are finished but the outcome of their Mindbody sale ` +
+        `is unknown; check the card in Mindbody before selling it again: ` +
+        (unknownSales ?? []).map((o) => o.order_number).join(', ')
+    )
   }
 
   return NextResponse.json({ ok: true, ...summary })

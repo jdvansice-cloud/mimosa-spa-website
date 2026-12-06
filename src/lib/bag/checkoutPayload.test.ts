@@ -20,4 +20,20 @@ describe('bagGiftCardsToCheckout', () => {
     expect(o).not.toHaveProperty('recipientPhone')
     expect(o).toMatchObject({ deliveryMethod: 'self', catalogItemId: 'c1' })
   })
+  it('sends a treatment card as its selection and the total the bag showed', () => {
+    const [out] = bagGiftCardsToCheckout([{ key: 'k', name: 'Gift Card de tratamientos', amountCents: 23005, itbmsCents: 1505,
+      selection: { treatments: [{ id: 101, qty: 2 }, { id: 201, qty: 1 }] },
+      treatmentNames: ['Masaje Relajante', 'Masaje Relajante', 'Facial Hidratante'],
+      recipientName: 'Ana', recipientEmail: 'ana@example.com', deliveryMethod: 'email' }])
+    expect(out).toEqual({ selection: { treatments: [{ id: 101, qty: 2 }, { id: 201, qty: 1 }] }, expectedTotalCents: 23005,
+      deliveryMethod: 'email', recipientName: 'Ana', recipientEmail: 'ana@example.com' })
+  })
+  it('pick-up card sends its spa and no contact', () => {
+    const g: BagGiftCard = { ...base, deliveryMethod: 'pickup', gcPickupConfigId: 'cfg-cde', recipientEmail: 'stale@x.co', recipientPhone: '5071', deliveryDate: '2026-12-20' }
+    expect(bagGiftCardsToCheckout([g])).toEqual([{ catalogItemId: 'c1', deliveryMethod: 'pickup', pickupConfigId: 'cfg-cde', recipientName: 'Ana', designSlug: 'navidad', message: 'Hola' }])
+  })
+  it('a card with another method never sends a spa left over from an earlier choice', () => {
+    const g: BagGiftCard = { ...base, deliveryMethod: 'email', recipientEmail: 'a@x.co', gcPickupConfigId: 'cfg-cde' }
+    expect(bagGiftCardsToCheckout([g])[0]).not.toHaveProperty('pickupConfigId')
+  })
 })

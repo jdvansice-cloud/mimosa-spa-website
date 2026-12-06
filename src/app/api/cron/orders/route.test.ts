@@ -53,6 +53,7 @@ vi.mock('next/server', async (original) => ({
 }))
 
 import { GET as checkoutCallback } from '@/app/api/checkout/callback/route'
+import { fulfillOrder } from '@/lib/giftshop/fulfillment'
 import { GET as ordersCron } from './route'
 
 /** Tilopay sends the buyer back approved. */
@@ -78,6 +79,11 @@ const runCron = async () => {
   return { summary: await res.json(), sent: sentSince(before) }
 }
 const sentSince = (count: number) => world.emails.slice(count).map((e) => `${e.kind} to ${e.to}`)
+/** Moves the clock on; the cron runs every ten minutes. */
+const later = (ms: number) => {
+  vi.useFakeTimers({ toFake: ['Date'] })
+  vi.setSystemTime(Date.now() + ms)
+}
 
 let log: ReturnType<typeof vi.spyOn>
 let errors: ReturnType<typeof vi.spyOn>
@@ -143,11 +149,6 @@ describe('the orders cron, after a purchase whose receipt the mail service refus
     await afterTheResponse()
     mail.refusesReceipts = false
   }
-  const later = (ms: number) => {
-    vi.useFakeTimers({ toFake: ['Date'] })
-    vi.setSystemTime(Date.now() + ms)
-  }
-
   it('sends the receipt and the staff notice ten minutes later', async () => {
     await buyWithTheReceiptRefused()
     expect(sentSince(0)).toEqual(['gift to luis@example.com', 'gift to luis@example.com'])
@@ -179,5 +180,148 @@ describe('the orders cron, after a purchase whose receipt the mail service refus
 
     expect(cron.sent).toEqual([])
     expect(cron.summary).toMatchObject({ receiptsSent: 0 })
+  })
+})
+
+// A card that earns a bonus card is not finished until that bonus card is
+// settled: while the bonus rules cannot be read its run stops before its
+// emails, and the card stays paid, with its number. The purchase receipt is
+// the only place the buyer is told about the bonus card of a card bought
+// through the bag, and it goes once. It used to wait only for every card to
+// have a number: the cron's receipt retry then sent it on the strength of the
+// other, finished card, and the held card's bonus card, issued later, was
+// never mentioned to anyone.
+describe('the orders cron, while one card of a purchase still waits for its bonus card', () => {
+  const bonusCards = () => world.tables.bonus_cards ?? []
+  const theBonusRulesCannotBeReadOnce = () => {
+    world.failedReads = ['bonus_rules']
+  }
+  /** Two $100 cards, each earning a $25 bonus card. The run of the first card cannot read the rules. */
+  const buyWithTheFirstCardHeld = async () => {
+    seedCardPurchase(2)
+    world.tables.bonus_rules = [{
+      id: 'rule1', name: 'Compra $100+ → Bonus $25', is_active: true, min_total_cents: 10000,
+      bonus_cents: 2500, validity_days: 90, starts_at: null, ends_at: null,
+    }]
+    theBonusRulesCannotBeReadOnce()
+    await comeBack()
+    await afterTheResponse()
+  }
+  const TEN_MINUTES = 10 * 60 * 1000
+
+  it('sends no receipt on the strength of the card that is finished', async () => {
+    await buyWithTheFirstCardHeld()
+    expect(world.tables.gc_orders.map((c) => [c.order_number, c.status, !!c.gift_card_id, !!c.bonus_card_id])).toEqual([
+      ['MO-0004AB-G1', 'paid', true, false],
+      ['MO-0004AB-G2', 'fulfilled', true, true],
+    ])
+    expect(sentSince(0)).toEqual(['gift to luis@example.com'])
+    later(TEN_MINUTES)
+    // Still not answered when the cron runs the purchase again.
+    theBonusRulesCannotBeReadOnce()
+
+    const cron = await runCron()
+
+    expect(cron.summary).toMatchObject({ resumed: 1, receiptsSent: 0 })
+    expect(cron.sent).toEqual([])
+    expect(world.tables.gc_orders.map((c) => c.receipt_sent_at)).toEqual([null, null])
+  })
+
+  it('sends one receipt when the held card is finished, and it names both bonus cards', async () => {
+    await buyWithTheFirstCardHeld()
+    later(TEN_MINUTES)
+    theBonusRulesCannotBeReadOnce()
+    await runCron()
+    later(TEN_MINUTES)
+
+    const cron = await runCron()
+
+    expect(cron.sent).toEqual([
+      'gift to luis@example.com',
+      'purchase to ana@example.com',
+      'purchase to ventas@mimosa.example',
+    ])
+    expect(bonusCards()).toHaveLength(2)
+    const receipts = world.emails.filter((e) => e.kind === 'purchase' && e.to === 'ana@example.com')
+    expect(receipts).toHaveLength(1)
+    for (const bonus of bonusCards()) expect(receipts[0].html).toContain(`bonus card de $25 (${bonus.serial})`)
+  })
+})
+
+// The receipt waits for a card that still says paid, and so for one whose last
+// write ("finished") was lost: everything was done for it, the purchase is
+// closed, and nothing in the orders cron runs the card again. That wait ends by
+// itself all the same: the gift card cron runs every paid card again, and the
+// receipt retry here sends the receipt once the card is finished.
+describe('the orders cron, after a purchase whose card could not be marked as finished', () => {
+  it('sends the receipt once the gift card cron has finished the card, and nothing twice', async () => {
+    seedCardPurchase(1)
+    // The purchase's writes to its card's order: the row, the card, the sale, the gift email's stamp, "finished".
+    world.writesTaken = { gc_orders: [true, true, true, true, false] }
+    await comeBack()
+    await afterTheResponse()
+    const card = world.tables.gc_orders[0]
+    expect(card).toMatchObject({ status: 'paid', mindbody_status: 'registered' })
+    expect(card.email_sent_at).toBeTruthy()
+    expect(world.tables.orders[0].status).toBe('fulfilled')
+    expect(sentSince(0)).toEqual(['gift to luis@example.com'])
+
+    later(10 * 60 * 1000)
+    // What the gift card cron does with a card that is paid and not finished.
+    await fulfillOrder(card.id as string)
+    later(10 * 60 * 1000)
+    const cron = await runCron()
+
+    expect(cron.sent).toEqual(['purchase to ana@example.com', 'purchase to ventas@mimosa.example'])
+    expect(cron.summary).toMatchObject({ receiptsSent: 1 })
+    expect(sentSince(0)).toEqual([
+      'gift to luis@example.com',
+      'purchase to ana@example.com',
+      'purchase to ventas@mimosa.example',
+    ])
+    expect(world.giftCardSales).toHaveLength(1)
+  })
+})
+
+// The receipt is built from the order, its items and its payments, and it goes
+// once. Payments the database did not answer for used to pass for "no
+// payments": the receipt went out with no payment on it.
+describe('the orders cron, sending a receipt for a purchase whose payments the database does not answer for', () => {
+  const buyWithTheReceiptRefused = async () => {
+    seedCardPurchase(2)
+    mail.refusesReceipts = true
+    await comeBack()
+    await afterTheResponse()
+    mail.refusesReceipts = false
+  }
+  const TEN_MINUTES = 10 * 60 * 1000
+
+  it('sends nothing on that run, and says why in the log', async () => {
+    await buyWithTheReceiptRefused()
+    later(TEN_MINUTES)
+    world.failedReads = ['order_payments']
+
+    const cron = await runCron()
+
+    expect(cron.sent).toEqual([])
+    expect(cron.summary).toMatchObject({ receiptsSent: 0 })
+    expect(errors.mock.calls.map((line: unknown[]) => line.join(' ')).join('\n'))
+      .toMatch(/receipt retry failed for MO-0004AB .*could not be read/)
+  })
+
+  it('sends the receipt on the next run, with the payment on it', async () => {
+    await buyWithTheReceiptRefused()
+    later(TEN_MINUTES)
+    world.failedReads = ['order_payments']
+    await runCron()
+    later(TEN_MINUTES)
+
+    const cron = await runCron()
+
+    expect(cron.sent).toEqual(['purchase to ana@example.com', 'purchase to ventas@mimosa.example'])
+    const receipts = world.emails.filter((e) => e.kind === 'purchase' && e.to === 'ana@example.com')
+    expect(receipts).toHaveLength(1)
+    expect(receipts[0].html).toContain('4242')
+    expect(receipts[0].html).toContain('6590904')
   })
 })

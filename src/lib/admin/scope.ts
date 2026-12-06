@@ -1,15 +1,38 @@
 import { createClient } from '@/lib/supabase/server'
+import { giftshopAdminClient } from '@/lib/giftshop/data'
+import { onlineSalesAccess } from '@/lib/giftcards/onlineSalesAccess'
 
 export interface AdminScope {
   isLocationRestricted: boolean
   locationName: string | null
   isMobileManager: boolean
+  /**
+   * A branch desk that also gets the online sales screens in its menu: the
+   * desk of the branch those sales are recorded at. Never set for a full
+   * admin, whose menu has them already.
+   */
+  onlineSales: boolean
 }
 
 const NO_SCOPE: AdminScope = {
   isLocationRestricted: false,
   locationName: null,
   isMobileManager: false,
+  onlineSales: false,
+}
+
+/**
+ * The menu only: the pages and their APIs ask for themselves. So a check that
+ * was not answered leaves the two entries out of this render (and says so in
+ * the log) instead of failing the whole admin layout.
+ */
+async function deskHasOnlineSales(locationConfigId: string): Promise<boolean> {
+  try {
+    return (await onlineSalesAccess(giftshopAdminClient(), locationConfigId)) === 'branch'
+  } catch (e) {
+    console.error('admin menu: online sales left out,', e instanceof Error ? e.message : e)
+    return false
+  }
 }
 
 /**
@@ -39,16 +62,20 @@ export async function getAdminScope(): Promise<AdminScope> {
       return NO_SCOPE
     }
 
-    const { data: config } = await supabase
-      .from('gift_card_serial_config')
-      .select('location_name')
-      .eq('id', profile.gift_card_location_config_id)
-      .single<{ location_name: string }>()
+    const [{ data: config }, onlineSales] = await Promise.all([
+      supabase
+        .from('gift_card_serial_config')
+        .select('location_name')
+        .eq('id', profile.gift_card_location_config_id)
+        .single<{ location_name: string }>(),
+      deskHasOnlineSales(profile.gift_card_location_config_id),
+    ])
 
     return {
       isLocationRestricted: true,
       locationName: config?.location_name ?? null,
       isMobileManager: false,
+      onlineSales,
     }
   } catch {
     return NO_SCOPE

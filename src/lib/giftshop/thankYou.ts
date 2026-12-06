@@ -1,4 +1,13 @@
-import { usdWhole } from '@/lib/money'
+import { usd, usdWhole } from '@/lib/money'
+
+/**
+ * "Valor de la gift card: $230.05": the value put on a treatment card, the
+ * same on the receipt and the thank-you page. After the payment a gift card is
+ * a value and nothing mentions ITBMS (owner, 4 Dec 2026).
+ */
+export function cardValueLine(valueCents: number, locale: string): string {
+  return `${locale === 'en' ? 'Gift card value' : 'Valor de la gift card'}: ${usd(valueCents)}`
+}
 
 // One sentence for the post-payment page: who receives the card, through
 // which channel, and when. Built from the order row, no other input.
@@ -10,6 +19,8 @@ export interface ThankYouOrder {
   delivery_whatsapp: boolean
   scheduled_send_at: string | null
   buyer_email?: string | null
+  /** A physical card picked up at a spa (gc_orders.pickup_config_id, pick-up migration); absent on every other card. */
+  pickup_config_id?: string | null
 }
 
 // Order statuses that mean the money is in; anything else is "confirming".
@@ -49,8 +60,25 @@ export function discountLine(o: {
     : `Pagaste ${usd(o.totalCents)} y recibes ${usd(o.faceValueCents)}`
 }
 
+export function isPickup(o: Pick<ThankYouOrder, 'pickup_config_id'>): boolean {
+  return !!o.pickup_config_id
+}
+
+/** No channel and no spa: the buyer hands the card over. A pick-up card has no channel either, but it is not that. */
 export function isSelfDelivery(o: ThankYouOrder): boolean {
-  return !o.delivery_email && !o.delivery_whatsapp
+  return !o.delivery_email && !o.delivery_whatsapp && !isPickup(o)
+}
+
+/**
+ * "Para recoger en {sede}: te avisaremos por correo cuando esté lista." The
+ * same line on the pay step, the bag, the thank-you page and the receipt. A
+ * spa whose name could not be read is "el spa".
+ */
+export function pickupLine(spaName: string | null | undefined, locale: string): string {
+  const name = spaName?.trim()
+  return locale === 'en'
+    ? `To pick up at ${name || 'the spa'}: we will let you know by email when it is ready.`
+    : `Para recoger en ${name || 'el spa'}: te avisaremos por correo cuando esté lista.`
 }
 
 export function longDateLabel(iso: string, locale: 'es' | 'en'): string {
@@ -60,8 +88,9 @@ export function longDateLabel(iso: string, locale: 'es' | 'en'): string {
     : d.toLocaleDateString('es-PA', { day: 'numeric', month: 'long', timeZone: 'America/Panama' })
 }
 
-export function thankYouSentence(o: ThankYouOrder, locale: 'es' | 'en'): string {
+export function thankYouSentence(o: ThankYouOrder, locale: 'es' | 'en', spaName?: string | null): string {
   const en = locale === 'en'
+  if (isPickup(o)) return pickupLine(spaName, locale)
   if (isSelfDelivery(o)) {
     return en
       ? `Here is ${o.recipient_name}'s gift card. Share it whenever you like.`

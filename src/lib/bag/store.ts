@@ -4,6 +4,7 @@ import { create } from 'zustand'
 import { persist, createJSONStorage, type StateStorage } from 'zustand/middleware'
 import { track } from '@/lib/track'
 import type { DeliveryMethod } from '@/lib/giftshop/delivery'
+import type { TreatmentSelection } from '@/lib/giftshop/treatmentCard'
 
 /**
  * Site-wide bag ("Bolsa"): one booking session (the widget's configured
@@ -36,7 +37,14 @@ export interface BagSession {
 
 export interface BagGiftCard {
   key: string
-  catalogItemId: string
+  /** The catalogue card bought; absent on a treatment card, which has no catalogue item. */
+  catalogItemId?: string
+  /** A treatment card: what the buyer put on it. The server prices it again at checkout. */
+  selection?: TreatmentSelection
+  /** A treatment card's treatments, for display only (quantity as repetition). */
+  treatmentNames?: string[]
+  /** A treatment card's ITBMS, for display only; already inside amountCents. */
+  itbmsCents?: number
   name: string
   /** Face value in cents (monetary cards — untaxed). */
   amountCents: number
@@ -50,6 +58,10 @@ export interface BagGiftCard {
   recipientPhone?: string
   /** How the card reaches the recipient (v1 items are migrated to email/self). */
   deliveryMethod: DeliveryMethod
+  /** The spa (gift_card_serial_config id) where a 'pickup' card is collected. The server checks it again. */
+  gcPickupConfigId?: string
+  /** That spa's name, for the bag's own line only (never sent to checkout). */
+  gcPickupName?: string
   /** Card design chosen on the personalize step. */
   designSlug?: string
   message?: string

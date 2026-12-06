@@ -5,6 +5,7 @@ import Link from 'next/link'
 import { Loader2, RefreshCw, ShoppingBag } from 'lucide-react'
 import { AdminPage } from '@/components/admin/AdminPage'
 import { AdminTable, CardField, StatusPill, type AdminColumn } from '@/components/admin/AdminTable'
+import { mayDoOnlineSalesAction, type OnlineSalesAccess } from '@/lib/giftcards/onlineSalesAccess'
 
 interface OrderRow {
   id: string
@@ -49,6 +50,13 @@ export default function AdminGcOrdersPage() {
   const [isLoading, setIsLoading] = useState(true)
   const [busyId, setBusyId] = useState<string | null>(null)
   const [error, setError] = useState<string | null>(null)
+  // The list could not be loaded. Shown in place of the list: a list nobody
+  // answered for is not "no orders yet".
+  const [listError, setListError] = useState<string | null>(null)
+  // What this admin may do here: everything, or what the desk of the branch
+  // these sales are recorded at may (lib/giftcards/onlineSalesAccess.ts). The
+  // API refuses the rest either way; this only keeps those buttons off screen.
+  const [access, setAccess] = useState<OnlineSalesAccess>('full')
   const [q, setQ] = useState('')
 
   const load = useCallback(async () => {
@@ -60,10 +68,16 @@ export default function AdminGcOrdersPage() {
       const res = await fetch(
         `/api/admin/giftcards/orders${qParam ? `?q=${encodeURIComponent(qParam)}` : ''}`
       )
-      if (res.ok) {
-        const { data } = await res.json()
-        setOrders(data || [])
+      const body = await res.json().catch(() => null)
+      if (!res.ok || !body) {
+        setListError(body?.error || 'No se pudo cargar la lista. Intenta de nuevo en unos segundos.')
+        return
       }
+      setListError(null)
+      setOrders(body.data || [])
+      setAccess(body.access ?? 'full')
+    } catch {
+      setListError('No se pudo cargar la lista. Intenta de nuevo en unos segundos.')
     } finally {
       setIsLoading(false)
     }
@@ -105,25 +119,27 @@ export default function AdminGcOrdersPage() {
   const delivery = (o: OrderRow) =>
     `${o.email_sent_at ? '✉️✓' : '✉️—'}${o.whatsapp_sent_at ? ' 💬✓' : ''}${o.scheduled_send_at ? ` 🗓 ${new Date(o.scheduled_send_at).toLocaleDateString('es-PA')}` : ''}`
 
+  const may = (action: string) => mayDoOnlineSalesAction(access, 'card', action)
+
   // One action set, shared by the desktop row and the mobile card.
   const actions = (o: OrderRow) => (
     busyId === o.id ? (
       <Loader2 className="h-4 w-4 animate-spin text-gold-600" />
     ) : (
       <div className="flex flex-wrap gap-1.5 text-xs">
-        {(o.status === 'fulfilled' || o.status === 'paid') && (
+        {(o.status === 'fulfilled' || o.status === 'paid') && may('resend') && (
           <button onClick={() => act(o.id, 'resend')}
             className="min-h-[44px] rounded-lg border border-beige-400 px-3 font-medium text-gold-700 hover:bg-beige/50">
             Reenviar
           </button>
         )}
-        {o.mindbody_status === 'failed' && (
+        {o.mindbody_status === 'failed' && may('retry_mindbody') && (
           <button onClick={() => act(o.id, 'retry_mindbody')}
             className="min-h-[44px] rounded-lg border border-beige-400 px-3 font-medium text-gold-700 hover:bg-beige/50">
             Reintentar MB
           </button>
         )}
-        {(o.status === 'pending' || o.status === 'payment_failed') && (
+        {(o.status === 'pending' || o.status === 'payment_failed') && may('mark_paid') && (
           <button onClick={() => act(o.id, 'mark_paid')}
             className="min-h-[44px] rounded-lg border border-beige-400 px-3 font-medium text-gold-700 hover:bg-beige/50">
             Marcar pagada
@@ -215,6 +231,12 @@ export default function AdminGcOrdersPage() {
     >
       <div className="space-y-4">
         {error && <p className="rounded-lg bg-red-50 px-4 py-3 text-sm text-red-600">{error}</p>}
+        {access === 'branch' && (
+          <p className="rounded-lg bg-beige/60 px-4 py-3 text-sm text-warm-gray-500">
+            Estas ventas se registran en tu sucursal. Aquí puedes reenviar una tarjeta y reintentar su registro en Mindbody.
+            Un pago pendiente o fallido lo revisa administración.
+          </p>
+        )}
         {q && (
           <div className="flex flex-wrap items-center gap-3 text-sm text-warm-gray-500">
             <span className="rounded-full bg-beige/60 px-3 py-1 font-mono text-xs text-dark">Filtrando: {q}</span>
@@ -230,6 +252,7 @@ export default function AdminGcOrdersPage() {
           rowKey={o => o.id}
           mobileCard={mobileCard}
           loading={isLoading}
+          error={listError}
           empty="Aún no hay pedidos. Cuando la tienda esté activa aparecerán aquí."
         />
       </div>

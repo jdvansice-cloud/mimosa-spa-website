@@ -68,6 +68,21 @@ type AttentionOrder = OrderState & {
   pos_refund_required?: boolean | null
   pos_refund_done_at?: string | null
   payments?: ReadonlyArray<{ kind: string; status: string }>
+  /** The cards of the order (gc_orders), as the admin list returns them. */
+  gift_card_children?: ReadonlyArray<{ mindbody_error?: string | null }>
+}
+
+/** How registerInMindbody (lib/giftshop/fulfillment.ts) starts the note of a card issued for another value. */
+export const VALUE_MISMATCH_PREFIX = 'Valor distinto'
+
+/**
+ * A card of this order was issued in Mindbody for another value than it shows.
+ * The card stays issued, but it says one value and Mindbody another, so staff
+ * correct it there and then say so (`card_value_checked` in
+ * api/admin/orders/[id]).
+ */
+export function cardValueMismatch(o: { gift_card_children?: ReadonlyArray<{ mindbody_error?: string | null }> }): boolean {
+  return (o.gift_card_children ?? []).some((c) => (c.mindbody_error ?? '').startsWith(VALUE_MISMATCH_PREFIX))
 }
 
 /**
@@ -101,13 +116,14 @@ export function holdNotReleased(o: AttentionOrder): boolean {
  * A capture that did not come back approved and is still open: Tilopay
  * refused it, or never answered. The card may have been charged all the same
  * (the answer was lost, or this was a second capture of a hold Tilopay had
- * already captured), and only the Tilopay portal can tell. Staff then either
- * try the capture again or confirm the charge is there (`charge_confirmed` in
- * api/admin/orders/[id]).
+ * already captured), and only the Tilopay portal can tell. Staff then try the
+ * capture again, confirm the charge is there (`charge_confirmed` in
+ * api/admin/orders/[id]), or give the order up (`close_uncharged`).
  *
  * Narrow on purpose: confirming a charge completes the order with no further
- * check. Never for an order that already says it was charged (running it again
- * finishes it), nor for one whose hold was released or refunded.
+ * check, and closing it marks the money gone for good. Never for an order that
+ * already says it was charged (running it again finishes it), nor for one
+ * whose hold was released or refunded.
  */
 export function captureUnconfirmed(o: AttentionOrder & { captured_at?: string | null }): boolean {
   if (o.failure_code !== 'capture_failed' || o.captured_at) return false
@@ -157,6 +173,31 @@ export function hasChargeToRefund(o: AttentionOrder): boolean {
   return isOneOf(CHARGED, o.status) && !!row && !MONEY_GONE.includes(row.status)
 }
 
+/**
+ * The question staff answer before a refund. It names the order, the buyer
+ * (name, else email) and the amount the refund sends back, which is the card
+ * payment's amount, not the order total (part may have been paid another
+ * way), so a click on the wrong row is caught. `money` is the list's own
+ * formatter. Without a card payment the amount is left out.
+ */
+export function refundQuestion(
+  o: {
+    order_number: string
+    buyer_name: string | null
+    buyer_email: string | null
+    payments?: ReadonlyArray<{ kind: string; amount_cents: number }> | null
+  },
+  money: (cents: number) => string
+): string {
+  const card = (o.payments ?? []).find((p) => p.kind === 'tilopay')
+  const person = o.buyer_name?.trim() || o.buyer_email?.trim() || null
+  const what = card ? money(card.amount_cents) : 'el pago'
+  const first = person
+    ? `¿Reembolsar ${what} ${card ? 'a' : 'de'} ${person} (${o.order_number})?`
+    : `¿Reembolsar ${what} del pedido ${o.order_number}?`
+  return `${first}\n\nLuego debes anular la venta en Mindbody y emitir la nota de crédito.`
+}
+
 /** Paid, and the paid-order pipeline has something left to do for it. */
 function hasPipelineWorkLeft(o: OrderState): boolean {
   if (isOneOf(IN_FLIGHT, o.status)) return true
@@ -168,7 +209,8 @@ function hasPipelineWorkLeft(o: OrderState): boolean {
  * behind it and something left to do.
  *  - paid and not finished, or finished with its invoice failed;
  *  - refunded on the card, with the refund still to record in Mindbody;
- *  - a lost slot whose hold on the card was not released.
+ *  - a lost slot whose hold on the card was not released;
+ *  - a gift card issued in Mindbody for another value than it shows.
  *
  * An order with no money behind it never counts, whatever it recorded: a
  * declined card, an abandoned checkout, a slot that was lost and its hold
@@ -176,21 +218,23 @@ function hasPipelineWorkLeft(o: OrderState): boolean {
  * about those, and counting them would bury the orders that do need someone.
  */
 export function needsAttention(o: AttentionOrder): boolean {
-  return hasPipelineWorkLeft(o) || posRefundPending(o) || holdNotReleased(o)
+  return hasPipelineWorkLeft(o) || posRefundPending(o) || holdNotReleased(o) || cardValueMismatch(o)
 }
 
 /**
  * The same rule as a PostgREST `or` filter. Whether a hold was released is
  * written on the card row, in another table, so the caller looks those orders
  * up first: use attentionFilterFor (lib/orders/attentionQuery.ts), which does.
+ * The same goes for a card issued for another value: its note is on gc_orders.
  */
-export function attentionFilter(openHoldOrderIds: readonly string[]): string {
+export function attentionFilter(openHoldOrderIds: readonly string[], valueMismatchOrderIds: readonly string[] = []): string {
+  const ids = [...openHoldOrderIds, ...valueMismatchOrderIds]
   return [
     `status.in.(${IN_FLIGHT.join(',')})`,
     `and(status.eq.fulfilled,failure_code.in.(${OPEN_ON_A_FINISHED_ORDER.join(',')}))`,
     'and(pos_refund_required.eq.true,pos_refund_done_at.is.null)',
     // PostgREST rejects an empty `in.()`.
-    ...(openHoldOrderIds.length > 0 ? [`id.in.(${openHoldOrderIds.join(',')})`] : []),
+    ...(ids.length > 0 ? [`id.in.(${ids.join(',')})`] : []),
   ].join(',')
 }
 

@@ -1,0 +1,39 @@
+-- supabase/migrations/20261203_site_settings_open_policy_dropped.sql
+-- Drops the policy that let anybody write public.site_settings.
+--
+-- supabase/checks/public_access.sql, run on the live database on 2026-12-03
+-- after 20261203_settings_and_wati_log_closed.sql, still lists under
+-- site_settings a policy no file in this repository creates:
+--
+--   "Enable all for service role"  FOR ALL TO public USING (true) WITH CHECK (true)
+--
+-- "TO public" is every role, whatever the name says. Until that migration took
+-- the write privilege away, this policy let anyone holding the public anon key
+-- insert, change and delete the row: the phones and WhatsApp number the site
+-- shows, the hours, and the online discount. The other migration could not
+-- drop it because it did not know the name; its REVOKE is what closed the
+-- table.
+--
+-- Nothing can write through this policy today, so this is not urgent. It is
+-- dropped so that giving a write privilege back later (for instance the
+-- recipe at the end of 20261203_settings_and_wati_log_closed.sql, which lets
+-- an admin save with their own session) does not hand the table to every
+-- signed-in customer again.
+--
+-- The service role does not need it: it bypasses row level security. Reading
+-- stays as it is ("Anyone can view site settings" and "Public read settings").
+--
+-- Safe to run more than once, and on a database that never had the policy.
+
+DROP POLICY IF EXISTS "Enable all for service role" ON public.site_settings;
+
+-- ---------------------------------------------------------------------------
+-- AFTER RUNNING IT, CHECK:
+--
+-- a) supabase/checks/public_access.sql: under site_settings there is no line
+--    "site_settings / Enable all for service role" any more, and the table's
+--    own line still reads "anon: SELECT=anyone | authenticated: SELECT=anyone".
+--
+-- b) /admin/configuracion still loads and still saves (it goes through
+--    /api/admin/settings, which uses the service role), and the site still
+--    shows its phones and hours.

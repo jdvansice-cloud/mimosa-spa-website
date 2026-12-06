@@ -7,23 +7,18 @@ import {
   type UpdateClientData
 } from '@/lib/booking/mindbody'
 import { sanitizeError } from '@/lib/booking/constants'
-import { createClient as createServerSupabase } from '@/lib/supabase/server'
+import { authorizeOwnClient } from '@/lib/portal/ownClient'
 
 // GET /api/portal/profile - Get client profile information with custom fields
+// Requires a session, and only for the caller's own Mindbody client.
 export async function GET(request: NextRequest) {
   try {
     const searchParams = request.nextUrl.searchParams
-    const clientId = searchParams.get('clientId')
     const includeCustomFields = searchParams.get('includeCustomFields') === 'true'
 
-    if (!clientId) {
-      return NextResponse.json(
-        { error: 'Se requiere el ID del cliente' },
-        { status: 400 }
-      )
-    }
-
-    console.log('Portal profile - Fetching client with ID:', clientId, '(type:', typeof clientId, ')')
+    const access = await authorizeOwnClient(searchParams.get('clientId'))
+    if (!access.ok) return access.response
+    const clientId = String(access.clientId)
 
     // Get client with custom fields
     const client = await getClientWithCustomFields(clientId)
@@ -67,36 +62,12 @@ export async function GET(request: NextRequest) {
 // Requires a session, and only for the caller's own Mindbody client.
 export async function PUT(request: NextRequest) {
   try {
-    const supabase = await createServerSupabase()
-    const { data: { user } } = await supabase.auth.getUser()
-    if (!user) {
-      return NextResponse.json({ error: 'No autorizado' }, { status: 401 })
-    }
+    // A body that cannot be read names no client: 401 without a session, 400 with one.
+    const body = await request.json().catch(() => null)
+    const { clientId, updates } = body ?? {}
 
-    const body = await request.json()
-    const { clientId, updates } = body
-
-    // The caller may only update their own Mindbody client (metadata first,
-    // profiles row as fallback — metadata isn't updated for existing users).
-    let ownClientId = Number(user.user_metadata?.mindbody_client_id) || null
-    if (!ownClientId) {
-      const { data: profile } = await supabase
-        .from('profiles')
-        .select('mindbody_client_id')
-        .eq('id', user.id)
-        .single<{ mindbody_client_id: number | null }>()
-      ownClientId = profile?.mindbody_client_id ?? null
-    }
-    if (!ownClientId || Number(clientId) !== Number(ownClientId)) {
-      return NextResponse.json({ error: 'No autorizado' }, { status: 403 })
-    }
-
-    if (!clientId) {
-      return NextResponse.json(
-        { error: 'Se requiere el ID del cliente' },
-        { status: 400 }
-      )
-    }
+    const access = await authorizeOwnClient(clientId)
+    if (!access.ok) return access.response
 
     if (!updates || Object.keys(updates).length === 0) {
       return NextResponse.json(
@@ -105,10 +76,11 @@ export async function PUT(request: NextRequest) {
       )
     }
 
-    // Build update data
+    // Build update data. The id goes last: an `Id` among the changes must not
+    // point the update at another client.
     const updateData: UpdateClientData = {
-      Id: clientId,
-      ...updates
+      ...updates,
+      Id: String(access.clientId)
     }
 
     // Update client in Mindbody

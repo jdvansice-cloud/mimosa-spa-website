@@ -3,11 +3,14 @@
 import { useEffect, useState } from 'react'
 import Link from 'next/link'
 import { useRouter } from 'next/navigation'
+import { useTranslations } from 'next-intl'
 import { AnimatePresence, motion } from 'framer-motion'
 import { X, Calendar, Gift, Trash2, ShoppingBag, Plus } from 'lucide-react'
 import { GIFT_SHOP_PATH } from '@/lib/nav'
 import { bagDisplayTotals, selectBagCount, useBagStore } from '@/lib/bag/store'
 import { usd, usdWhole } from '@/lib/money'
+import { formatTreatmentNames } from '@/lib/giftcards/treatments'
+import { bagDeliveryLine } from '@/lib/giftshop/recap'
 
 const money = usd
 /** "$120" for whole amounts: a card's value, as the campaign artwork writes it. */
@@ -27,6 +30,7 @@ function formatSlot(startDateTime: string, locale: string): string {
 
 export function BagDrawer({ locale }: { locale: string }) {
   const router = useRouter()
+  const tShop = useTranslations('giftShop')
   const { session, giftCards, isOpen, closeBag, clearSession, removeGiftCard } = useBagStore()
   const count = selectBagCount({ session, giftCards })
   const totals = bagDisplayTotals({ session, giftCards })
@@ -44,17 +48,6 @@ export function BagDrawer({ locale }: { locale: string }) {
       alive = false
     }
   }, [])
-
-  const deliveryLine = (g: (typeof giftCards)[number]): string => {
-    if (g.deliveryMethod === 'email' && g.recipientEmail) {
-      return en ? `by email to ${g.recipientEmail}` : `por correo a ${g.recipientEmail}`
-    }
-    if (g.deliveryMethod === 'whatsapp' && g.recipientPhone) {
-      const p = `+${g.recipientPhone.replace(/\D/g, '')}`
-      return en ? `by WhatsApp to ${p}` : `por WhatsApp al ${p}`
-    }
-    return en ? 'delivered to you' : 'te la entregamos a ti'
-  }
 
   // ESC to close + body scroll lock while open
   useEffect(() => {
@@ -191,10 +184,10 @@ export function BagDrawer({ locale }: { locale: string }) {
               )}
 
               {giftCards.map((g) => (
-                <div key={g.key} className="flex items-center justify-between rounded-xl border border-gray-200 p-4">
-                  <div className="flex items-center gap-3">
-                    <Gift className="h-5 w-5 text-gold" />
-                    <div>
+                <div key={g.key} className="flex items-center justify-between gap-3 rounded-xl border border-gray-200 p-4">
+                  <div className="flex min-w-0 items-center gap-3">
+                    <Gift className="h-5 w-5 shrink-0 text-gold" />
+                    <div className="min-w-0">
                       <p className="text-sm font-medium text-dark">
                         {g.name}
                         {g.faceValueCents && g.faceValueCents > g.amountCents ? (
@@ -202,14 +195,24 @@ export function BagDrawer({ locale }: { locale: string }) {
                           <span className="text-rose-700"> · {en ? 'get' : 'recibe'} {wholeMoney(g.faceValueCents)}</span>
                         ) : null}
                       </p>
+                      {g.treatmentNames?.length ? (
+                        <p className="text-xs text-gray-500">{formatTreatmentNames(g.treatmentNames)}</p>
+                      ) : null}
                       <p className="text-xs text-gray-500">
                         {g.recipientName ? `${en ? 'For' : 'Para'} ${g.recipientName} · ` : ''}
-                        {deliveryLine(g)}
+                        {bagDeliveryLine(g, locale)}
                       </p>
                     </div>
                   </div>
-                  <div className="flex items-center gap-2">
-                    <span className="text-sm font-medium text-dark">{money(g.amountCents)}</span>
+                  <div className="flex shrink-0 items-center gap-2">
+                    {g.itbmsCents ? (
+                      <span className="text-right">
+                        <span className="block text-sm font-medium text-dark">{money(g.amountCents)}</span>
+                        <span className="block text-xs text-gray-500">{tShop('itbmsIncluded')}</span>
+                      </span>
+                    ) : (
+                      <span className="text-sm font-medium text-dark">{money(g.amountCents)}</span>
+                    )}
                     <button
                       onClick={() => removeGiftCard(g.key)}
                       className="rounded-lg p-1.5 text-gray-400 hover:bg-red-50 hover:text-red-600"

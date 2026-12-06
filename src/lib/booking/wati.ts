@@ -3,6 +3,8 @@
 // Server-side only - handles WhatsApp notifications
 // ===========================================
 
+import { whatsAppNumber } from '@/lib/portal/phones'
+
 // v1 API uses the full URL including account ID (e.g. https://live-mt-server.wati.io/1036696)
 const WATI_API_URL = process.env.WATI_API_URL || 'https://live-mt-server.wati.io'
 const WATI_ACCESS_TOKEN = process.env.WATI_ACCESS_TOKEN || process.env.WATI_API_KEY
@@ -42,15 +44,10 @@ interface ReminderData {
 // HELPER FUNCTIONS
 // ===========================================
 
+// One way of writing a number, shared with the portal's sign-in code check
+// (lib/portal/phones.ts): digits, with Panama's code in front of eight digits.
 function formatPhoneForWati(phone: string): string {
-  let cleaned = phone.replace(/\D/g, '')
-
-  // Add Panama country code if missing
-  if (!cleaned.startsWith('507') && cleaned.length === 8) {
-    cleaned = '507' + cleaned
-  }
-
-  return cleaned
+  return whatsAppNumber(phone)
 }
 
 // ===========================================
@@ -86,7 +83,11 @@ export function isPlaceholderPhone(phone: string): boolean {
 async function sendTemplate(
   phone: string,
   templateName: string,
-  parameters: Array<{ name: string; value: string }>
+  parameters: Array<{ name: string; value: string }>,
+  // `secret`: the values are a way in (a sign-in code). They are sent, and
+  // written to no log, neither in the request nor in WATI's answer, which
+  // repeats them.
+  options: { secret?: boolean } = {}
 ): Promise<WatiResponse> {
   if (!WATI_ACCESS_TOKEN) {
     console.warn('WATI_ACCESS_TOKEN not configured')
@@ -107,7 +108,15 @@ async function sendTemplate(
   }
 
   try {
-    console.log('WATI request:', url, JSON.stringify(body))
+    console.log(
+      'WATI request:',
+      url,
+      JSON.stringify(
+        options.secret
+          ? { ...body, parameters: parameters.map((p) => ({ name: p.name, value: '[not logged]' })) }
+          : body
+      )
+    )
 
     const response = await fetch(url, {
       method: 'POST',
@@ -125,7 +134,12 @@ async function sendTemplate(
     }
 
     const responseData = await response.json()
-    console.log('WATI response:', JSON.stringify(responseData))
+    console.log(
+      'WATI response:',
+      options.secret
+        ? JSON.stringify({ result: responseData?.result, template_name: templateName })
+        : JSON.stringify(responseData)
+    )
     return responseData
   } catch (error) {
     console.error('WATI API request failed:', error)
@@ -291,7 +305,7 @@ export async function sendOtpCode(
   phone: string,
   otpCode: string
 ): Promise<WatiResponse> {
-  return sendTemplate(phone, 'codigo_verificacion', [{ name: '1', value: otpCode }])
+  return sendTemplate(phone, 'codigo_verificacion', [{ name: '1', value: otpCode }], { secret: true })
 }
 
 // ===========================================

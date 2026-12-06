@@ -1,6 +1,6 @@
 import { describe, it, expect, vi, afterEach } from 'vitest'
 import type { SupabaseClient } from '@supabase/supabase-js'
-import { attentionFilterFor, openHoldOrderIds } from './attentionQuery'
+import { attentionFilterFor, openHoldOrderIds, valueMismatchOrderIds } from './attentionQuery'
 import { fakeSupabase } from '@/lib/testing/fakeSupabase'
 
 afterEach(() => vi.restoreAllMocks())
@@ -67,5 +67,24 @@ describe('attentionFilterFor: the complete "necesitan atención" filter', () => 
     expect(filter).toContain('status.in.(authorized,booked,captured,posted,invoiced)')
     expect(filter).not.toContain('id.in')
     expect(logged).toHaveBeenCalledWith(expect.stringContaining('ALARM'), 'relationship not found')
+  })
+})
+
+describe('valueMismatchOrderIds: purchases with a card issued in Mindbody for another value', () => {
+  const note = 'Valor distinto: la tarjeta MO000012 dice 230.05 y Mindbody la emitió por 200.00 (gift card 10121)'
+  it('finds the orders of the cards that carry the note, and no other', async () => {
+    const db = fakeSupabase({
+      orders: [{ id: 'o1', order_number: 'MO-0007AB' }, { id: 'o2', order_number: 'MO-0007AC' }, { id: 'o3', order_number: 'MO-0007AD' }],
+      gc_orders: [
+        { order_number: 'MO-0007AB-G1', mindbody_error: note },
+        { order_number: 'MO-0007AB-G2', mindbody_error: note },
+        { order_number: 'MO-0007AC-G1', mindbody_error: 'No Mindbody GC product mapped' },
+        { order_number: 'MO-0007AD-G1', mindbody_error: null },
+      ],
+    })
+    expect(await valueMismatchOrderIds(db)).toEqual(['o1'])
+  })
+  it('has no orders to add when no card carries the note', async () => {
+    expect(await valueMismatchOrderIds(fakeSupabase({ orders: [{ id: 'o1', order_number: 'MO-0007AB' }], gc_orders: [] }))).toEqual([])
   })
 })

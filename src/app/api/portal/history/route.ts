@@ -1,27 +1,24 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { getClientVisits, getClientPurchases, getClientSchedule } from '@/lib/booking/mindbody'
 import { sanitizeError } from '@/lib/booking/constants'
+import { authorizeOwnClient } from '@/lib/portal/ownClient'
 
 // GET /api/portal/history - Get client history (visits, purchases, upcoming)
+// Requires a session, and only for the caller's own Mindbody client.
 export async function GET(request: NextRequest) {
   try {
     const searchParams = request.nextUrl.searchParams
-    const clientId = searchParams.get('clientId')
     const type = searchParams.get('type') || 'all' // visits, purchases, upcoming, all
     const startDate = searchParams.get('startDate')
     const endDate = searchParams.get('endDate')
     const limit = searchParams.get('limit')
     const offset = searchParams.get('offset')
 
-    if (!clientId) {
-      return NextResponse.json(
-        { error: 'Se requiere el ID del cliente' },
-        { status: 400 }
-      )
-    }
+    const access = await authorizeOwnClient(searchParams.get('clientId'))
+    if (!access.ok) return access.response
 
     const params = {
-      clientId,
+      clientId: String(access.clientId),
       startDate: startDate || undefined,
       endDate: endDate || undefined,
       limit: limit ? parseInt(limit) : 50,

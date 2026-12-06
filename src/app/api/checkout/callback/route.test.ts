@@ -23,6 +23,12 @@ const state = vi.hoisted(() => ({
   finishingThrows: false,
   // The card payment's row as it was when the booking was asked for.
   paymentWhenBooking: null as Record<string, unknown> | null,
+  // The database does not answer for the order (the loader throws, as the real one does).
+  orderNotAnswered: false,
+  // The look-up of the order by its number is not answered.
+  lookupNotAnswered: false,
+  // The run that books and charges stops on a read that was not answered.
+  chargingStops: false,
 }))
 
 // `after` only runs inside a request Next is serving. Here it keeps the work,
@@ -38,10 +44,14 @@ vi.mock('@/lib/nav', () => ({ SITE_URL: 'https://mimosa.example' }))
 vi.mock('@/lib/payments/tilopay', () => ({ verifyTilopayHash: () => state.hashValid }))
 vi.mock('@/lib/orders/pipeline', async () => {
   const { fakeSupabase: fake } = await import('@/lib/testing/fakeSupabase')
-  const db = () => fake(state.tables as FakeTables)
+  // The route's one read of `orders` is the look-up by order number (the rest are writes).
+  const db = () =>
+    fake(state.tables as FakeTables, { readFails: (table) => table === 'orders' && state.lookupNotAnswered })
   return {
     ordersAdminClient: db,
     loadOrder: async (_: unknown, id: string) => {
+      // As the real loader: not answered is thrown, it is not "no such order".
+      if (state.orderNotAnswered) throw new Error(`order ${id} could not be read: the database did not answer`)
       const order = state.tables.orders.find((o) => o.id === id)
       if (!order) return null
       return {
@@ -55,6 +65,7 @@ vi.mock('@/lib/orders/pipeline', async () => {
       if (opts?.stopOnceCharged) {
         state.pipelineRuns.push(`${id} until charged`)
         state.paymentWhenBooking = { ...state.tables.order_payments.find((p) => p.order_id === id)! }
+        if (state.chargingStops) throw new Error(`order ${id} could not be read (its payments): the database did not answer`)
         if (state.chargeOutcome.ok) order.status = 'captured'
         return state.chargeOutcome
       }
@@ -140,6 +151,9 @@ beforeEach(() => {
   state.chargeOutcome = { ok: true }
   state.paymentWhenBooking = null
   state.finishingThrows = false
+  state.orderNotAnswered = false
+  state.lookupNotAnswered = false
+  state.chargingStops = false
   // Make sure nothing below is checking the test double instead of the route.
   expect(fakeSupabase).toBeTypeOf('function')
 })
@@ -337,6 +351,111 @@ describe('GET /api/checkout/callback with a valid signature', () => {
 
       expect(location(res)).toContain('/es/checkout/gracias?o=MO-0003FD&k=')
       expect(state.pipelineRuns).toEqual(['o1 until charged'])
+    })
+  })
+})
+
+// An order the database does not answer for is not one that does not exist:
+// the loader throws (lib/orders/pipeline.ts). The buyer is on the bank's page
+// until this route answers, and has just paid: an error page with nothing on
+// it tells them nothing, and "we could not find the order" is not true. The
+// order is left as it was, and the orders cron asks Tilopay about it and
+// finishes it.
+describe('GET /api/checkout/callback when the order cannot be read', () => {
+  const approved = (extra: Record<string, string> = {}) => hit({ code: '1', auth: '123456', ...extra })
+  const byId = { returnData: Buffer.from('o1').toString('base64url') }
+  let logged: ReturnType<typeof vi.spyOn>
+  beforeEach(() => {
+    state.hashValid = true
+    logged = vi.spyOn(console, 'error').mockImplementation(() => {})
+  })
+  afterEach(() => vi.restoreAllMocks())
+
+  it.each([
+    ['the order, named by its number', () => (state.orderNotAnswered = true), {}],
+    ['the order, named by its id', () => (state.orderNotAnswered = true), byId],
+    ['the look-up of the order by its number', () => (state.lookupNotAnswered = true), {}],
+  ])('tells a buyer whose redirect says "approved" that the payment is being verified: %s is not answered', async (_what, fail, extra) => {
+    fail()
+
+    const res = await approved(extra)
+    await afterTheResponse()
+
+    expect(res.status).toBe(303)
+    // Fixed text, nothing about the order, and never the signed thank-you link.
+    expect(location(res)).toBe('https://mimosa.example/es/checkout/error?reason=verifying')
+    // Nothing was done on an order nobody could read.
+    expect(state.tables.orders[0]).toMatchObject({ status: 'totals_verified', failure_code: null })
+    expect(state.tables.order_payments[0]).toMatchObject({ status: 'pending', tilopay_tpt: null })
+    expect(state.pipelineRuns).toEqual([])
+    expect(state.emails).toEqual([])
+  })
+
+  it('says in the log which order it could not read', async () => {
+    state.orderNotAnswered = true
+
+    await approved()
+
+    expect(logged).toHaveBeenCalledTimes(1)
+    expect(logged.mock.calls[0].join(' ')).toContain('MO-0003FD')
+    expect(logged.mock.calls[0].join(' ')).toContain('the database did not answer')
+  })
+
+  // The redirect cannot be checked without the order, so what it says picks
+  // between two fixed pages, as it does for a signature that does not validate.
+  it('does not tell a buyer whose redirect does not say "approved" to wait for a confirmation', async () => {
+    state.orderNotAnswered = true
+
+    const res = await hit({ code: '2', description: 'Denegada' })
+
+    expect(location(res)).toBe('https://mimosa.example/es/checkout/error?reason=invalid')
+    expect(state.tables.orders[0]).toMatchObject({ status: 'totals_verified', failure_code: null })
+    expect(state.tables.order_payments[0].status).toBe('pending')
+  })
+
+  it('completes the order when the same link is opened again and the order can be read', async () => {
+    state.orderNotAnswered = true
+    await approved()
+    state.orderNotAnswered = false
+
+    const res = await approved()
+    await afterTheResponse()
+
+    expect(location(res)).toContain('/es/checkout/gracias?o=MO-0003FD&k=')
+    expect(state.tables.orders[0].status).toBe('fulfilled')
+    expect(state.pipelineRuns).toEqual(['o1'])
+  })
+
+  it('still says "not found" for an order number that no order has', async () => {
+    const res = await approved({ order: 'MO-000000' })
+
+    expect(location(res)).toBe('https://mimosa.example/es/checkout/error?reason=notfound')
+    expect(logged).not.toHaveBeenCalled()
+  })
+
+  // The payment is verified and on record by now. The run that books and
+  // charges reads the order again, and stops when that read is not answered.
+  describe('once the payment is on record, when the run that books and charges stops on a read', () => {
+    beforeEach(() => {
+      state.tables.order_items = [{ id: 'i1', order_id: 'o1', item_type: 'service', sort_order: 0, total_cents: 100000 }]
+      state.chargingStops = true
+    })
+
+    it('sends the buyer to the thank-you page, which says "confirming" until the order is charged', async () => {
+      const res = await approved()
+
+      expect(res.status).toBe(303)
+      expect(location(res)).toContain('/es/checkout/gracias?o=MO-0003FD&k=')
+    })
+
+    it('leaves the order authorized, which the orders cron runs again, and starts nothing else', async () => {
+      await approved()
+      await afterTheResponse()
+
+      expect(state.tables.orders[0].status).toBe('authorized')
+      expect(state.tables.order_payments[0]).toMatchObject({ status: 'authorized', tilopay_tpt: '6590904' })
+      expect(state.pipelineRuns).toEqual(['o1 until charged'])
+      expect(logged.mock.calls.flat().join(' ')).toContain('MO-0003FD')
     })
   })
 })

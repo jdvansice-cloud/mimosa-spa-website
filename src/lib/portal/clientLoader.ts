@@ -4,12 +4,10 @@ import type { PortalClient } from './store'
 export interface PortalClientSources {
   /** The signed-in Supabase user. */
   userId: string
-  /** `clientId` from the URL, as the magic-link callback leaves it. */
-  urlClientId: string | null
-  /** The id the browser kept from an earlier visit. */
-  storedClientId: number | null
   /** `mindbody_client_id` from the user's metadata. */
   metadataClientId?: unknown
+  /** The id the browser kept from an earlier visit, maybe somebody else's. */
+  storedClientId: number | null
 }
 
 export interface PortalClientLoader {
@@ -28,14 +26,17 @@ function toClientId(value: unknown): number | null {
 }
 
 /**
- * The id to load, in order: the URL, the one linked to the user in Supabase
- * (`/api/portal/client-id`, the authoritative source), the stored one, the
- * user metadata.
+ * The id to load: the one linked to the user in Supabase
+ * (`/api/portal/client-id`, the authoritative source).
+ *
+ * The profile route answers only for that client and refuses any other id
+ * with 403 (`authorizeOwnClient`). That is why no id is taken from the page
+ * URL: it could only repeat the linked id or be refused. The user metadata
+ * and the stored id are guesses for when the linked id could not be asked
+ * for; the one tied to the user goes first, since the stored one may be
+ * somebody else's. A wrong guess loads nothing.
  */
 async function findClientId(sources: PortalClientSources, fetchImpl: typeof fetch): Promise<number | null> {
-  const fromUrl = toClientId(sources.urlClientId)
-  if (fromUrl) return fromUrl
-
   try {
     const response = await fetchImpl('/api/portal/client-id')
     if (response.ok) {
@@ -46,31 +47,31 @@ async function findClientId(sources: PortalClientSources, fetchImpl: typeof fetc
     console.error('Error fetching client ID from profile:', err)
   }
 
-  return toClientId(sources.storedClientId) ?? toClientId(sources.metadataClientId)
+  return toClientId(sources.metadataClientId) ?? toClientId(sources.storedClientId)
 }
 
 /**
- * Loads the signed-in client's profile once for each user and URL client id.
+ * Loads the signed-in client's profile once for each user.
  *
- * One loader lives as long as the page that made it. It remembers what it
- * already asked for, so calling `load` again for the same user and URL id
- * (an effect that runs again, a repeated auth event) makes no request. The
- * profile request is a Mindbody API call, which is metered.
+ * One loader lives as long as the page that made it. It remembers who it
+ * already asked for, so calling `load` again for the same user (an effect
+ * that runs again, a repeated auth event) makes no request. The profile
+ * request is a Mindbody API call, which is metered.
  */
 export function createPortalClientLoader({ onLoaded, fetchImpl }: PortalClientLoaderOptions): PortalClientLoader {
   const request: typeof fetch = fetchImpl ?? ((input, init) => fetch(input, init))
   let loadedFor: string | null = null
   let loading: Promise<void> = Promise.resolve()
 
-  const loadOnce = async (sources: PortalClientSources, key: string) => {
+  const loadOnce = async (sources: PortalClientSources) => {
     try {
       const clientId = await findClientId(sources, request)
       if (!clientId) return
       const response = await request(`/api/portal/profile?clientId=${clientId}`)
       if (!response.ok) return
       const data = await response.json()
-      // Another user or URL id was asked for meanwhile: this answer is stale.
-      if (loadedFor !== key) return
+      // Another user was asked for meanwhile: this answer is stale.
+      if (loadedFor !== sources.userId) return
       onLoaded(data.client, clientId)
     } catch (err) {
       console.error('Error loading portal client:', err)
@@ -79,10 +80,9 @@ export function createPortalClientLoader({ onLoaded, fetchImpl }: PortalClientLo
 
   return {
     load(sources) {
-      const key = `${sources.userId}|${sources.urlClientId ?? ''}`
-      if (key !== loadedFor) {
-        loadedFor = key
-        loading = loadOnce(sources, key)
+      if (sources.userId !== loadedFor) {
+        loadedFor = sources.userId
+        loading = loadOnce(sources)
       }
       return loading
     },

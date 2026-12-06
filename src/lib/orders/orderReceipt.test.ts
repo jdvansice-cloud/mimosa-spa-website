@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest'
-import { buildOrderReceiptData, buildSingleCardReceiptData, deliveryLine, purchaseDateLabel, valueLabel, moneyLabel, noticeCardLabel, type ReceiptChild } from './orderReceipt'
+import { buildOrderReceiptData, buildSingleCardReceiptData, deliveryLine, purchaseDateLabel, valueLabel, moneyLabel, noticeCardLabel, noticeCardLine, pickupNoticeEmail, type ReceiptChild } from './orderReceipt'
 import { orderReceiptEmail } from '@/lib/email/templates/orderReceipt'
 import type { LoadedOrder } from './pipeline'
 
@@ -142,12 +142,13 @@ describe('single-card receipt (standalone shop)', () => {
     expect(d.payments[0]).toEqual({ method: 'American Express', amountLabel: '$50.00', authorization: '654321', transactionId: '777' })
     expect(d.lines[0]).toMatchObject({ giftUrl: 'https://www.mimosaretreat.com/gift/tokZ', serial: 'MO000009' })
   })
-  it('an experience shows its ITBMS', () => {
+  it('an experience shows what was paid, with no ITBMS line', () => {
     const d = buildSingleCardReceiptData({
       order: { ...child(1, { total_cents: 10700, base_amount_cents: 10000, itbms_cents: 700, face_value_cents: 10700 }), buyer_name: 'Juan', buyer_email: 'j@x.co', locale: 'es' },
       card: { view_token: 't', serial: 's' }, siteUrl: 'https://x', now,
     })
-    expect(d).toMatchObject({ subtotalLabel: '$100.00', taxLabel: '$7.00', totalLabel: '$107.00' })
+    expect(d).toMatchObject({ subtotalLabel: null, taxLabel: null, totalLabel: '$107.00' })
+    expect(orderReceiptEmail(d).html).not.toContain('ITBMS')
   })
 })
 
@@ -213,5 +214,103 @@ describe('receipt with several gift cards', () => {
       now,
     })
     expect(d.lines[0].kind === 'gift_card' && d.lines[0].position).toBeFalsy()
+  })
+})
+
+describe('receipt for a treatment gift card', () => {
+  const treatmentCard = child(1, { item_name: 'Gift Card de tratamientos', total_cents: 23005, base_amount_cents: 21500,
+    itbms_cents: 1505, face_value_cents: 23005, treatment_names: ['Masaje Relajante', 'Masaje Relajante', 'Facial Hidratante'] })
+  const data = buildOrderReceiptData({ loaded: loaded(), children: [treatmentCard, child(2)], cards, siteUrl: 'https://www.mimosaretreat.com', now })
+  it('states the value put on the card and lists its treatments, one per line', () => {
+    expect(data.lines[0]).toMatchObject({ name: 'Gift Card de tratamientos', valueLabel: '$230.05',
+      valueLine: 'Valor de la gift card: $230.05', treatments: ['2× Masaje Relajante', 'Facial Hidratante'] })
+  })
+  it('adds neither to a card without treatments', () => {
+    expect((data.lines[1] as { treatments?: string[] | null }).treatments ?? null).toBeNull()
+    expect((data.lines[1] as { valueLine?: string | null }).valueLine ?? null).toBeNull()
+  })
+  it('prints both in the email, each treatment on its own line', () => {
+    const { html } = orderReceiptEmail(data)
+    expect(html).toContain('Valor de la gift card: $230.05')
+    expect(html).toContain('Incluye:')
+    expect(html).toContain('>• 2× Masaje Relajante</div>')
+    expect(html).toContain('>• Facial Hidratante</div>')
+  })
+  it('never mentions ITBMS or a subtotal on a purchase of gift cards only', () => {
+    // As the checkout stores a treatment card's order: the tax is inside the total.
+    const l = loaded({ subtotal_cents: 28005, tax_cents: 1505, total_cents: 28005 })
+    l.items = [{ ...l.items[0], gc_catalog_item_id: null, unit_price_cents: 23005, tax_cents: 1505, total_cents: 23005 }, l.items[1]]
+    const d = buildOrderReceiptData({ loaded: l, children: [treatmentCard, child(2)], cards, siteUrl: 'https://x', now })
+    expect(d).toMatchObject({ subtotalLabel: null, taxLabel: null, totalLabel: '$280.05' })
+    const { html } = orderReceiptEmail(d)
+    expect(html).not.toContain('ITBMS')
+    expect(html).not.toContain('Subtotal')
+  })
+  it('still shows the ITBMS of a service bought in the same purchase', () => {
+    const l = loaded({ subtotal_cents: 15700, tax_cents: 700, total_cents: 15700 })
+    l.items = [l.items[0], { ...l.items[1], item_type: 'service' as const, name_es: 'Masaje Relajante', unit_price_cents: 10700, tax_cents: 700, total_cents: 10700 }]
+    const d = buildOrderReceiptData({ loaded: l, children: [child(1)], cards, siteUrl: 'https://x', now })
+    expect(d).toMatchObject({ subtotalLabel: '$157.00', taxLabel: '$7.00', totalLabel: '$157.00' })
+  })
+  it('tells staff which treatments a card holds', () => {
+    expect(noticeCardLine(treatmentCard, cards.get('card-1')))
+      .toBe('Gift Card de tratamientos (vale $230.05) → Ana Pérez (MO000001): 2× Masaje Relajante · Facial Hidratante')
+    expect(noticeCardLine(child(2), undefined)).toBe('Gift Card $50 → Luis Gómez (s/n)')
+  })
+})
+
+// A physical card picked up at a spa: the buyer is told where and that the spa
+// writes when it is ready; the receipt still carries the digital card's link.
+describe('receipt and staff notice of a card picked up at a spa', () => {
+  const picked = child(2, { pickup_config_id: 'cfg-cde' })
+  const spaNames = new Map([['cfg-cde', 'Costa del Este']])
+
+  it('describes the delivery as a pick-up at the named spa', () => {
+    expect(deliveryLine(picked, 'es', now, 'Costa del Este')).toBe('Para recoger en Costa del Este: te avisaremos por correo cuando esté lista.')
+    expect(deliveryLine(picked, 'en', now, 'Costa del Este')).toBe('To pick up at Costa del Este: we will let you know by email when it is ready.')
+    expect(deliveryLine(picked, 'es', now)).toBe('Para recoger en el spa: te avisaremos por correo cuando esté lista.')
+  })
+
+  it('keeps the link to the digital card on the bag receipt', () => {
+    const d = buildOrderReceiptData({ loaded: loaded(), children: [child(1), picked], cards, spaNames, siteUrl: 'https://www.mimosaretreat.com', now })
+    expect(d.lines[1]).toMatchObject({
+      deliveryLine: 'Para recoger en Costa del Este: te avisaremos por correo cuando esté lista.',
+      giftUrl: 'https://www.mimosaretreat.com/gift/tokB',
+      serial: 'MO000002',
+    })
+    expect(d.lines[0]).toMatchObject({ deliveryLine: 'enviada por correo a ana@example.com' })
+    expect(orderReceiptEmail(d).html).toContain('https://www.mimosaretreat.com/gift/tokB')
+  })
+
+  it('keeps the link on the standalone shop receipt too', () => {
+    const d = buildSingleCardReceiptData({
+      order: { ...picked, buyer_name: 'Juan', buyer_email: 'juan@example.com', locale: 'es' },
+      card: { view_token: 'tokZ', serial: 'MO000009' }, spaName: 'Costa del Este', siteUrl: 'https://x', now,
+    })
+    expect(d.lines[0]).toMatchObject({
+      deliveryLine: 'Para recoger en Costa del Este: te avisaremos por correo cuando esté lista.',
+      giftUrl: 'https://x/gift/tokZ',
+    })
+  })
+
+  it('tells staff where the card is picked up', () => {
+    expect(noticeCardLine(picked, cards.get('card-2'), 'Costa del Este'))
+      .toBe('Gift Card $50 → Luis Gómez (MO000002) · Para recoger en Costa del Este')
+    expect(noticeCardLine(child(1), cards.get('card-1'))).toBe('Gift Card $50 → Ana Pérez (MO000001)')
+  })
+
+  it('writes the spa its own notice, without saying where the sale is recorded', () => {
+    const mail = pickupNoticeEmail({
+      spaName: 'Costa del Este', orderNumber: 'MO-0003F8', buyerName: 'Juan <b>', buyerEmail: 'juan@example.com',
+      cardLines: ['Gift Card $50 → Luis Gómez (MO000002)'],
+    })
+    expect(mail.subject).toBe('Para recoger en Costa del Este: 1 gift card · MO-0003F8')
+    expect(mail.html).toContain('Para recoger en Costa del Este')
+    expect(mail.html).toContain('Gift Card $50 → Luis Gómez (MO000002)')
+    expect(mail.html).toContain('juan@example.com')
+    expect(mail.html).toContain('Juan &lt;b&gt;')
+    expect(mail.html).toContain('<p>Preparar la tarjeta física con su estuche y marcarla lista en «Por entregar»: el comprador recibe el aviso por correo.</p>')
+    expect(mail.html).not.toMatch(/Preparen|avisen/)
+    expect(mail.html).not.toMatch(/registrad|Mindbody|Origen|administraci/i)
   })
 })

@@ -4,6 +4,7 @@ import { giftshopAdminClient } from '@/lib/giftshop/data'
 import { signOrderNumber } from '@/lib/giftshop/sign'
 import { SITE_URL } from '@/lib/nav'
 import { thankYouSentence, isSelfDelivery, discountLine } from '@/lib/giftshop/thankYou'
+import { pickupSpas } from '@/lib/giftshop/pickupBranches'
 
 export const dynamic = 'force-dynamic'
 export const metadata = { robots: { index: false, follow: false } }
@@ -36,14 +37,18 @@ export default async function GraciasPage({
     buyer_email: string
     scheduled_send_at: string | null
     gift_card_id: string | null
+    /** Pick-up migration: absent until it runs, set only on a pick-up card. */
+    pickup_config_id?: string | null
   } | null = null
   let giftUrl: string | null = null
+  let spaName: string | null = null
 
   if (o && k && k === signOrderNumber(o)) {
     const supabase = giftshopAdminClient()
     const { data } = await supabase
       .from('gc_orders')
-      .select('order_number, status, item_name, total_cents, face_value_cents, base_amount_cents, itbms_cents, recipient_name, recipient_email, recipient_phone, delivery_email, delivery_whatsapp, buyer_email, scheduled_send_at, gift_card_id')
+      // '*' so the pick-up column is read when it exists and not asked for before the migration runs.
+      .select('*')
       .eq('order_number', o)
       .single()
     order = data
@@ -55,20 +60,24 @@ export default async function GraciasPage({
         .single()
       if (card?.view_token) giftUrl = `${SITE_URL}/gift/${card.view_token}`
     }
+    // A pick-up card names its spa; a failed read says "el spa".
+    if (order?.pickup_config_id) {
+      spaName = (await pickupSpas(supabase, [order.pickup_config_id])).get(order.pickup_config_id)?.name ?? null
+    }
   }
 
   return (
     <div className="min-h-[70vh] bg-cream flex items-center justify-center px-4 py-16">
       <div className="bg-white rounded-3xl shadow-card p-8 md:p-10 max-w-md w-full text-center">
-        <div className="w-14 h-14 bg-gold/15 rounded-full flex items-center justify-center mx-auto mb-4">
-          <Check className="h-7 w-7 text-gold-600" />
+        <div className="w-14 h-14 bg-green-600 rounded-full flex items-center justify-center mx-auto mb-4">
+          <Check className="h-7 w-7 text-white" strokeWidth={3} />
         </div>
         <h1 className="text-2xl font-display font-semibold text-dark mb-2">
           {en ? 'Payment received!' : '¡Pago recibido!'}
         </h1>
         {order ? (
           <>
-            <p className="text-sm text-dark mb-2">{thankYouSentence(order, en ? 'en' : 'es')}</p>
+            <p className="text-sm text-dark mb-2">{thankYouSentence(order, en ? 'en' : 'es', spaName)}</p>
             <p className="text-sm text-warm-gray mb-5">
               {en ? `We sent your receipt to ${order.buyer_email}.` : `Enviamos tu comprobante a ${order.buyer_email}.`}
             </p>

@@ -5,15 +5,24 @@ import { getGiftCardBalance, getPricingOptionForSessionType } from '@/lib/bookin
 import { SITE_URL } from '@/lib/nav'
 import { ordersAdminClient, runPaidOrderPipeline } from '@/lib/orders/pipeline'
 import { computeOrderTotals } from '@/lib/orders/totals'
+import { asDiscountPercent } from '@/lib/orders/onlineDiscount'
 import { validatePromoCode } from '@/lib/orders/promo'
 import type { OrderItemInput } from '@/lib/orders/types'
 import { signOrderNumber } from '@/lib/giftshop/sign'
-import { buildGiftCardLine, giftCardItemExtras, type BagGiftCardInput, type CatalogItemLite } from '@/lib/orders/giftCardItems'
+import {
+  buildGiftCardLine, buildTreatmentCardLine, giftCardItemExtras,
+  TREATMENT_CARD_PRICE_CHANGED, TREATMENT_CARD_UNAVAILABLE,
+  type BagGiftCardInput, type CatalogItemLite, type GiftCardLine,
+} from '@/lib/orders/giftCardItems'
+import { loadTreatmentCardOptions, panamaToday, readTreatmentsCardId } from '@/lib/giftshop/treatmentOptions'
+import type { TreatmentCardOptions } from '@/lib/giftshop/treatmentCard'
+import { pickupBranches } from '@/lib/giftshop/pickupBranches'
 
 /**
  * POST /api/checkout — create a unified order (services + gift cards) and
  * start the prepay flow. Never trusts client prices: services are re-priced
- * from Mindbody, gift cards from gc_catalog_items. Returns either
+ * from Mindbody, gift cards from gc_catalog_items, treatment gift cards from
+ * treatment_settings and promotions (refused if the bag showed another total). Returns either
  * { url } (Tilopay hosted checkout for the card portion) or
  * { paid: true, redirect } (gift cards covered everything).
  *
@@ -31,6 +40,27 @@ interface SessionInput {
 type GiftCardInput = BagGiftCardInput
 
 const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/
+
+/** The order line every priced gift card shares, catalogue or treatments. */
+function giftCardLineItem(line: GiftCardLine): OrderItemInput {
+  return {
+    itemType: 'gift_card',
+    quantity: 1,
+    nameEs: line.nameEs,
+    nameEn: line.nameEn,
+    unitPriceCents: line.unitPriceCents, // tax-inclusive, on the sale price when set
+    taxRateCode: line.taxRateCode,
+    gcRecipientName: line.recipientName,
+    gcRecipientEmail: line.recipientEmail ?? undefined,
+    gcRecipientPhone: line.recipientPhone ?? undefined,
+    gcDeliveryMethod: line.deliveryMethod,
+    gcMessage: line.message ?? undefined,
+    gcDeliveryDate: line.deliveryDate ?? undefined,
+    gcDesignSlug: line.designSlug,
+    gcFaceValueCents: line.faceValueCents,
+    gcPickupConfigId: line.pickupConfigId ?? undefined,
+  }
+}
 
 export async function POST(request: NextRequest) {
   const rl = checkRateLimit(`checkout:${getClientIdentifier(request)}`, RATE_LIMIT_AUTH)
@@ -171,19 +201,68 @@ export async function POST(request: NextRequest) {
 
   if (giftCards.length > 0) {
     const todayIso = new Date().toLocaleDateString('en-CA', { timeZone: 'America/Panama' })
-    const ids = [...new Set(giftCards.map(g => g.catalogItemId))]
-    const { data: rows } = await supabase
-      .from('gc_catalog_items')
-      .select('id, kind, name_es, name_en, amount_cents, sale_amount_cents, treatment_names, default_design_slug, is_active')
-      .in('id', ids)
-    const catalogById = new Map((rows ?? []).map(r => [r.id as string, r as CatalogItemLite]))
+    // A treatment card carries a selection and no catalogue item.
+    const isTreatmentCard = (g: GiftCardInput) => g.selection !== undefined
+    const ids = [...new Set(giftCards.filter(g => !isTreatmentCard(g)).map(g => g.catalogItemId))]
+    const catalogById = new Map<string, CatalogItemLite>()
+    if (ids.length > 0) {
+      const { data: rows } = await supabase
+        .from('gc_catalog_items')
+        .select('id, kind, name_es, name_en, amount_cents, sale_amount_cents, treatment_names, default_design_slug, is_active')
+        .in('id', ids)
+      for (const r of rows ?? []) catalogById.set(r.id as string, r as CatalogItemLite)
+    }
+    // Read only when the bag holds a treatment card, so a purchase without one
+    // reads and writes exactly what it did before treatment cards existed.
+    let treatmentOptions: TreatmentCardOptions | null = null
+    // Panama's date, so a promotion bought on its last evening there still counts.
+    const treatmentToday = panamaToday()
+    // The spas that offer pick-up, read again here (the bag's choice is not
+    // trusted) and only when a card asks for pick-up: a bag without one reads
+    // exactly what it did before pick-up existed. None = every pick-up refused.
+    const pickupIds = giftCards.some(g => g.deliveryMethod === 'pickup')
+      ? (await pickupBranches(supabase)).map(b => b.id)
+      : []
     for (const g of giftCards) {
       const designSlug = typeof g.designSlug === 'string' && /^[a-z0-9-]{1,40}$/.test(g.designSlug)
         ? g.designSlug : undefined
+
+      if (isTreatmentCard(g)) {
+        if (!treatmentOptions) {
+          // Sold only once the owner has filled in the Mindbody card they are sold as.
+          // An unreadable setting counts as not filled in: nothing is charged.
+          const shopCard = await readTreatmentsCardId(supabase)
+          if (!shopCard.ok || shopCard.cardId === null) {
+            return NextResponse.json({ error: 'Gift card no disponible' }, { status: 409 })
+          }
+          try {
+            treatmentOptions = await loadTreatmentCardOptions(supabase, treatmentToday)
+          } catch (e) {
+            // Answered like an unreadable catalogue: nothing is charged and no order is made.
+            console.error('treatment card options read failed:', e)
+            return NextResponse.json({ error: 'Gift card no disponible' }, { status: 409 })
+          }
+        }
+        const built = buildTreatmentCardLine({ ...g, designSlug }, treatmentOptions, { todayIso: treatmentToday, pickupBranches: pickupIds })
+        if (!built.ok) {
+          const stale = built.error === TREATMENT_CARD_UNAVAILABLE || built.error === TREATMENT_CARD_PRICE_CHANGED
+          return NextResponse.json({ error: built.error }, { status: stale ? 409 : 400 })
+        }
+        const line = built.line
+        items.push({
+          ...giftCardLineItem(line),
+          gcKind: 'treatments',
+          gcTreatmentNames: line.treatmentNames ?? undefined,
+          gcPromotionId: line.promotionId ?? undefined,
+          gcPromotionName: line.promotionName ?? undefined,
+        })
+        continue
+      }
+
       const built = buildGiftCardLine(
         { ...g, designSlug },
-        catalogById.get(g.catalogItemId),
-        { whatsappEnabled: gcSettings?.whatsapp_delivery_enabled === true, todayIso }
+        g.catalogItemId === undefined ? undefined : catalogById.get(g.catalogItemId),
+        { whatsappEnabled: gcSettings?.whatsapp_delivery_enabled === true, todayIso, pickupBranches: pickupIds }
       )
       if (!built.ok) {
         return NextResponse.json(
@@ -191,24 +270,7 @@ export async function POST(request: NextRequest) {
           { status: built.error === 'Gift card no disponible' ? 409 : 400 }
         )
       }
-      const line = built.line
-      items.push({
-        itemType: 'gift_card',
-        quantity: 1,
-        nameEs: line.nameEs,
-        nameEn: line.nameEn,
-        unitPriceCents: line.unitPriceCents, // tax-inclusive, on the sale price when set
-        taxRateCode: line.taxRateCode,
-        gcCatalogItemId: line.catalogItemId,
-        gcRecipientName: line.recipientName,
-        gcRecipientEmail: line.recipientEmail ?? undefined,
-        gcRecipientPhone: line.recipientPhone ?? undefined,
-        gcDeliveryMethod: line.deliveryMethod,
-        gcMessage: line.message ?? undefined,
-        gcDeliveryDate: line.deliveryDate ?? undefined,
-        gcDesignSlug: line.designSlug,
-        gcFaceValueCents: line.faceValueCents,
-      })
+      items.push({ ...giftCardLineItem(built.line), gcCatalogItemId: built.line.catalogItemId ?? undefined })
     }
   }
 
@@ -229,7 +291,8 @@ export async function POST(request: NextRequest) {
   } else if (hasServices) {
     const { data: site } = await supabase
       .from('site_settings').select('online_discount_active, online_discount_percent').limit(1).maybeSingle()
-    const pct = site?.online_discount_active ? Number(site.online_discount_percent) || 0 : 0
+    // Only a percent from 0 to 100 is a discount: anything else stored there takes nothing off.
+    const pct = site?.online_discount_active ? (asDiscountPercent(site.online_discount_percent) ?? 0) : 0
     if (pct > 0) {
       discountByLine = items.map(it =>
         it.itemType === 'service' ? Math.round((it.unitPriceCents * it.quantity * pct) / 100) : 0
@@ -347,12 +410,33 @@ export async function POST(request: NextRequest) {
 
   // ---- Full gift-card cover: no gateway, run the pipeline right now ----
   if (cardCents <= 0) {
-    await supabase.from('orders')
+    const { data: claimed } = await supabase.from('orders')
       .update({ status: 'authorized', authorized_at: new Date().toISOString() })
       .eq('id', order.id).eq('status', 'totals_verified')
+      .select('id')
     await supabase.from('order_payments')
       .update({ status: 'authorized' }).eq('order_id', order.id).eq('kind', 'gift_card')
-    const outcome = await runPaidOrderPipeline(order.id, request.nextUrl.origin)
+    let outcome: Awaited<ReturnType<typeof runPaidOrderPipeline>>
+    try {
+      outcome = await runPaidOrderPipeline(order.id, request.nextUrl.origin)
+    } catch (e) {
+      // The run stopped on a read the database did not answer (it throws for
+      // that). An error with nothing in it left the buyer on this page with
+      // their bag, free to order again, while the first order went on.
+      console.error(
+        'Checkout: the run of', order.order_number, 'stopped',
+        claimed?.length ? '(the cron runs it again):' : '(and the order was not taken as paid):',
+        e instanceof Error ? e.message : e
+      )
+      // Taken as paid: the orders cron runs it again, and the thank-you page
+      // says "we are confirming your payment, do not pay again" until then.
+      if (claimed?.length) {
+        return NextResponse.json({ paid: true, redirect: graciasUrl, orderNumber: order.order_number })
+      }
+      // Not taken: no run is coming for it, so the buyer is not told to wait.
+      // Nothing was booked and no gift card was redeemed.
+      return NextResponse.json({ error: 'No pudimos completar el pedido. Intenta de nuevo.' }, { status: 500 })
+    }
     if (!outcome.ok && outcome.reason === 'not_paid') {
       // The claim above did not take (a database error): nothing was booked
       // and no gift card was redeemed, so the buyer is not told it is paid.

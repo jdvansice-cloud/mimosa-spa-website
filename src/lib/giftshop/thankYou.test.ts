@@ -1,5 +1,13 @@
 import { describe, it, expect } from 'vitest'
-import { thankYouSentence, isSelfDelivery, discountLine, isPaidStatus, giftForwardUrl, type ThankYouOrder } from './thankYou'
+import { thankYouSentence, isSelfDelivery, isPickup, pickupLine, discountLine, isPaidStatus, giftForwardUrl, cardValueLine, type ThankYouOrder } from './thankYou'
+
+describe('cardValueLine', () => {
+  it('states the value put on the card, the same on the receipt and the thank-you page, with no ITBMS', () => {
+    expect(cardValueLine(23005, 'es')).toBe('Valor de la gift card: $230.05')
+    expect(cardValueLine(23005, 'en')).toBe('Gift card value: $230.05')
+    expect(cardValueLine(21400, 'es')).toBe('Valor de la gift card: $214.00')
+  })
+})
 
 describe('discountLine', () => {
   const o = { faceValueCents: 10000, baseAmountCents: 8000, totalCents: 8000, itbmsCents: 0, locale: 'es' }
@@ -62,6 +70,21 @@ describe('thankYouSentence', () => {
     expect(thankYouSentence(base, 'en')).toBe("Here is María's gift card. Share it whenever you like.")
     expect(isSelfDelivery(base)).toBe(true)
     expect(isSelfDelivery({ ...base, delivery_email: true })).toBe(false)
+  })
+
+  // A pick-up card has no channel either, but it is not one the buyer hands over.
+  it('pick-up at a spa', () => {
+    const o = { ...base, pickup_config_id: 'cfg-cde' }
+    expect(thankYouSentence(o, 'es', 'Costa del Este')).toBe('Para recoger en Costa del Este: te avisaremos por correo cuando esté lista.')
+    expect(thankYouSentence(o, 'en', 'Costa del Este')).toBe('To pick up at Costa del Este: we will let you know by email when it is ready.')
+    expect(isSelfDelivery(o)).toBe(false)
+    expect(isPickup(o)).toBe(true)
+    expect(isPickup(base)).toBe(false)
+  })
+
+  it('pick-up at a spa whose name could not be read', () => {
+    expect(thankYouSentence({ ...base, pickup_config_id: 'cfg-cde' }, 'es')).toBe('Para recoger en el spa: te avisaremos por correo cuando esté lista.')
+    expect(pickupLine(null, 'en')).toBe('To pick up at the spa: we will let you know by email when it is ready.')
   })
 })
 

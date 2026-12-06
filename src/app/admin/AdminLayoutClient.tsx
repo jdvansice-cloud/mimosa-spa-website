@@ -5,13 +5,18 @@ import { usePathname } from 'next/navigation'
 import { Menu } from 'lucide-react'
 import { AuthProvider, ProtectedRoute } from '@/components/auth'
 import { AdminSidebar } from '@/components/admin/AdminSidebar'
-import { findActiveItem, resolveNav } from '@/components/admin/adminNav'
+import { findActiveItem, pickupMenuFrom, resolveNav, type PickupMenu } from '@/components/admin/adminNav'
+import { PICKUPS_CHANGED_EVENT } from '@/lib/giftshop/pickupScreen'
+
+const NO_PICKUP_MENU: PickupMenu = { pickupEnabled: false, pickupPending: 0 }
 
 interface AdminLayoutClientProps {
   children: React.ReactNode
   isLocationRestricted?: boolean
   locationName?: string | null
   isMobileManager?: boolean
+  /** A branch desk that also gets the online sales screens (lib/admin/scope.ts). */
+  onlineSales?: boolean
 }
 
 export function AdminLayoutClient({
@@ -19,11 +24,36 @@ export function AdminLayoutClient({
   isLocationRestricted = false,
   locationName = null,
   isMobileManager = false,
+  onlineSales = false,
 }: AdminLayoutClientProps) {
   const pathname = usePathname()
   const isLoginPage = pathname === '/admin/login'
   const [menuOpen, setMenuOpen] = useState(false)
   const menuButtonRef = useRef<HTMLButtonElement>(null)
+
+  // "Por entregar" in the menu: shown while pick-up is on or cards wait, with
+  // their count. Read again on every navigation and after an action on that
+  // screen; mobile managers have no gift card menu.
+  const [pickupMenu, setPickupMenu] = useState<PickupMenu>(NO_PICKUP_MENU)
+  useEffect(() => {
+    if (isLoginPage || isMobileManager) return
+    let cancelled = false
+    const read = async () => {
+      try {
+        const res = await fetch('/api/admin/giftcards/pickups?count=1')
+        const body = await res.json().catch(() => null)
+        if (!cancelled) setPickupMenu(pickupMenuFrom(res.ok, body))
+      } catch {
+        if (!cancelled) setPickupMenu(NO_PICKUP_MENU)
+      }
+    }
+    void read()
+    window.addEventListener(PICKUPS_CHANGED_EVENT, read)
+    return () => {
+      cancelled = true
+      window.removeEventListener(PICKUPS_CHANGED_EVENT, read)
+    }
+  }, [pathname, isLoginPage, isMobileManager])
 
   // Close the drawer on navigation
   useEffect(() => { setMenuOpen(false) }, [pathname])
@@ -51,9 +81,9 @@ export function AdminLayoutClient({
 
   // Name the current screen in the mobile bar — the page's own <h1> scrolls away.
   const activeLabel = useMemo(() => {
-    const nav = resolveNav({ isMobileManager, isLocationRestricted })
+    const nav = resolveNav({ isMobileManager, isLocationRestricted, onlineSales, ...pickupMenu })
     return findActiveItem(pathname, nav)?.item.label ?? null
-  }, [pathname, isMobileManager, isLocationRestricted])
+  }, [pathname, isMobileManager, isLocationRestricted, onlineSales, pickupMenu])
 
   return (
     <AuthProvider>
@@ -93,6 +123,9 @@ export function AdminLayoutClient({
               isLocationRestricted={isLocationRestricted}
               locationName={locationName}
               isMobileManager={isMobileManager}
+              onlineSales={onlineSales}
+              pickupEnabled={pickupMenu.pickupEnabled}
+              pickupPending={pickupMenu.pickupPending}
               isOpen={menuOpen}
               onClose={() => setMenuOpen(false)}
             />

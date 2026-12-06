@@ -1,18 +1,31 @@
 // Pure gift-card helpers for the unified bag (no I/O, no Supabase, no fetch).
 //  - buildGiftCardLine: validates a bag gift-card input against a catalog row
 //    and prices it (used by POST /api/checkout).
+//  - buildTreatmentCardLine: validates a treatment card (no catalog row) and
+//    prices its selection from the server's own lists (used by POST /api/checkout).
 //  - giftCardChildRow: maps a paid order_items gift-card row + its parent
 //    order into a gc_orders insert (used by the orders pipeline hand-off).
-import { lineDelivery, resolveDelivery } from '@/lib/giftshop/delivery'
+import { lineDelivery, resolveDelivery, type DeliveryMethod } from '@/lib/giftshop/delivery'
 import { itbmsCentsFor } from '@/lib/giftshop/data'
+import { formatTreatmentNames } from '@/lib/giftcards/treatments'
+import {
+  priceTreatmentCard, treatmentCardName, type TreatmentCardOptions, type TreatmentSelection,
+} from '@/lib/giftshop/treatmentCard'
 
 export interface BagGiftCardInput {
-  catalogItemId: string
+  /** Absent on a treatment card. */
+  catalogItemId?: string
+  /** A treatment card: what the buyer put on it, as the browser sent it (not trusted). */
+  selection?: TreatmentSelection
+  /** A treatment card: the total the bag showed, tax included. Paying stops if the server's differs. */
+  expectedTotalCents?: number
   recipientName?: string
   recipientEmail?: string
   recipientPhone?: string
   /** undefined = legacy email rule in resolveDelivery */
-  deliveryMethod?: 'email' | 'whatsapp' | 'self'
+  deliveryMethod?: DeliveryMethod
+  /** A 'pickup' card: the spa (gift_card_serial_config id) chosen in the bag. Checked again here, never trusted. */
+  pickupConfigId?: string
   message?: string
   /** YYYY-MM-DD */
   deliveryDate?: string
@@ -33,8 +46,9 @@ export interface CatalogItemLite {
 }
 
 export interface GiftCardLine {
-  catalogItemId: string
-  kind: 'monetary' | 'experience'
+  /** null on a treatment card, which has no catalogue item. */
+  catalogItemId: string | null
+  kind: 'monetary' | 'experience' | 'treatments'
   nameEs: string
   nameEn: string
   /** tax-inclusive */
@@ -48,13 +62,18 @@ export interface GiftCardLine {
   recipientName: string
   recipientEmail: string | null
   recipientPhone: string | null
-  deliveryMethod: 'email' | 'whatsapp' | 'self'
+  deliveryMethod: DeliveryMethod
   deliveryEmail: boolean
   deliveryWhatsapp: boolean
+  /** The spa where a 'pickup' card is collected; null for every other card. */
+  pickupConfigId: string | null
   message: string | null
   deliveryDate: string | null
   designSlug: string
   treatmentNames: string[] | null
+  /** The promotion a treatment card holds (its id and Spanish title); null otherwise. */
+  promotionId: string | null
+  promotionName: string | null
 }
 
 export type GiftCardLineResult = { ok: true; line: GiftCardLine } | { ok: false; error: string }
@@ -72,13 +91,25 @@ function trimmed(v: unknown): string {
   return typeof v === 'string' ? v.trim() : ''
 }
 
-export function buildGiftCardLine(
-  input: BagGiftCardInput,
-  item: CatalogItemLite | undefined,
-  opts: { whatsappEnabled: boolean; todayIso: string /* YYYY-MM-DD, Panama */ }
-): GiftCardLineResult {
-  if (!item || !item.is_active) return { ok: false, error: 'Gift card no disponible' }
+export const TREATMENT_CARD_UNAVAILABLE = 'Un tratamiento de tu regalo ya no está disponible. Vuelve a armarlo.'
+export const TREATMENT_CARD_PRICE_CHANGED = 'Los precios cambiaron desde que armaste este regalo. Quítalo de tu bolsa y vuelve a armarlo.'
+export const TREATMENT_CARD_INVALID = 'Este regalo no es válido. Vuelve a armarlo.'
+export const TREATMENT_CARD_NO_WHATSAPP = 'Las gift cards de tratamientos se entregan por correo o a ti.'
 
+type Recipient = Pick<GiftCardLine,
+  'recipientName' | 'recipientEmail' | 'recipientPhone' | 'deliveryMethod' | 'deliveryEmail' | 'deliveryWhatsapp' | 'pickupConfigId' | 'message' | 'deliveryDate'>
+
+/**
+ * Who receives a gift card, how and when: the same rules for every kind of
+ * card, in one place so the builders cannot drift apart. `whatsappRefusal` is
+ * the answer when the card would go by WhatsApp and must not (null = allowed).
+ * `pickupBranches` are the spas that offer pick-up today (read by the caller);
+ * none means a pick-up card is refused.
+ */
+function checkRecipient(
+  input: BagGiftCardInput,
+  opts: { whatsappRefusal: string | null; todayIso: string; pickupBranches?: readonly string[] }
+): { ok: true; recipient: Recipient } | { ok: false; error: string } {
   const recipientName = trimmed(input.recipientName)
   if (recipientName.length < 1 || recipientName.length > 120) {
     return { ok: false, error: 'Indica el nombre de quien recibe' }
@@ -88,16 +119,16 @@ export function buildGiftCardLine(
     deliveryMethod: input.deliveryMethod,
     recipientEmail: input.recipientEmail,
     recipientPhone: input.recipientPhone,
-  })
+    pickupConfigId: input.pickupConfigId,
+  }, { pickupBranches: opts.pickupBranches ?? [] })
   if (!delivery.ok) return { ok: false, error: delivery.error }
 
-  if (delivery.method === 'whatsapp' && !opts.whatsappEnabled) {
-    return { ok: false, error: 'La entrega por WhatsApp no está disponible todavía.' }
+  if (delivery.method === 'whatsapp' && opts.whatsappRefusal) {
+    return { ok: false, error: opts.whatsappRefusal }
   }
 
   // Truncate (like legacy /api/checkout) rather than drop: the buyer has paid for this text.
   const message = trimmed(input.message).slice(0, 300)
-  const messageOrNull = message || null
 
   // Date rules apply only when the channel can schedule; otherwise it is dropped silently.
   let deliveryDate: string | null = null
@@ -110,6 +141,36 @@ export function buildGiftCardLine(
     }
     deliveryDate = input.deliveryDate
   }
+
+  return {
+    ok: true,
+    recipient: {
+      recipientName,
+      recipientEmail: delivery.recipientEmail,
+      recipientPhone: delivery.recipientPhone,
+      deliveryMethod: delivery.method,
+      deliveryEmail: delivery.deliveryEmail,
+      deliveryWhatsapp: delivery.deliveryWhatsapp,
+      pickupConfigId: delivery.pickupConfigId,
+      message: message || null,
+      deliveryDate,
+    },
+  }
+}
+
+export function buildGiftCardLine(
+  input: BagGiftCardInput,
+  item: CatalogItemLite | undefined,
+  opts: { whatsappEnabled: boolean; todayIso: string /* YYYY-MM-DD, Panama */; pickupBranches?: readonly string[] }
+): GiftCardLineResult {
+  if (!item || !item.is_active) return { ok: false, error: 'Gift card no disponible' }
+
+  const checked = checkRecipient(input, {
+    whatsappRefusal: opts.whatsappEnabled ? null : 'La entrega por WhatsApp no está disponible todavía.',
+    todayIso: opts.todayIso,
+    pickupBranches: opts.pickupBranches,
+  })
+  if (!checked.ok) return checked
 
   // A sale price applies to monetary cards only (experiences are always full price).
   const saleCents = item.kind === 'experience' ? null : (item.sale_amount_cents ?? null)
@@ -130,16 +191,73 @@ export function buildGiftCardLine(
         : null,
       taxRateCode: item.kind === 'experience' ? '01' : '00',
       taxCents: itbmsCents,
-      recipientName,
-      recipientEmail: delivery.recipientEmail,
-      recipientPhone: delivery.recipientPhone,
-      deliveryMethod: delivery.method,
-      deliveryEmail: delivery.deliveryEmail,
-      deliveryWhatsapp: delivery.deliveryWhatsapp,
-      message: messageOrNull,
-      deliveryDate,
+      ...checked.recipient,
       designSlug: input.designSlug || item.default_design_slug || 'general',
       treatmentNames: item.treatment_names ?? null,
+      promotionId: null,
+      promotionName: null,
+    },
+  }
+}
+
+/** True when the browser sent something shaped like a selection; priceTreatmentCard assumes one. */
+function isSelectionShape(v: unknown): v is TreatmentSelection {
+  if (typeof v !== 'object' || v === null || Array.isArray(v)) return false
+  const { treatments, promotionId } = v as Record<string, unknown>
+  if (!Array.isArray(treatments)) return false
+  for (const t of treatments) {
+    if (typeof t !== 'object' || t === null) return false
+    const { id, qty } = t as Record<string, unknown>
+    if (typeof id !== 'number' || typeof qty !== 'number') return false
+  }
+  return promotionId === undefined || promotionId === null || typeof promotionId === 'string'
+}
+
+/**
+ * A gift card made of treatments: priced again from the server's own lists
+ * (`options`, read today), and refused unless that total is exactly the one
+ * the bag showed, so the buyer is never charged a figure they did not see.
+ * The card is worth exactly what is paid.
+ */
+export function buildTreatmentCardLine(
+  input: BagGiftCardInput,
+  options: TreatmentCardOptions,
+  opts: { todayIso: string /* YYYY-MM-DD, Panama */; pickupBranches?: readonly string[] }
+): GiftCardLineResult {
+  if (!isSelectionShape(input.selection)) return { ok: false, error: TREATMENT_CARD_INVALID }
+  // Answered before anything else: no other answer would help a buyer who chose WhatsApp.
+  if (input.deliveryMethod === 'whatsapp') return { ok: false, error: TREATMENT_CARD_NO_WHATSAPP }
+
+  // The refusal again covers an old bag with no method and only a phone, which resolves to WhatsApp.
+  const checked = checkRecipient(input, {
+    whatsappRefusal: TREATMENT_CARD_NO_WHATSAPP, todayIso: opts.todayIso, pickupBranches: opts.pickupBranches,
+  })
+  if (!checked.ok) return checked
+
+  const priced = priceTreatmentCard(input.selection, options)
+  if (!priced.ok) {
+    return { ok: false, error: priced.error === 'unavailable' ? TREATMENT_CARD_UNAVAILABLE : TREATMENT_CARD_INVALID }
+  }
+  const price = priced.price
+  if (input.expectedTotalCents !== price.totalCents) return { ok: false, error: TREATMENT_CARD_PRICE_CHANGED }
+
+  return {
+    ok: true,
+    line: {
+      catalogItemId: null,
+      kind: 'treatments',
+      nameEs: treatmentCardName(price, 'es'),
+      nameEn: treatmentCardName(price, 'en'),
+      unitPriceCents: price.totalCents,
+      faceValueCents: price.totalCents,
+      discountPercent: null,
+      taxRateCode: '01',
+      taxCents: price.itbmsCents,
+      ...checked.recipient,
+      designSlug: input.designSlug || 'general',
+      treatmentNames: price.names,
+      promotionId: price.promotionId,
+      promotionName: price.promotionName,
     },
   }
 }
@@ -150,12 +268,22 @@ export function giftCardItemExtras(l: {
   gcRecipientPhone?: string
   gcDesignSlug?: string
   gcFaceValueCents?: number
+  gcTreatmentNames?: string[]
+  gcPromotionId?: string
+  gcPromotionName?: string
+  gcPickupConfigId?: string
 }): Record<string, unknown> {
   const extras: Record<string, unknown> = {}
   if (l.gcDeliveryMethod) extras.gc_delivery_method = l.gcDeliveryMethod
   if (l.gcRecipientPhone) extras.gc_recipient_phone = l.gcRecipientPhone
   if (l.gcDesignSlug) extras.gc_design_slug = l.gcDesignSlug
   if (typeof l.gcFaceValueCents === 'number') extras.gc_face_value_cents = l.gcFaceValueCents
+  // Only a treatment card sets these, and only once its setting is filled in.
+  if (l.gcTreatmentNames && l.gcTreatmentNames.length > 0) extras.gc_treatment_names = l.gcTreatmentNames
+  if (l.gcPromotionId) extras.gc_promotion_id = l.gcPromotionId
+  if (l.gcPromotionName) extras.gc_promotion_name = l.gcPromotionName
+  // Only a pick-up card names its spa: until the pick-up migration is run, every other card inserts what it always did.
+  if (l.gcPickupConfigId) extras.gc_pickup_config_id = l.gcPickupConfigId
   return extras
 }
 
@@ -192,7 +320,8 @@ export function giftCardChildRow(args: {
     hasServices: boolean
   }
   item: {
-    gc_catalog_item_id: string
+    /** null on a treatment card, which has no catalogue item. */
+    gc_catalog_item_id: string | null
     name_es: string
     total_cents: number
     tax_cents: number
@@ -204,18 +333,26 @@ export function giftCardChildRow(args: {
     gc_delivery_date: string | null
     gc_design_slug: string | null
     gc_face_value_cents?: number | null
+    // Set only on a treatment card (migration 20261203_treatment_gift_cards).
+    gc_treatment_names?: string[] | null
+    gc_promotion_id?: string | null
+    gc_promotion_name?: string | null
+    // Set only on a pick-up card (migration of the pick-up feature).
+    gc_pickup_config_id?: string | null
   }
   catalog: { kind: 'monetary' | 'experience' } | undefined
   payment: { tilopay_tpt: string | null; tilopay_method: string | null }
   nowIso: string
 }): Record<string, unknown> {
   const { orderNumber, index, order, item, catalog, payment, nowIso } = args
+  // A treatment card: no catalogue item, and the treatments the buyer chose.
+  const isTreatmentCard = !item.gc_catalog_item_id && !!item.gc_treatment_names?.length
   const row: Record<string, unknown> = {
     order_number: `${orderNumber}-G${index + 1}`,
     status: 'paid',
     paid_at: nowIso,
     catalog_item_id: item.gc_catalog_item_id,
-    item_kind: catalog?.kind ?? 'monetary',
+    item_kind: isTreatmentCard ? 'treatments' : (catalog?.kind ?? 'monetary'),
     item_name: item.name_es,
     base_amount_cents: item.total_cents - item.tax_cents,
     itbms_cents: item.tax_cents,
@@ -240,5 +377,46 @@ export function giftCardChildRow(args: {
   // PostgREST reject every child insert.
   // Omit when unset: inserting a column that doesn't exist yet (migration pending) would be rejected.
   if (typeof item.gc_face_value_cents === 'number') row.face_value_cents = item.gc_face_value_cents
+  // Only a treatment card writes these: until its migration is run, a card from
+  // the catalogue (every card sold today) must insert exactly what it always did.
+  if (isTreatmentCard) {
+    row.treatment_names = item.gc_treatment_names
+    if (item.gc_promotion_id) row.promotion_id = item.gc_promotion_id
+    if (item.gc_promotion_name) row.promotion_name = item.gc_promotion_name
+  }
+  // Only a pick-up card names its spa, for the same reason: the column comes from a hand-run migration.
+  if (item.gc_delivery_method === 'pickup' && item.gc_pickup_config_id) row.pickup_config_id = item.gc_pickup_config_id
   return row
+}
+
+export interface AdminCardSummary {
+  id: string
+  order_number: string
+  status: string
+  mindbody_error: string | null
+  treatments: string | null
+  promotion_name: string | null
+}
+
+/**
+ * What the admin order list shows of a card's own row (gc_orders), whatever
+ * other columns the row carries. The list reads the whole row, so a column
+ * whose migration is still to be run is simply absent here.
+ */
+export function adminCardSummary(row: {
+  id: string
+  order_number: string
+  status: string
+  mindbody_error?: string | null
+  treatment_names?: string[] | null
+  promotion_name?: string | null
+}): AdminCardSummary {
+  return {
+    id: row.id,
+    order_number: row.order_number,
+    status: row.status,
+    mindbody_error: row.mindbody_error ?? null,
+    treatments: row.treatment_names?.length ? formatTreatmentNames(row.treatment_names) : null,
+    promotion_name: row.promotion_name ?? null,
+  }
 }

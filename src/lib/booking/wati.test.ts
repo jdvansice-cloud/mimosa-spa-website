@@ -19,6 +19,40 @@ describe('isPlaceholderPhone', () => {
   })
 })
 
+// The six digits are a way in for ten minutes: they must not sit in the
+// server log, where everyone who can read logs would find them.
+describe('sendOtpCode', () => {
+  const originalFetch = global.fetch
+
+  afterEach(() => {
+    global.fetch = originalFetch
+    vi.unstubAllEnvs()
+    vi.restoreAllMocks()
+    vi.resetModules()
+  })
+
+  it('sends the code and writes it to no log, in the request or in what WATI answers', async () => {
+    vi.stubEnv('WATI_ACCESS_TOKEN', 'test-token')
+    vi.resetModules()
+    const { sendOtpCode } = await import('./wati')
+    const logs = [vi.spyOn(console, 'log'), vi.spyOn(console, 'warn'), vi.spyOn(console, 'error')].map((spy) =>
+      spy.mockImplementation(() => {})
+    )
+    // WATI answers with the parameters it was sent.
+    global.fetch = vi.fn(async () =>
+      Response.json({ result: true, template_name: 'codigo_verificacion', parameteres: [{ name: '1', value: '482913' }] })
+    ) as unknown as typeof fetch
+
+    const sent = await sendOtpCode('50766124546', '482913')
+
+    expect(sent.result).toBe(true)
+    expect(JSON.stringify((global.fetch as unknown as { mock: { calls: unknown[][] } }).mock.calls[0])).toContain('482913')
+    const written = logs.flatMap((spy) => spy.mock.calls).flat().map(String).join('\n')
+    expect(written).not.toContain('482913')
+    expect(written).toContain('codigo_verificacion')
+  })
+})
+
 describe('sendTemplateMessage with a placeholder phone', () => {
   const originalFetch = global.fetch
 

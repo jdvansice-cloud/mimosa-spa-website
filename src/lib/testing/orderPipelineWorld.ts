@@ -28,6 +28,8 @@ export const world = {
   tilopayUnanswered: null as null | 'not_sent' | 'no_answer',
   /** The invoice cannot be issued (it still records the call). */
   invoiceFails: false,
+  /** The database does not answer inside the invoice step, which asks the provider for nothing (it still records the call). */
+  invoiceUnanswered: false,
   /**
    * Sales already in Mindbody. `SaleDateTime` is the spa's local time with no
    * zone, the way Mindbody keeps it: '2026-12-02T19:30:07' is 7:30 pm in Panama.
@@ -35,8 +37,12 @@ export const world = {
   mindbodySales: [] as MindbodySale[],
   /** Every `startSaleDateTime` the sales were asked for. */
   salesLookups: [] as string[],
-  /** Every email handed to the mail service, in order. */
-  emails: [] as Array<{ to: string; subject: string; kind: string }>,
+  /** Every email handed to the mail service, in order, with its body. */
+  emails: [] as Array<{ to: string; subject: string; kind: string; html: string }>,
+  /** Addresses the mail service refuses (answers not ok, nothing recorded in `emails`). */
+  refusedEmailsTo: [] as string[],
+  /** Addresses whose send throws instead of answering. */
+  throwingEmailsTo: [] as string[],
   /** The clients Mindbody knows. Empty it for a buyer who is new to the spa. */
   mindbodyClients: [] as Array<{ Id: number; Email: string }>,
   /** How many of the next client searches Mindbody answers with an error. */
@@ -45,8 +51,56 @@ export const world = {
   emptyPaymentMethodAnswers: 0,
   /** Gift card serials handed out so far. */
   serials: 0,
+  /** The branch each gift card sale was posted at in Mindbody, by the card's number. */
+  giftCardSaleBranches: [] as Array<{ serial: string | undefined; locationId: number | undefined }>,
   /** Tables whose next read the database does not answer, one read per entry. */
   failedReads: [] as string[],
+  /** Every gift card Mindbody was asked to sell, with the amount paid for it. */
+  giftCardSales: [] as Array<{
+    giftCardId: number; amount: number; barcodeId?: string; recipientEmail?: string; giftMessage?: string
+  }>,
+  /**
+   * What Mindbody answers as the sold card's `Value`: the amount paid (as its
+   * open-value card does), a fixed figure, or nothing at all (undefined).
+   */
+  giftCardSaleValue: undefined as 'paid' | number | undefined,
+  /**
+   * What a cached reader answers instead of reading, by its cache key (e.g.
+   * 'gc-shop-settings'): the copy Next's data cache would still be holding.
+   */
+  cached: {} as Record<string, unknown>,
+  /** WhatsApp (WATI) is set up; each template sent is recorded in `calls`. */
+  watiConfigured: false,
+  /**
+   * The next reads of ONE row (`.single()`, `.maybeSingle()`), per table and in
+   * order: `false` is a read the database does not answer, `true` one it
+   * answers. Past the end of the list every read is answered, and a read of a
+   * list uses no entry. The card engine reads its order as one row, while a
+   * cron looks for its work in lists: `{ gc_orders: [false] }` is a run in which
+   * the engine cannot read the order the cron found.
+   */
+  rowReadsAnswered: {} as Record<string, boolean[]>,
+  /**
+   * The same for the next reads of a LIST of rows, per table and in order. An
+   * order's items and its payments are read as lists, once each time a step of
+   * the pipeline reads the order: `{ order_items: [true, false] }` is a run
+   * whose second read of the items is not answered.
+   */
+  listReadsAnswered: {} as Record<string, boolean[]>,
+  /**
+   * The next writes (insert, upsert, update), per table and in order: `false`
+   * is a write the database does not take (nothing is stored or changed, and
+   * the answer is an error), `true` one it takes. Past the end of the list
+   * every write is taken. `{ gc_orders: [true, false] }` is a run whose second
+   * write to its order is lost.
+   */
+  writesTaken: {} as Record<string, boolean[]>,
+  /**
+   * The same for the next INSERTS only, whatever is updated in between:
+   * `{ electronic_invoices: [false] }` is a run whose next new document row is
+   * not stored.
+   */
+  insertsTaken: {} as Record<string, boolean[]>,
 }
 
 type MindbodySale = { Id: number; SaleDateTime: string; ClientId: string; Payments: Array<{ Amount: number }> }
@@ -57,14 +111,26 @@ export function resetWorld(): void {
   world.tilopayRefuses = false
   world.tilopayUnanswered = null
   world.invoiceFails = false
+  world.invoiceUnanswered = false
   world.mindbodySales = []
   world.salesLookups = []
   world.emails = []
+  world.refusedEmailsTo = []
+  world.throwingEmailsTo = []
   world.mindbodyClients = [{ Id: 4001, Email: 'ana@example.com' }]
   world.clientSearchFailures = 0
   world.emptyPaymentMethodAnswers = 0
   world.serials = 0
+  world.giftCardSaleBranches = []
   world.failedReads = []
+  world.giftCardSales = []
+  world.giftCardSaleValue = undefined
+  world.cached = {}
+  world.watiConfigured = false
+  world.rowReadsAnswered = {}
+  world.listReadsAnswered = {}
+  world.writesTaken = {}
+  world.insertsTaken = {}
 }
 
 const serviceTotalCents = () =>
@@ -84,12 +150,17 @@ const database: FakeOptions = {
     }),
   },
   rpc: { next_online_giftcard_serial: nextSerial, next_giftcard_serial: nextSerial },
-  readFails: (table) => {
+  readFails: (table, read) => {
     const at = world.failedReads.indexOf(table)
-    if (at < 0) return false
-    world.failedReads.splice(at, 1)
-    return true
+    if (at >= 0) {
+      world.failedReads.splice(at, 1)
+      return true
+    }
+    return (read.oneRow ? world.rowReadsAnswered : world.listReadsAnswered)[table]?.shift() === false
   },
+  writeFails: (table, write) =>
+    (write.kind === 'insert' && world.insertsTaken[table]?.shift() === false) ||
+    world.writesTaken[table]?.shift() === false,
 }
 
 export const supabaseModule = {
@@ -132,29 +203,57 @@ export const mindbodyModule = {
     return [{ Id: 7, Name: 'Visa/MC Web' }, { Id: 8, Name: 'AMEX Web' }, { Id: 9, Name: 'Yappy Web' }]
   },
   // Mindbody keeps the serial it is given as the card's number.
-  purchaseGiftCard: async (sale: { barcodeId?: string; purchaserClientId: string | number }) => {
+  purchaseGiftCard: async (sale: {
+    giftCardId: number
+    barcodeId?: string
+    locationId?: number
+    purchaserClientId: string | number
+    recipientEmail?: string
+    giftMessage?: string
+    paymentInfo: { Metadata?: Record<string, unknown> }
+  }) => {
     world.calls.push(`mindbody:giftcard-sale ${sale.barcodeId} to client ${sale.purchaserClientId}`)
-    return { BarcodeId: sale.barcodeId }
+    world.giftCardSaleBranches.push({ serial: sale.barcodeId, locationId: sale.locationId })
+    const amount = sale.paymentInfo.Metadata?.Amount as number
+    world.giftCardSales.push({
+      giftCardId: sale.giftCardId, amount, barcodeId: sale.barcodeId,
+      ...(sale.recipientEmail !== undefined ? { recipientEmail: sale.recipientEmail } : {}),
+      ...(sale.giftMessage !== undefined ? { giftMessage: sale.giftMessage } : {}),
+    })
+    const value = world.giftCardSaleValue === 'paid' ? amount : world.giftCardSaleValue
+    return value === undefined ? { BarcodeId: sale.barcodeId } : { BarcodeId: sale.barcodeId, Value: value }
   },
 }
 
 export const emailModule = {
   isEmailConfigured: () => true,
-  sendEmail: async (mail: { to: string; subject: string; kind?: string }) => {
-    world.emails.push({ to: mail.to, subject: mail.subject, kind: mail.kind ?? 'purchase' })
+  sendEmail: async (mail: { to: string; subject: string; kind?: string; html?: string }) => {
+    if (world.throwingEmailsTo.includes(mail.to)) throw new Error('mail service unreachable')
+    if (world.refusedEmailsTo.includes(mail.to)) return { ok: false, error: 'refused' }
+    world.emails.push({ to: mail.to, subject: mail.subject, kind: mail.kind ?? 'purchase', html: mail.html ?? '' })
     return { ok: true, id: `email-${world.emails.length}` }
   },
 }
 
-// WhatsApp delivery is off in the shop settings these tests seed.
+// WhatsApp delivery is off in the shop settings these tests seed, and WATI is
+// not set up unless a test says so (world.watiConfigured).
 export const watiModule = {
-  isWatiConfigured: () => false,
-  sendTemplateMessage: async () => ({ result: false, error: 'not configured' }),
+  isWatiConfigured: () => world.watiConfigured,
+  sendTemplateMessage: async (phone: string, template: string) => {
+    if (!world.watiConfigured) return { result: false, error: 'not configured' }
+    world.calls.push(`whatsapp:${template} to ${phone}`)
+    return { result: true }
+  },
 }
 
-// Outside Next there is no data cache: the cached readers simply read.
+// Outside Next there is no data cache: the cached readers simply read, unless
+// a test pins what the cache holds under the reader's key (world.cached).
 export const nextCacheModule = {
-  unstable_cache: <T>(read: T) => read,
+  unstable_cache: <A extends unknown[], R>(read: (...args: A) => Promise<R>, keyParts?: string[]) =>
+    async (...args: A): Promise<R> => {
+      const key = (keyParts ?? []).join('/')
+      return key in world.cached ? (world.cached[key] as R) : read(...args)
+    },
   revalidateTag: () => {},
 }
 
@@ -198,6 +297,9 @@ export const orderReceiptModule = {
 export const efacturaModule = {
   emitInvoiceForOrder: async () => {
     world.calls.push('invoice')
+    if (world.invoiceUnanswered) {
+      return { ok: false, unanswered: true, error: 'the invoice of order o1 could not be read: the database did not answer' }
+    }
     if (world.invoiceFails) return { ok: false, error: 'el PAC no responde' }
     return { ok: true, skipped: true, reason: 'efactura no configurada' }
   },
@@ -302,6 +404,35 @@ export function seedCardPurchase(count: number, order: FakeRow = {}, payment: Fa
   const line = world.tables.order_items[0]
   world.tables.order_items = Array.from({ length: count }, (_, n) => ({ ...line, id: `i${n + 1}`, sort_order: n }))
   seedCardEngine()
+}
+
+/**
+ * One treatment gift card for Luis, paid by Visa: two relaxing massages and a
+ * facial, $215.00 plus $15.05 ITBMS, the way POST /api/checkout stores it.
+ * The shop sells it in Mindbody as the open-value card 10121, which takes the
+ * amount paid as its value. `line` replaces fields of the order line.
+ */
+export function seedTreatmentCardPurchase(line: FakeRow = {}): void {
+  seedCardPurchase(
+    1,
+    { status: 'captured', captured_at: '2026-12-02T20:31:00.000Z', subtotal_cents: 23005, total_cents: 23005, tax_cents: 1505 },
+    { status: 'captured', tilopay_tpt: '6590904', tilopay_method: '||Visa|4242', amount_cents: 23005 }
+  )
+  world.tables.order_items[0] = {
+    ...world.tables.order_items[0],
+    name_es: 'Gift Card de tratamientos',
+    unit_price_cents: 23005,
+    total_cents: 23005,
+    tax_cents: 1505,
+    tax_rate_code: '01',
+    gc_catalog_item_id: null,
+    gc_face_value_cents: 23005,
+    gc_treatment_names: ['Masaje Relajante', 'Masaje Relajante', 'Facial Hidratante'],
+    gc_delivery_method: 'email',
+    ...line,
+  }
+  world.tables.gc_shop_settings[0].treatments_mindbody_giftcard_id = 10121
+  world.giftCardSaleValue = 'paid'
 }
 
 /** What the real card engine reads besides the order (see seedPaidCardPurchase). */

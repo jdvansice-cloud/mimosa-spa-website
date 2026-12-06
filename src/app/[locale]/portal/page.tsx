@@ -1,7 +1,7 @@
 'use client'
 
 import { useEffect, useState, Suspense, useRef } from 'react'
-import { useRouter, useSearchParams, useParams } from 'next/navigation'
+import { useRouter, useParams } from 'next/navigation'
 import Image from 'next/image'
 import {
   Calendar,
@@ -119,14 +119,13 @@ function formatTime(dateStr: string) {
 
 function PortalContent() {
   const router = useRouter()
-  const searchParams = useSearchParams()
   const params = useParams()
   const locale = params.locale as string || 'es'
 
   type SupabaseClient = ReturnType<typeof import('@/lib/supabase/client').getClient>
   const supabaseRef = useRef<SupabaseClient | null>(null)
   const [isInitializing, setIsInitializing] = useState(true)
-  const dataFetchedRef = useRef(false)
+  const dataFetchedForRef = useRef<number | null>(null)
 
   // State for expanded date sections (keys are date strings like "2024-01-15")
   const [expandedUpcoming, setExpandedUpcoming] = useState<Set<string>>(new Set())
@@ -208,11 +207,10 @@ function PortalContent() {
   } = usePortalStore()
   const { fetchAllData } = usePortalData()
 
-  const urlClientId = searchParams.get('clientId')
-
-  // Remembers which user and URL client id it already loaded, so the profile
-  // (a metered Mindbody API call) is asked for once per page load, however
-  // often the effect below runs.
+  // Remembers which user it already loaded, so the profile (a metered Mindbody
+  // API call) is asked for once per page load, however often the effect below
+  // runs. It takes no client id from the page URL: the profile route answers
+  // only for the client linked to the signed-in user.
   const [clientLoader] = useState(() => createPortalClientLoader({ onLoaded: setMindbodyClient }))
 
   // Initialize auth state and load the client.
@@ -225,9 +223,8 @@ function PortalContent() {
     const loadClientOf = (user: AuthUser) =>
       clientLoader.load({
         userId: user.id,
-        urlClientId,
-        storedClientId: usePortalStore.getState().mindbodyClientId,
-        metadataClientId: user.user_metadata?.mindbody_client_id
+        metadataClientId: user.user_metadata?.mindbody_client_id,
+        storedClientId: usePortalStore.getState().mindbodyClientId
       })
 
     const initializeAuth = async () => {
@@ -272,12 +269,14 @@ function PortalContent() {
     return () => {
       subscription.unsubscribe()
     }
-  }, [router, urlClientId, clientLoader, setAuth, logout, locale])
+  }, [router, clientLoader, setAuth, logout, locale])
 
-  // Fetch data when client is available (only once)
+  // Fetch data when client is available, once for each client id. The id the
+  // browser kept may be somebody else's, and the history route refuses it; the
+  // signed-in user's own id then arrives from the loader and is fetched for.
   useEffect(() => {
-    if (session && mindbodyClientId && !dataFetchedRef.current) {
-      dataFetchedRef.current = true
+    if (session && mindbodyClientId && dataFetchedForRef.current !== mindbodyClientId) {
+      dataFetchedForRef.current = mindbodyClientId
       fetchAllData()
     }
   }, [session, mindbodyClientId])
@@ -996,7 +995,7 @@ function PortalLoading() {
   )
 }
 
-// Export with Suspense wrapper for useSearchParams
+// Export with Suspense wrapper
 export default function PortalPage() {
   return (
     <Suspense fallback={<PortalLoading />}>

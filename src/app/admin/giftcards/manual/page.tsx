@@ -18,6 +18,8 @@ const SECTIONS = [
   { id: 'estados', label: 'Estados' },
   { id: 'editar', label: 'Editar una Gift Card' },
   { id: 'consultar', label: 'Consultar y sincronizar' },
+  { id: 'origen', label: 'Todas las tarjetas (Origen)' },
+  { id: 'por-entregar', label: 'Por entregar' },
   { id: 'problemas', label: 'Problemas frecuentes' },
 ]
 
@@ -300,6 +302,68 @@ export default function GiftCardManualPage() {
             </Steps>
             <Shot src="/manual/giftcards/04-emitidas.png" alt="Lista de Gift Cards emitidas" caption="Emitidas: buscador, filtros por estado y por tipo, saldo en Mindbody y acciones (sincronizar · editar · imprimir)." />
             <Shot src="/manual/giftcards/05-detalle.png" alt="Detalle de una Gift Card vendida" caption="Detalle de una tarjeta ya vendida: saldo en Mindbody, venta y forma de pago." />
+          </Section>
+
+          <Section id="origen" icon={Search} title="Todas las tarjetas (Origen)">
+            <p>
+              La lista de <Link href="/admin/giftcards/issued" className="text-gold-700 underline">Emitidas</Link> muestra las tarjetas
+              de <strong>todos los orígenes</strong>: cada spa y Online. Cada tarjeta indica su <strong>Origen</strong>.
+            </p>
+            <Steps>
+              <li>
+                Abrir <strong>Emitidas</strong>. En la cuenta de un spa, el filtro <strong>Origen</strong> trae por defecto ese spa; en la
+                cuenta de la gerencia, <em>Todas</em>. Para ver otras tarjetas, elegir <em>Todas</em>, otro spa u <em>Online</em>.
+              </li>
+              <li>Buscar por serial, nombre, correo o teléfono: la búsqueda mira en <strong>todos los orígenes</strong>, sin importar el filtro.</li>
+              <li>
+                Abrir cualquier tarjeta para ver su detalle, <strong>imprimir su etiqueta</strong> y <strong>actualizar su saldo</strong> con Sincronizar.
+              </li>
+              <li>
+                Una tarjeta de otro origen es de <strong>solo consulta</strong>: la página dice «Tarjeta de otra sede: solo consulta» y no
+                se puede editar.
+              </li>
+              <li>
+                En una tarjeta de origen <strong>Online</strong>, el botón <strong>Reenviar correo</strong> de la página de la tarjeta envía de nuevo el correo:
+                el regalo al destinatario, si la tarjeta se entrega por correo; la copia del comprador, si la entrega el comprador o se recoge
+                en el spa. No aparece mientras un regalo programado todavía no haya salido.
+              </li>
+            </Steps>
+          </Section>
+
+          <Section id="por-entregar" icon={Gift} title="Por entregar">
+            <p>
+              <strong>Por entregar</strong> reúne las gift cards <strong>físicas, con su estuche, sin costo adicional</strong>, compradas
+              <strong> Online</strong> para recoger en el spa. El spa prepara la tarjeta y la entrega desde esa pantalla. El estado avanza así:
+              {' '}<StatusPill tone="amber">Por preparar</StatusPill> → <StatusPill tone="green">Lista</StatusPill> → <StatusPill tone="gray">Entregada</StatusPill>.
+            </p>
+            <Steps>
+              <li>
+                <strong>Imprimir etiqueta.</strong> Abre la pantalla de impresión de la tarjeta. Allí cuatro casillas definen qué imprime la etiqueta:
+                {' '}<em>monto</em>, <em>mensaje</em>, <em>destinatario</em> y <em>tratamientos</em>. Las casillas aparecen solo para el spa donde se
+                recoge la tarjeta y para la gerencia, hasta que la tarjeta se marca entregada.
+              </li>
+              <li>
+                <strong>Marcar lista.</strong> Con la tarjeta preparada, marcarla lista: el comprador recibe un correo que avisa que puede recogerla.
+                Si el correo falla, la fila muestra «aviso no enviado» y el botón <strong>Reenviar aviso</strong> lo envía de nuevo.
+              </li>
+              <li>
+                <strong>Marcar entregada.</strong> Al entregar la tarjeta, la pantalla pregunta <strong>«¿Quién la recoge?»</strong>. Es opcional:
+                pedir el número de pedido o el nombre del comprador; no se exige cédula ni otro documento. Confirmar la entrega.
+              </li>
+              <li>
+                <strong>Deshacer.</strong> Si el clic fue un error, <strong>Deshacer</strong> devuelve la tarjeta al estado anterior.
+              </li>
+            </Steps>
+            <Tip>
+              Una fila con más de <strong>3 días en Por preparar</strong> se resalta en ámbar: conviene prepararla primero.
+            </Tip>
+            <Tip warn>
+              Si la fila dice <strong>«Con reembolso: consultar a la gerencia»</strong>, el spa no prepara ni entrega esa tarjeta.
+            </Tip>
+            <p className="text-sm text-warm-gray-500">
+              La entrada <strong>Por entregar</strong> del menú, con su cantidad, aparece cuando la entrega en el spa está activada o hay
+              tarjetas pendientes.
+            </p>
           </Section>
 
           <Section id="problemas" icon={AlertTriangle} title="Problemas frecuentes">

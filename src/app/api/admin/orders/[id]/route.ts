@@ -2,7 +2,7 @@ import { NextRequest, NextResponse } from 'next/server'
 import { getGiftCardAdminContext } from '@/lib/giftcards/auth'
 import { loadOrder, ordersAdminClient, runPaidOrderPipeline } from '@/lib/orders/pipeline'
 import {
-  captureUnconfirmed, hasChargeToRefund, hasHoldToRelease, hasPaymentToCapture, holdNotReleased,
+  captureUnconfirmed, hasChargeToRefund, hasHoldToRelease, hasPaymentToCapture, holdNotReleased, VALUE_MISMATCH_PREFIX,
 } from '@/lib/orders/paidStatus'
 import { isImmediateCapture } from '@/lib/orders/giftCardItems'
 import {
@@ -12,6 +12,7 @@ import {
   type TilopayModificationResult,
 } from '@/lib/payments/tilopay'
 import { SITE_URL } from '@/lib/nav'
+import { onlineSalesGate, otherBranchSale } from '@/lib/giftcards/onlineSalesGate'
 
 /**
  * The answer for a capture, void or refund that was not done. "Tilopay
@@ -48,6 +49,18 @@ function notDone(res: TilopayModificationResult, rejected: string) {
  *  charge_confirmed staff confirming the charge is in Tilopay after a capture
  *                   that did not come back approved, when `capture` only gets
  *                   refused again; then the pipeline
+ *  card_value_checked  staff confirming they corrected, in Mindbody, a card
+ *                   that was issued there for another value than it shows
+ *  close_uncharged  give up an order whose capture failed for good: release
+ *                   the hold and cancel the order. The Mindbody appointment is
+ *                   not touched; the answer tells staff it is still booked
+ *  no_charge_confirmed  the same, on the word of staff that Tilopay shows
+ *                   neither a charge nor a hold, when Tilopay refused the release
+ *
+ * The desk of the branch online sales are recorded at may do `retry` and
+ * `card_value_checked`. A refund, `pos_refund_done` included, and whatever else
+ * moves money or rests on what the Tilopay portal shows stays with administration
+ * (lib/giftcards/onlineSalesAccess.ts).
  */
 export async function POST(
   request: NextRequest,
@@ -60,8 +73,24 @@ export async function POST(
   const body = await request.json().catch(() => ({}))
   const action = String(body.action ?? '')
   const supabase = ordersAdminClient()
-  const loaded = await loadOrder(supabase, id)
+  const gate = await onlineSalesGate(supabase, ctx, { screen: 'order', action })
+  if (gate.refused) return gate.refused
+
+  // Nothing has been done yet when the order cannot be read, and staff are
+  // told so in words the page can show (a thrown error reaches it as an empty
+  // answer it cannot read).
+  let loaded: Awaited<ReturnType<typeof loadOrder>>
+  try {
+    loaded = await loadOrder(supabase, id)
+  } catch (e) {
+    console.error(`admin order action "${action}" on ${id} not started:`, e)
+    return NextResponse.json(
+      { error: 'No se pudo leer el pedido. No se hizo ningún cambio: intenta de nuevo en unos segundos.' },
+      { status: 500 }
+    )
+  }
   if (!loaded) return NextResponse.json({ error: 'Order not found' }, { status: 404 })
+  if (gate.access === 'branch' && loaded.order.location_id !== gate.locationId) return otherBranchSale()
 
   const tp = loaded.payments.find(p => p.kind === 'tilopay')
   const now = new Date().toISOString()
@@ -76,7 +105,9 @@ export async function POST(
         { status: 409 }
       )
     }
-    const refreshed = await loadOrder(supabase, id)
+    // Read again only to send the order back as it is now. The run is over:
+    // a read that is not answered here does not turn its answer into an error.
+    const refreshed = await loadOrder(supabase, id).catch(() => null)
     return NextResponse.json({ ok: outcome.ok, outcome, order: refreshed?.order })
   }
 
@@ -205,6 +236,29 @@ export async function POST(
     return NextResponse.json({ ok: true })
   }
 
+  if (action === 'card_value_checked') {
+    // A card was issued in Mindbody for another value than it shows, and staff
+    // corrected it there. Only this purchase's cards that carry the note are
+    // cleared; nothing is asked of Tilopay or Mindbody.
+    const withNote = await supabase
+      .from('gc_orders')
+      .select('id')
+      .like('order_number', `${loaded.order.order_number}-G%`)
+      .like('mindbody_error', `${VALUE_MISMATCH_PREFIX}%`)
+    const cardIds = (withNote.data ?? []).map(c => c.id as string)
+    if (cardIds.length === 0) {
+      return NextResponse.json({ error: 'Este pedido no tiene una gift card con valor distinto.' }, { status: 409 })
+    }
+    await supabase.from('gc_orders').update({ mindbody_error: null }).in('id', cardIds)
+    await supabase.from('orders')
+      .update({
+        notes: [loaded.order.notes, `Valor de la gift card dado por corregido por ${ctx.email ?? 'admin'}`].filter(Boolean).join(' | '),
+        updated_at: now,
+      })
+      .eq('id', id)
+    return NextResponse.json({ ok: true })
+  }
+
   if (action === 'charge_confirmed') {
     // A capture did not come back approved, and the charge is in Tilopay all
     // the same (its answer was lost, or it was a second capture of a hold
@@ -228,6 +282,65 @@ export async function POST(
       .eq('id', id)
     const outcome = await runPaidOrderPipeline(id, SITE_URL || request.nextUrl.origin)
     return NextResponse.json({ ok: outcome.ok, outcome })
+  }
+
+  if (action === 'close_uncharged' || action === 'no_charge_confirmed') {
+    // A capture that failed for good (the hold lapsed, the card was closed):
+    // `capture` only gets refused again and the charge is not in Tilopay, so
+    // staff give the order up. Tilopay is asked to release the hold either
+    // way. `close_uncharged` closes the order only when Tilopay releases it;
+    // `no_charge_confirmed` is staff saying, after that was refused, that the
+    // Tilopay portal shows neither a charge nor a hold. Refused for any other
+    // order: `voided` tells the pipeline the money is gone, and on a live
+    // authorization that would strand a paid order.
+    if (!tp || !captureUnconfirmed(current)) {
+      return NextResponse.json({ error: 'Este pedido no tiene un cobro fallido que cerrar.' }, { status: 409 })
+    }
+    const res = await voidTilopayPayment(loaded.order.order_number, tp.amount_cents)
+    // No answer says nothing about the hold: nobody's word closes the order yet.
+    if (!res.ok && res.unanswered) return notDone(res, 'Tilopay rechazó la anulación')
+    const released = res.ok
+    if (!released && action !== 'no_charge_confirmed') {
+      return NextResponse.json(
+        {
+          error:
+            'Tilopay no liberó la retención: puede que ya haya vencido, o que el pedido sí esté cobrado. ' +
+            'Revisa la transacción en Tilopay. Si aparece cobrada, usa "Ya está cobrado". ' +
+            'Si ya no aparece cobrada ni retenida, usa "Cerrar de todos modos".',
+          needsConfirmation: true,
+          raw: res.raw,
+        },
+        { status: 502 }
+      )
+    }
+    const who = ctx.email ?? 'admin'
+    await supabase.from('order_payments').update({ status: 'voided', updated_at: now }).eq('id', tp.id)
+    await supabase.from('orders')
+      .update({
+        // `capture_failed` stays on the order: it says why it went no further.
+        status: 'cancelled',
+        cancelled_at: now,
+        notes: [
+          loaded.order.notes,
+          released
+            ? `Cerrado sin cobro por ${who}`
+            : `Cerrado sin cobro por ${who} (Tilopay no liberó la retención; confirmó que allí no hay cobro ni retención)`,
+        ].filter(Boolean).join(' | '),
+        updated_at: now,
+      })
+      .eq('id', id)
+    return NextResponse.json({
+      ok: true,
+      released,
+      // The appointment is left alone on purpose: the customer was told it is
+      // confirmed, and whether to cancel it or charge at the desk is for staff.
+      manualSteps: loaded.order.booked_at
+        ? [
+            'La cita sigue reservada en Mindbody con la nota "Pagado en línea", y al cliente no se le cobró. ' +
+            'Avísale, y cancela la cita en Mindbody o corrige la nota y cóbrale en el spa.',
+          ]
+        : [],
+    })
   }
 
   return NextResponse.json({ error: 'Acción no válida' }, { status: 400 })

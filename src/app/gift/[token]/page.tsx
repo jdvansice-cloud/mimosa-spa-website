@@ -2,8 +2,9 @@ import { notFound } from 'next/navigation'
 import Link from 'next/link'
 import { giftshopAdminClient } from '@/lib/giftshop/data'
 import { GiftBarcode } from '@/components/giftshop/GiftBarcode'
-import { formatTreatmentNames } from '@/lib/giftcards/treatments'
-import { conditionsForDatedCard } from '@/lib/giftshop/validity'
+import { cardFace } from '@/lib/giftshop/cardFace'
+import { TREATMENT_CARD_NOTE } from '@/lib/giftshop/treatmentCard'
+import { conditionsForDatedCard, validityMonthLabel } from '@/lib/giftshop/validity'
 
 export const dynamic = 'force-dynamic'
 
@@ -27,7 +28,7 @@ export default async function GiftViewPage({
   const { data: card } = await supabase
     .from('gift_cards')
     .select(
-      'serial, recipient_name, buyer_name, amount_cents, gift_treatment_names, message, mindbody_barcode_id, expires_at, voided_at, redeemed_at'
+      'serial, recipient_name, buyer_name, amount_cents, gift_treatment_names, print_amount, message, mindbody_barcode_id, expires_at, voided_at, redeemed_at'
     )
     .eq('view_token', token)
     .single()
@@ -40,6 +41,7 @@ export default async function GiftViewPage({
     .limit(1)
     .single()
 
+  const face = cardFace(card)
   const code = card.mindbody_barcode_id || card.serial
   // Split like the printed label does: big whole number, small raised $ and
   // cents (renderLabelCanvas.ts uses Lato 700 with the sup at 52%).
@@ -47,13 +49,8 @@ export default async function GiftViewPage({
   const amountCents = card.amount_cents % 100
   const voided = !!card.voided_at
   const redeemed = !!card.redeemed_at
-  const expiry = card.expires_at
-    ? new Date(card.expires_at).toLocaleDateString('es-PA', {
-        year: 'numeric',
-        month: 'long',
-        day: 'numeric',
-      })
-    : null
+  // Month and year only (owner, 4 Dec 2026): the day adds nothing for the holder.
+  const expiry = card.expires_at ? validityMonthLabel(card.expires_at) || null : null
   // The card's own date is printed above the conditions, so a general
   // "12 meses" line is left out where it would say something different.
   const conditions = conditionsForDatedCard(settings?.conditions_es ?? [], !!expiry && !redeemed)
@@ -89,24 +86,29 @@ export default async function GiftViewPage({
                   </p>
 
                   <div className="bg-cream border-2 border-gold rounded-2xl p-6 mb-5">
-                    {card.gift_treatment_names && card.gift_treatment_names.length > 0 ? (
+                    {face.treatments ? (
                       <>
                         <p className="text-sm text-warm-gray mb-1">Incluye · Includes</p>
-                        <p className="font-display text-xl text-dark mb-2">
-                          {formatTreatmentNames(card.gift_treatment_names)}
-                        </p>
+                        <p className="font-display text-xl text-dark mb-2">{face.treatments}</p>
                       </>
                     ) : null}
-                    <p className="font-body font-bold text-5xl leading-none text-dark flex items-start justify-center gap-0.5">
-                      <span className="text-[52%] leading-none pt-[0.18em]">$</span>
-                      <span className="tabular-nums tracking-tight">{amountWhole}</span>
-                      {amountCents > 0 && (
-                        <span className="text-[52%] leading-none pt-[0.18em] tabular-nums">
-                          {String(amountCents).padStart(2, '0')}
-                        </span>
-                      )}
-                    </p>
+                    {face.showAmount && (
+                      <p className="font-body font-bold text-5xl leading-none text-dark flex items-start justify-center gap-0.5">
+                        <span className="text-[52%] leading-none pt-[0.18em]">$</span>
+                        <span className="tabular-nums tracking-tight">{amountWhole}</span>
+                        {amountCents > 0 && (
+                          <span className="text-[52%] leading-none pt-[0.18em] tabular-nums">
+                            {String(amountCents).padStart(2, '0')}
+                          </span>
+                        )}
+                      </p>
+                    )}
                   </div>
+                  {face.showNote && (
+                    <p className="text-xs text-warm-gray mb-5">
+                      {TREATMENT_CARD_NOTE.es} · {TREATMENT_CARD_NOTE.en}
+                    </p>
+                  )}
 
                   {card.message && (
                     <p className="italic text-dark/70 text-sm mb-1">“{card.message}”</p>
