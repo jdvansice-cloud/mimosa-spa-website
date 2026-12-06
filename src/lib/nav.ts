@@ -4,17 +4,17 @@
 // Hiding removes nav entries + sitemap entries and redirects the pages.
 export const FEATURES = {
   parejas: false,
-  giftShop: false,
+  giftShop: true,
   // Unified bag + online checkout (header bag icon, /checkout). Server-side
   // enablement lives in checkout_settings.checkout_enabled — both must be on.
-  bag: false,
+  bag: true,
   // Admin consoles that only matter once prepaid services are sold (facturas, impresión).
   prepay: false,
 } as const
 
 // Where the "Gift Cards" nav entries point. Flip to '/giftcards' when the
 // online shop goes live (single-line change picked up by Header/Footer/tiles).
-export const GIFT_CARDS_PATH = '/menu/giftcards'
+export const GIFT_CARDS_PATH = '/giftcards'
 
 // The online gift card shop itself. Bag and checkout links always go here: the
 // bag only exists once the shop is on, whatever the nav entries above point at.
@@ -37,6 +37,7 @@ export const PUBLIC_ROUTES: PublicRoute[] = [
   { path: '/menu/paquetes', sitemap: true, priority: 0.8 },
   { path: '/menu/membresia', sitemap: true, priority: 0.7 },
   { path: '/menu/giftcards', sitemap: true, priority: 0.8 },
+  { path: '/giftcards', sitemap: true, priority: 0.8 },
   { path: '/promociones', sitemap: true, priority: 0.8 },
   { path: '/nosotros', sitemap: true, priority: 0.6 },
   { path: '/ubicaciones', sitemap: true, priority: 0.7 },

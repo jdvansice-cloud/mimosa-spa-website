@@ -124,7 +124,7 @@ describe('POST ready', () => {
         buyerName: 'Ana Pérez',
         branchName: 'Costa del Este',
         branchAddress: 'Star Plaza, in front of Riba Smith',
-        branchHours: 'Monday to Friday, 9:00 to 20:00 · Saturday and Sunday, 9:00 to 18:00',
+        branchHours: 'Monday to Friday, 9:00 AM to 8:00 PM · Saturday and Sunday, 9:00 AM to 6:00 PM',
         orderNumber: 'MO-000200',
         locale: 'en',
       },
