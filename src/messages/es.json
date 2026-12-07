@@ -328,6 +328,6 @@
     "errRequired": "Completa los campos marcados con *",
     "errCheckout": "No pudimos iniciar el pago. Intenta de nuevo o escríbenos por WhatsApp.",
     "comingSoonTitle": "Compra en línea no disponible por el momento",
-    "comingSoonBody": "Estamos teniendo un problema con nuestro procesador de pagos y ya lo estamos resolviendo. Mientras tanto, compra tu gift card por WhatsApp y te la entregamos el mismo día."
+    "comingSoonBody": "Por ahora no es posible comprar en línea. Compra tu gift card por WhatsApp y te la entregamos el mismo día."
   }
 }
