@@ -71,8 +71,10 @@ export const world = {
   cached: {} as Record<string, unknown>,
   /** WhatsApp (WATI) is set up; each template sent is recorded in `calls` and, with its values, in `whatsapps`. */
   watiConfigured: false,
-  /** WATI takes the request and answers "no" (a template Meta has not approved, a wrong name); nothing is recorded as sent. */
+  /** WATI takes the request and answers "no" (a template Meta has not approved, a wrong name), with its reason in `info` as the real service writes it; nothing is recorded as sent. */
   watiRefuses: false,
+  /** WATI takes the message and says the number is not on WhatsApp (`result: true, validWhatsAppNumber: false`), as it did for a landline on 7 Dec 2026. */
+  watiNotOnWhatsapp: false,
   whatsapps: [] as Array<{ phone: string; template: string; parameters: Array<{ name: string; value: string }> }>,
   /**
    * The next reads of ONE row (`.single()`, `.maybeSingle()`), per table and in
@@ -131,6 +133,7 @@ export function resetWorld(): void {
   world.cached = {}
   world.watiConfigured = false
   world.watiRefuses = false
+  world.watiNotOnWhatsapp = false
   world.whatsapps = []
   world.rowReadsAnswered = {}
   world.listReadsAnswered = {}
@@ -246,10 +249,11 @@ export const watiModule = {
   isWatiConfigured: () => world.watiConfigured,
   sendTemplateMessage: async (phone: string, template: string, parameters: Array<{ name: string; value: string }> = []) => {
     if (!world.watiConfigured) return { result: false, error: 'not configured' }
-    if (world.watiRefuses) return { result: false, error: 'template not found' }
+    if (world.watiRefuses) return { result: false, info: 'Template not found' }
     world.calls.push(`whatsapp:${template} to ${phone}`)
     world.whatsapps.push({ phone, template, parameters })
-    return { result: true }
+    if (world.watiNotOnWhatsapp) return { result: true, validWhatsAppNumber: false }
+    return { result: true, validWhatsAppNumber: true }
   },
 }
 

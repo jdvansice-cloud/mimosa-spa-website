@@ -850,7 +850,7 @@ describe('an issued card that is delivered by WhatsApp', () => {
 
     await deliverOrder('gc1')
 
-    expect(world.whatsapps).toEqual([{ phone: '50766123456', template: 'giftcard_entrega', parameters: [
+    expect(world.whatsapps).toEqual([{ phone: '50766123456', template: 'giftcard_entrega_b', parameters: [
       { name: 'nombre', value: 'Luis' },
       { name: 'remitente', value: 'Ana Pérez' },
       { name: 'tarjeta', value: 'tok-card1' },
@@ -886,8 +886,18 @@ describe('an issued card that is delivered by WhatsApp', () => {
     await deliverOrder('gc1')
 
     expect(world.whatsapps).toEqual([])
-    expect(order()).toMatchObject({ whatsapp_sent_at: null, whatsapp_error: 'template not found' })
+    expect(order()).toMatchObject({ whatsapp_sent_at: null, whatsapp_error: 'Template not found' })
     expect(emails()).toEqual([])
+  })
+
+  it('does not count a message as sent when WATI says the number is not on WhatsApp', async () => {
+    seedWhatsapp()
+    world.watiNotOnWhatsapp = true
+
+    await deliverOrder('gc1')
+
+    expect(world.whatsapps).toHaveLength(1)
+    expect(order()).toMatchObject({ whatsapp_sent_at: null, whatsapp_error: 'not on WhatsApp' })
   })
 
   it('does not send a card with no recipient name, and says why', async () => {

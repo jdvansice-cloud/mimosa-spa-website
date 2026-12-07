@@ -309,7 +309,7 @@
     "errPickupBranch": "Choose the spa where the card is picked up",
     "errRecipientName": "Enter the recipient's name",
     "errRecipientEmail": "Enter a valid email for the recipient",
-    "errRecipientPhone": "Enter the recipient's WhatsApp",
+    "errRecipientPhone": "Enter the recipient's full WhatsApp number",
     "errBuyerName": "Enter your name",
     "errBuyerEmail": "Enter a valid email",
     "recipientName": "Recipient's name *",

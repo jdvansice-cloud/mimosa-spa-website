@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest'
-import { GIFT_WHATSAPP_TEMPLATE, giftWhatsappParameters, whatsappName } from './whatsappMessage'
+import { GIFT_WHATSAPP_TEMPLATE, giftWhatsappParameters, whatsappName, whatsappSendFailure } from './whatsappMessage'
 
 // What the WhatsApp message of a gift card carries. The text itself lives in
 // WATI (docs/WATI_PLANTILLAS.md); the site sends only these three values.
@@ -23,14 +23,35 @@ describe('whatsappName', () => {
     expect(whatsappName('https://premio.example.com/ya')).toBe('https premio. example. com/ya')
     expect(whatsappName('www.premio.com')).toBe('www. premio. com')
   })
-  it('leaves an initial and its full stop alone', () => {
-    expect(whatsappName('María J. Pérez')).toBe('María J. Pérez')
+  it('does not leave a disguised web address as a link either', () => {
+    expect(whatsappName('regalo\u0301.com')).toBe('regaló. com') // the accent typed as a separate mark
+    expect(whatsappName('premi\u24de.com')).toBe('premio. com') // a circled letter browsers read as "o"
+    expect(whatsappName('premio\u200b.com')).toBe('premio. com') // a zero-width space before the dot
+    expect(whatsappName('premio\uff0ecom')).toBe('premio. com') // a full-width dot
+    expect(whatsappName('premio\u3002com')).toBe('premio. com') // an ideographic full stop
+  })
+  it('drops the marks WhatsApp reads as bold, italic, strike and code', () => {
+    expect(whatsappName('*Mimosa Spa* _oficial_')).toBe('Mimosa Spa oficial')
+    expect(whatsappName('~Ana~ `María`')).toBe('Ana María')
+  })
+  it('drops a phone number written inside a name', () => {
+    expect(whatsappName('Llama al +507 6123-4567')).toBe('Llama al')
+    expect(whatsappName('Ana 6612 3456 Pérez')).toBe('Ana Pérez')
+  })
+  it('leaves ordinary names as they were written', () => {
+    for (const name of ['María J. Pérez', 'Luis Pérez Jr.', 'Ana-María O’Brien D\'Angelo', 'Ana 2.0', 'Luis 3ro', 'José Ñandú Güell']) {
+      expect(whatsappName(name)).toBe(name)
+    }
+    expect(whatsappName('J.R. Ramírez')).toBe('J. R. Ramírez')
+  })
+  it('reads a name made only of invisible characters as no name', () => {
+    expect(whatsappName('\u200b\u200d\u2060')).toBe('')
   })
 })
 
 describe('giftWhatsappParameters', () => {
-  it('goes out under the template submitted to Meta', () => {
-    expect(GIFT_WHATSAPP_TEMPLATE).toBe('giftcard_entrega')
+  it('goes out under the template Meta approved (read back from WATI on 7 Dec 2026)', () => {
+    expect(GIFT_WHATSAPP_TEMPLATE).toBe('giftcard_entrega_b')
   })
   it('carries the recipient, the sender and the card, and no amount', () => {
     expect(giftWhatsappParameters({ recipientName: ' Ana ', buyerName: 'María\nJosé', viewToken: 'tok123' })).toEqual([
@@ -46,5 +67,30 @@ describe('giftWhatsappParameters', () => {
   it('has nothing to send without a recipient name', () => {
     expect(giftWhatsappParameters({ recipientName: ' \n ', buyerName: 'María', viewToken: 't' })).toBeNull()
     expect(giftWhatsappParameters({ recipientName: null, buyerName: 'María', viewToken: 't' })).toBeNull()
+  })
+})
+
+// What WATI answers to a send. Seen with two real messages on 7 Dec 2026: a
+// number with WhatsApp gets `result: true, validWhatsAppNumber: true`; a
+// landline gets `result: true` too, with `validWhatsAppNumber: false`, and the
+// message then fails. A refusal carries its reason in `info` or `message`.
+describe('whatsappSendFailure', () => {
+  it('is nothing when WATI took the message for a number on WhatsApp', () => {
+    expect(whatsappSendFailure({ result: true, validWhatsAppNumber: true })).toBeNull()
+    expect(whatsappSendFailure({ result: true })).toBeNull()
+  })
+  it('counts a message WATI took for a number that is not on WhatsApp as not sent', () => {
+    expect(whatsappSendFailure({ result: true, validWhatsAppNumber: false })).toBe('not on WhatsApp')
+  })
+  it('keeps the reason of a refusal, wherever WATI wrote it', () => {
+    expect(whatsappSendFailure({ result: false, info: 'Template not found' })).toBe('Template not found')
+    expect(whatsappSendFailure({ result: false, message: 'Invalid token' })).toBe('Invalid token')
+    expect(whatsappSendFailure({ result: false, error: 'HTTP 500: down' })).toBe('HTTP 500: down')
+    expect(whatsappSendFailure({ result: false })).toBe('send failed')
+    expect(whatsappSendFailure({ result: false, info: 'x'.repeat(400) })).toHaveLength(300)
+  })
+  it('reads an answer with no result as a refusal', () => {
+    expect(whatsappSendFailure({} as never)).toBe('send failed')
+    expect(whatsappSendFailure(null as never)).toBe('send failed')
   })
 })

@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest'
-import { lineDelivery, resolveDelivery } from './delivery'
+import { lineDelivery, resolveDelivery, WHATSAPP_NUMBER_INVALID } from './delivery'
 
 describe('resolveDelivery', () => {
   it('email: requires a valid address and sends by email only', () => {
@@ -23,8 +23,26 @@ describe('resolveDelivery', () => {
     })
   })
 
-  it('whatsapp: rejects a number shorter than 8 digits', () => {
-    expect(resolveDelivery({ deliveryMethod: 'whatsapp', recipientPhone: '1234' })).toEqual({ ok: false, error: 'Indica el WhatsApp de quien recibe' })
+  it('whatsapp: asks for the number when there is none', () => {
+    expect(resolveDelivery({ deliveryMethod: 'whatsapp', recipientPhone: '' })).toEqual({ ok: false, error: 'Indica el WhatsApp de quien recibe' })
+    expect(resolveDelivery({ deliveryMethod: 'whatsapp' })).toEqual({ ok: false, error: 'Indica el WhatsApp de quien recibe' })
+  })
+  // The sender (lib/booking/wati.ts) refuses these numbers. Checkout must
+  // refuse them first: the buyer would pay and the message would never leave.
+  it('whatsapp: refuses, before anything is charged, a number the sender would not send to', () => {
+    for (const recipientPhone of ['1234', '507 6123-456', '+507 6000-0000', '6000 0000', '507 6111-1111']) {
+      expect(resolveDelivery({ deliveryMethod: 'whatsapp', recipientPhone })).toEqual({ ok: false, error: WHATSAPP_NUMBER_INVALID })
+    }
+  })
+  it('whatsapp: keeps the number as it is sent: eight digits are Panamanian, another country stays as typed', () => {
+    expect(resolveDelivery({ deliveryMethod: 'whatsapp', recipientPhone: '6123-4567' })).toMatchObject({ ok: true, recipientPhone: '50761234567' })
+    expect(resolveDelivery({ deliveryMethod: 'whatsapp', recipientPhone: '+1 (305) 555-1234' })).toMatchObject({ ok: true, recipientPhone: '13055551234' })
+  })
+  it('an old line with no method and only a phone follows the same number rule', () => {
+    expect(resolveDelivery({ recipientPhone: '507 6123-456' })).toEqual({ ok: false, error: WHATSAPP_NUMBER_INVALID })
+    expect(resolveDelivery({ recipientPhone: '6123-4567' })).toMatchObject({ ok: true, method: 'whatsapp', recipientPhone: '50761234567' })
+    // With an email the card goes by email; the phone is kept as it was, as before.
+    expect(resolveDelivery({ recipientEmail: 'a@x.co', recipientPhone: '1234' })).toMatchObject({ ok: true, method: 'email', recipientPhone: '1234' })
   })
 
   it('self: stores no recipient contact and sends nothing', () => {
@@ -84,7 +102,7 @@ describe('resolveDelivery', () => {
 
     it('other methods carry no pick-up spa', () => {
       for (const deliveryMethod of ['email', 'whatsapp', 'self'] as const) {
-        const r = resolveDelivery({ deliveryMethod, recipientEmail: 'a@b.co', recipientPhone: '50760000000', pickupConfigId: 'cfg-cde' }, opts)
+        const r = resolveDelivery({ deliveryMethod, recipientEmail: 'a@b.co', recipientPhone: '50766123456', pickupConfigId: 'cfg-cde' }, opts)
         expect(r.ok && r.pickupConfigId).toBe(null)
       }
       const legacy = resolveDelivery({ recipientEmail: 'a@b.co' }, opts)

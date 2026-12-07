@@ -31,10 +31,10 @@ describe('buildGiftCardLine', () => {
   })
   it('passes resolveDelivery errors through and blocks whatsapp while disabled', () => {
     expect(buildGiftCardLine({ catalogItemId: 'i1', recipientName: 'A', deliveryMethod: 'email' }, item, opts)).toEqual({ ok: false, error: 'Indica el correo de quien recibe' })
-    expect(buildGiftCardLine({ catalogItemId: 'i1', recipientName: 'A', deliveryMethod: 'whatsapp', recipientPhone: '+507 6000-0000' }, item, opts)).toEqual({ ok: false, error: 'La entrega por WhatsApp no está disponible todavía.' })
-    const ok = buildGiftCardLine({ catalogItemId: 'i1', recipientName: 'A', deliveryMethod: 'whatsapp', recipientPhone: '+507 6000-0000' }, item, { ...opts, whatsappEnabled: true })
+    expect(buildGiftCardLine({ catalogItemId: 'i1', recipientName: 'A', deliveryMethod: 'whatsapp', recipientPhone: '+507 6612-3456' }, item, opts)).toEqual({ ok: false, error: 'La entrega por WhatsApp no está disponible todavía.' })
+    const ok = buildGiftCardLine({ catalogItemId: 'i1', recipientName: 'A', deliveryMethod: 'whatsapp', recipientPhone: '+507 6612-3456' }, item, { ...opts, whatsappEnabled: true })
     expect(ok.ok && ok.line.deliveryWhatsapp).toBe(true)
-    expect(ok.ok && ok.line.recipientPhone).toBe('50760000000')
+    expect(ok.ok && ok.line.recipientPhone).toBe('50766123456')
   })
   it('drops past and self-delivery dates, keeps future email dates', () => {
     const past = buildGiftCardLine({ catalogItemId: 'i1', recipientName: 'A', recipientEmail: 'a@b.co', deliveryMethod: 'email', deliveryDate: '2026-11-01' }, item, opts)
@@ -76,7 +76,7 @@ describe('buildGiftCardLine', () => {
     const leap = email('2028-02-29')
     expect(leap.ok && leap.line.deliveryDate).toBe('2028-02-29')
     // whatsapp is schedulable too
-    const wa = buildGiftCardLine({ catalogItemId: 'i1', recipientName: 'A', deliveryMethod: 'whatsapp', recipientPhone: '50760000000', deliveryDate: '2026-02-31' }, item, { ...opts, whatsappEnabled: true })
+    const wa = buildGiftCardLine({ catalogItemId: 'i1', recipientName: 'A', deliveryMethod: 'whatsapp', recipientPhone: '50766123456', deliveryDate: '2026-02-31' }, item, { ...opts, whatsappEnabled: true })
     expect(wa).toEqual({ ok: false, error: 'Fecha de envío inválida' })
   })
   it('self delivery drops any date silently, even a past or malformed one', () => {

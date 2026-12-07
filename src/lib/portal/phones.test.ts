@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest'
-import { samePhone, whatsAppNumber } from './phones'
+import { isSendableWhatsAppNumber, samePhone, whatsAppNumber } from './phones'
 
 describe('whatsAppNumber', () => {
   it.each([
@@ -67,5 +67,21 @@ describe('samePhone', () => {
     ['', '66124546'],
   ])('does not take a code delivered to %s as proof of the phone written %s', (delivered, onRecord) => {
     expect(samePhone(delivered, onRecord)).toBe(false)
+  })
+})
+
+// One rule for "a message can be sent to this number", shared by the sender
+// (lib/booking/wati.ts) and by the gift card checkout, so a number the sender
+// would refuse is refused before the buyer pays.
+describe('isSendableWhatsAppNumber', () => {
+  it('takes a complete number, with or without the code of Panama', () => {
+    for (const n of ['50766124546', '+507 6612-4546', '6612-4546', '13055551234', '+506 8888 1234']) {
+      expect(isSendableWhatsAppNumber(n)).toBe(true)
+    }
+  })
+  it('refuses no number, a short one, the 6000-0000 the desks use and a number of one repeated digit', () => {
+    for (const n of ['', null, undefined, '1234', '507 6123-456', '3983737', '5073983737', '60000000', '50760000000', '50711111111']) {
+      expect(isSendableWhatsAppNumber(n)).toBe(false)
+    }
   })
 })
