@@ -94,7 +94,8 @@ function trimmed(v: unknown): string {
 export const TREATMENT_CARD_UNAVAILABLE = 'Un tratamiento de tu regalo ya no está disponible. Vuelve a armarlo.'
 export const TREATMENT_CARD_PRICE_CHANGED = 'Los precios cambiaron desde que armaste este regalo. Quítalo de tu bolsa y vuelve a armarlo.'
 export const TREATMENT_CARD_INVALID = 'Este regalo no es válido. Vuelve a armarlo.'
-export const TREATMENT_CARD_NO_WHATSAPP = 'Las gift cards de tratamientos se entregan por correo o a ti.'
+/** The answer to a card that asks for WhatsApp while the shop's switch is off: the same for every kind of card. */
+export const WHATSAPP_NOT_AVAILABLE = 'La entrega por WhatsApp no está disponible todavía.'
 
 type Recipient = Pick<GiftCardLine,
   'recipientName' | 'recipientEmail' | 'recipientPhone' | 'deliveryMethod' | 'deliveryEmail' | 'deliveryWhatsapp' | 'pickupConfigId' | 'message' | 'deliveryDate'>
@@ -166,7 +167,7 @@ export function buildGiftCardLine(
   if (!item || !item.is_active) return { ok: false, error: 'Gift card no disponible' }
 
   const checked = checkRecipient(input, {
-    whatsappRefusal: opts.whatsappEnabled ? null : 'La entrega por WhatsApp no está disponible todavía.',
+    whatsappRefusal: opts.whatsappEnabled ? null : WHATSAPP_NOT_AVAILABLE,
     todayIso: opts.todayIso,
     pickupBranches: opts.pickupBranches,
   })
@@ -222,15 +223,13 @@ function isSelectionShape(v: unknown): v is TreatmentSelection {
 export function buildTreatmentCardLine(
   input: BagGiftCardInput,
   options: TreatmentCardOptions,
-  opts: { todayIso: string /* YYYY-MM-DD, Panama */; pickupBranches?: readonly string[] }
+  opts: { whatsappEnabled: boolean; todayIso: string /* YYYY-MM-DD, Panama */; pickupBranches?: readonly string[] }
 ): GiftCardLineResult {
   if (!isSelectionShape(input.selection)) return { ok: false, error: TREATMENT_CARD_INVALID }
-  // Answered before anything else: no other answer would help a buyer who chose WhatsApp.
-  if (input.deliveryMethod === 'whatsapp') return { ok: false, error: TREATMENT_CARD_NO_WHATSAPP }
 
-  // The refusal again covers an old bag with no method and only a phone, which resolves to WhatsApp.
+  // WhatsApp follows the shop's switch, as for every other card (the message states no amount).
   const checked = checkRecipient(input, {
-    whatsappRefusal: TREATMENT_CARD_NO_WHATSAPP, todayIso: opts.todayIso, pickupBranches: opts.pickupBranches,
+    whatsappRefusal: opts.whatsappEnabled ? null : WHATSAPP_NOT_AVAILABLE, todayIso: opts.todayIso, pickupBranches: opts.pickupBranches,
   })
   if (!checked.ok) return checked
 

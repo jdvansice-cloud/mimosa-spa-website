@@ -6,14 +6,13 @@ import type { DeliveryMethod } from './delivery'
 
 /** In the order the shop shows them. */
 export function deliveryOptions(o: {
+  /** WhatsApp delivery is on in the shop's settings; every kind of card may use it. */
   whatsappAvailable: boolean
-  /** A treatment card is never sent by WhatsApp. */
-  treatmentCard: boolean
   /** Some spa offers pick-up (the public settings' pickupBranches is not empty). */
   pickupOffered: boolean
 }): DeliveryMethod[] {
   const out: DeliveryMethod[] = ['email']
-  if (o.whatsappAvailable && !o.treatmentCard) out.push('whatsapp')
+  if (o.whatsappAvailable) out.push('whatsapp')
   out.push('self')
   if (o.pickupOffered) out.push('pickup')
   return out
@@ -45,6 +44,23 @@ export function pickupBranchError(
   branches: ReadonlyArray<{ id: string }>,
 ): boolean {
   return form.deliveryMethod === 'pickup' && !branches.some((b) => b.id === form.pickupConfigId)
+}
+
+/**
+ * What a card's delivery adds to its bag line, whatever the kind of card: each
+ * contact only for the method that uses it (the form keeps what was typed in
+ * the other fields), and the send day only for a card that is sent.
+ */
+export function contactBagFields(
+  form: Pick<ChoiceFields, 'deliveryMethod' | 'recipientEmail' | 'recipientPhone' | 'scheduledDate'>,
+): { recipientEmail?: string; recipientPhone?: string; deliveryDate?: string } {
+  const method = form.deliveryMethod
+  const out: { recipientEmail?: string; recipientPhone?: string; deliveryDate?: string } = {}
+  const email = form.recipientEmail.trim()
+  if (method === 'email' && email) out.recipientEmail = email
+  if (method === 'whatsapp' && form.recipientPhone) out.recipientPhone = form.recipientPhone
+  if (method !== 'self' && method !== 'pickup' && form.scheduledDate) out.deliveryDate = form.scheduledDate
+  return out
 }
 
 /** What a pick-up card adds to its bag line: the spa (checked again at checkout) and its name for the bag. */

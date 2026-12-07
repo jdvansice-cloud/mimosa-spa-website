@@ -243,7 +243,9 @@ export async function POST(request: NextRequest) {
             return NextResponse.json({ error: 'Gift card no disponible' }, { status: 409 })
           }
         }
-        const built = buildTreatmentCardLine({ ...g, designSlug }, treatmentOptions, { todayIso: treatmentToday, pickupBranches: pickupIds })
+        const built = buildTreatmentCardLine({ ...g, designSlug }, treatmentOptions, {
+          whatsappEnabled: gcSettings?.whatsapp_delivery_enabled === true, todayIso: treatmentToday, pickupBranches: pickupIds,
+        })
         if (!built.ok) {
           const stale = built.error === TREATMENT_CARD_UNAVAILABLE || built.error === TREATMENT_CARD_PRICE_CHANGED
           return NextResponse.json({ error: built.error }, { status: stale ? 409 : 400 })

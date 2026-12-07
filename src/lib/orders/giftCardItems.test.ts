@@ -1,7 +1,7 @@
 import { describe, it, expect } from 'vitest'
 import {
   buildGiftCardLine, buildTreatmentCardLine, giftCardChildRow, isBagChildOrderNumber, parentOrderNumber, giftCardItemExtras, isImmediateCapture, adminCardSummary,
-  TREATMENT_CARD_INVALID, TREATMENT_CARD_NO_WHATSAPP, TREATMENT_CARD_PRICE_CHANGED, TREATMENT_CARD_UNAVAILABLE, type BagGiftCardInput,
+  TREATMENT_CARD_INVALID, TREATMENT_CARD_PRICE_CHANGED, TREATMENT_CARD_UNAVAILABLE, WHATSAPP_NOT_AVAILABLE, type BagGiftCardInput,
 } from './giftCardItems'
 import type { TreatmentCardOptions, TreatmentSelection } from '@/lib/giftshop/treatmentCard'
 
@@ -235,7 +235,8 @@ describe('buildTreatmentCardLine', () => {
   const input = (o: Partial<BagGiftCardInput> = {}): BagGiftCardInput => ({
     selection: { treatments: [{ id: 101, qty: 2 }, { id: 201, qty: 1 }] }, expectedTotalCents: 23005,
     recipientName: 'Ana', recipientEmail: 'ana@example.com', deliveryMethod: 'email', ...o })
-  const build = (o: Partial<BagGiftCardInput> = {}) => buildTreatmentCardLine(input(o), options, { todayIso: '2026-12-03' })
+  const build = (o: Partial<BagGiftCardInput> = {}, opts: { whatsappEnabled?: boolean } = {}) =>
+    buildTreatmentCardLine(input(o), options, { whatsappEnabled: false, todayIso: '2026-12-03', ...opts })
 
   it('prices a treatment card from the server list, tax included', () => {
     expect(build()).toMatchObject({ ok: true, line: {
@@ -256,10 +257,22 @@ describe('buildTreatmentCardLine', () => {
     expect(build({ selection: { treatments: [{ id: 999, qty: 1 }] } })).toEqual({ ok: false, error: TREATMENT_CARD_UNAVAILABLE })
     expect(build({ selection: { treatments: [], promotionId: 'ended' } })).toEqual({ ok: false, error: TREATMENT_CARD_UNAVAILABLE })
   })
-  it('refuses a selection that breaks the rules, and WhatsApp delivery', () => {
+  it('refuses a selection that breaks the rules', () => {
     expect(build({ selection: { treatments: [{ id: 301, qty: 1 }] } })).toEqual({ ok: false, error: TREATMENT_CARD_INVALID })
     expect(build({ selection: { treatments: [{ id: 101, qty: 11 }] } })).toEqual({ ok: false, error: TREATMENT_CARD_INVALID })
-    expect(build({ deliveryMethod: 'whatsapp', recipientPhone: '50760000000' })).toEqual({ ok: false, error: TREATMENT_CARD_NO_WHATSAPP })
+  })
+  it('follows the WhatsApp switch like every other card', () => {
+    const wa = { deliveryMethod: 'whatsapp' as const, recipientEmail: undefined, recipientPhone: '507 6612-3456' }
+    expect(WHATSAPP_NOT_AVAILABLE).toBe('La entrega por WhatsApp no está disponible todavía.')
+    expect(build(wa)).toEqual({ ok: false, error: WHATSAPP_NOT_AVAILABLE })
+    expect(build(wa, { whatsappEnabled: true })).toMatchObject({ ok: true, line: {
+      kind: 'treatments', deliveryMethod: 'whatsapp', deliveryWhatsapp: true, deliveryEmail: false,
+      recipientPhone: '50766123456', recipientEmail: null, unitPriceCents: 23005 } })
+    // An old bag line: no method, only a phone.
+    expect(build({ deliveryMethod: undefined, recipientEmail: undefined, recipientPhone: '50766123456' })).toEqual({ ok: false, error: WHATSAPP_NOT_AVAILABLE })
+  })
+  it('still takes a treatment card saved in a bag before WhatsApp was offered', () => {
+    expect(build({}, { whatsappEnabled: true })).toMatchObject({ ok: true, line: { deliveryMethod: 'email', deliveryWhatsapp: false, recipientEmail: 'ana@example.com', recipientPhone: null } })
   })
   it('keeps the recipient rules of every gift card', () => {
     expect(build({ recipientName: ' ' })).toEqual({ ok: false, error: 'Indica el nombre de quien recibe' })
@@ -313,7 +326,7 @@ describe('a gift card picked up at a spa', () => {
   it('works for a treatment card too', () => {
     const r = buildTreatmentCardLine(
       { ...card(), catalogItemId: undefined, selection: { treatments: [{ id: 101, qty: 2 }, { id: 201, qty: 1 }] }, expectedTotalCents: 23005 },
-      options, { todayIso: '2026-12-03', ...pickup })
+      options, { whatsappEnabled: false, todayIso: '2026-12-03', ...pickup })
     expect(r).toMatchObject({ ok: true, line: { kind: 'treatments', deliveryMethod: 'pickup', pickupConfigId: 'cfg-cde', recipientEmail: null, deliveryDate: null } })
   })
   it('every other card has no spa', () => {
