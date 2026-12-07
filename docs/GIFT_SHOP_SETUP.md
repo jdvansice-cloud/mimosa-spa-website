@@ -53,17 +53,18 @@ existan las credenciales de Tilopay y el admin active `Tienda activa`.
 4. **Migraciones** (SQL editor de Supabase, en orden):
    `20260815_fy27_flagship.sql` → `20260818_gc_shop.sql` →
    `20260901_bonus_referral.sql` → `20260902_gc_payment_method.sql`.
-5. **WATI**: enviar a aprobación las plantillas `giftcard_entrega` y
-   `giftcard_entrega_b` (UTILITY). El texto, el botón y las variables
+5. **WATI** (entrega por WhatsApp): la plantilla `giftcard_entrega_b` ya está
+   aprobada como UTILITY (7 dic 2026). Su texto, el botón y las variables
    (`nombre`, `remitente`, `tarjeta`; sin monto) están en
    `docs/WATI_PLANTILLAS.md`, Plantilla 3.
    - Sirve para todas las tarjetas, también las de tratamientos.
-   - Hasta su aprobación, la entrega por WhatsApp queda apagada
-     (`whatsapp_delivery_enabled`); el correo del comprador incluye un enlace
-     wa.me para reenviar el regalo.
-   - Antes de encenderla en `/admin/giftcards/shop`, correr
+   - Mientras la entrega esté apagada (`whatsapp_delivery_enabled`), el correo
+     del comprador incluye un enlace wa.me para reenviar el regalo.
+   - Antes de encenderla en `/admin/giftcards/shop`: correr la migración
+     `supabase/migrations/20261207_gc_whatsapp_delivery.sql` y después
      `supabase/checks/gc_whatsapp_waiting.sql` (solo lee; lo esperado es
-     ninguna fila).
+     ninguna fila). Los pasos completos, y qué pasa cuando un mensaje no
+     llega, están en esa misma Plantilla 3.
 6. **Activar**: `/admin/giftcards/shop` → activar artículos → `Tienda activa`.
 
 ## Pruebas E2E (modo test)

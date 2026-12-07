@@ -151,6 +151,55 @@ describe('a paid treatment gift card', () => {
     }
     expect(alarm).not.toHaveBeenCalledWith(expect.stringMatching(/^ALARM/))
   })
+  // The whole path once, from the bag's line to the phone: the buyer asked for
+  // WhatsApp at checkout, and the card goes out on the run that issues it.
+  describe('bought for WhatsApp delivery', () => {
+    const NOTICE = 'No pudimos entregar tu Gift Card por WhatsApp'
+    const seedForWhatsapp = () => {
+      seedTreatmentCardPurchase({ gc_delivery_method: 'whatsapp', gc_recipient_email: null, gc_recipient_phone: '50766123456' })
+      world.watiConfigured = true
+      world.tables.gc_shop_settings[0].whatsapp_delivery_enabled = true
+    }
+
+    it('goes to the recipient\'s WhatsApp on the run that issues it, with no gift email', async () => {
+      seedForWhatsapp(); await run()
+
+      expect(cards()[0]).toMatchObject({ status: 'fulfilled', delivery_whatsapp: true, recipient_phone: '50766123456', whatsapp_error: null })
+      expect(cards()[0].whatsapp_sent_at).not.toBeNull()
+      expect(world.whatsapps).toEqual([{ phone: '50766123456', template: 'giftcard_entrega_b', secret: true, parameters: [
+        { name: 'nombre', value: 'Luis' },
+        { name: 'remitente', value: 'Ana Pérez' },
+        { name: 'tarjeta', value: world.tables.gift_cards[0].view_token },
+      ] }])
+      expect(emails()).toEqual(['purchase to ana@example.com', 'purchase to ventas@mimosa.example'])
+    })
+
+    it('still gives the buyer the receipt, and tells them, when WATI refuses the message on that run', async () => {
+      seedForWhatsapp()
+      world.watiRefuses = true
+      await run()
+
+      expect(cards()[0]).toMatchObject({ status: 'fulfilled', whatsapp_sent_at: null, whatsapp_error: 'Template not found' })
+      expect(cards()[0].whatsapp_failure_notified_at).not.toBeNull()
+      const toBuyer = world.emails.filter((mail) => mail.to === 'ana@example.com').map((mail) => mail.subject)
+      expect(toBuyer).toHaveLength(2)
+      expect(toBuyer).toContain(NOTICE)
+      const notice = world.emails.find((mail) => mail.subject === NOTICE)!
+      expect(notice.html).toContain(`https://mimosa.example/gift/${world.tables.gift_cards[0].view_token}`)
+      expect(notice.html).not.toMatch(/\$\s?\d/)
+    })
+
+    it('is not sent, and the purchase goes through, while the delivery is off', async () => {
+      seedForWhatsapp()
+      world.tables.gc_shop_settings[0].whatsapp_delivery_enabled = false
+      await run()
+
+      expect(cards()[0]).toMatchObject({ status: 'fulfilled', whatsapp_sent_at: null, whatsapp_error: null })
+      expect(world.whatsapps).toEqual([])
+      expect(emails()).toEqual(['purchase to ana@example.com', 'purchase to ventas@mimosa.example'])
+    })
+  })
+
   it('records it when Mindbody gives the card another value', async () => {
     // The mismatch is also raised as an alarm on the console; the test reads the order.
     vi.spyOn(console, 'error').mockImplementation(() => {})
