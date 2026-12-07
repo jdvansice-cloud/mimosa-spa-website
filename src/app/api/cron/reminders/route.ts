@@ -125,7 +125,8 @@ export async function GET(request: NextRequest) {
       await supabase.from('bookings')
         .update({ reminder_sent: true, reminder_sent_at: new Date().toISOString() })
         .eq('id', booking.id)
-      console.log(`Reminder EMAIL sent for booking ${booking.id} (${booking.client_email})`)
+      // The log names a reminder by its booking, never by the client's email or phone.
+      console.log(`Reminder EMAIL sent for booking ${booking.id}`)
       return true
     }
     console.error(`Reminder email failed for booking ${booking.id}:`, r.error)
@@ -198,7 +199,7 @@ export async function GET(request: NextRequest) {
         .from('bookings')
         .update({ reminder_sent: true, reminder_sent_at: new Date().toISOString() })
         .eq('id', booking.id)
-      console.log(`Reminder sent for booking ${booking.id} (phone: ${booking.client_phone}, apptId: ${appointmentId})`)
+      console.log(`Reminder sent for booking ${booking.id} (apptId: ${appointmentId})`)
       sent++
     } else {
       console.error('Reminder failed for booking', booking.id, JSON.stringify(result))

@@ -93,7 +93,8 @@ export async function POST(request: NextRequest) {
           c.Email?.toLowerCase() === email.toLowerCase()
         )
         if (emailMatch) {
-          console.log('Found existing client by email:', emailMatch.Id, emailMatch.Email)
+          // The log names a client by their Mindbody id, never by email, phone or name.
+          console.log('Found existing client by email:', emailMatch.Id)
           return NextResponse.json({
             success: true,
             client: {
@@ -119,7 +120,7 @@ export async function POST(request: NextRequest) {
           return mobileMatch || homeMatch
         })
         if (phoneMatch) {
-          console.log('Found existing client by phone:', phoneMatch.Id, phoneMatch.MobilePhone)
+          console.log('Found existing client by phone:', phoneMatch.Id)
           return NextResponse.json({
             success: true,
             client: {
@@ -138,7 +139,7 @@ export async function POST(request: NextRequest) {
 
       // 3. No existing client found — create new
       try {
-        console.log('No existing client found, creating:', { firstName, lastName, email, phone })
+        console.log('No existing client found, creating a new one')
         const client = await addClient({
           FirstName: firstName,
           LastName: lastName,
@@ -160,7 +161,7 @@ export async function POST(request: NextRequest) {
         })
       } catch (createError) {
         const errorMessage = createError instanceof Error ? createError.message : String(createError)
-        console.error('Client creation failed:', { message: errorMessage, firstName, lastName, email, phone })
+        console.error('Client creation failed:', { message: errorMessage })
 
         // Mindbody says the client already exists. This happens when the
         // email/phone lookups above failed transiently (e.g. Mindbody 500s)

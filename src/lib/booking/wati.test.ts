@@ -116,6 +116,62 @@ describe('sendTemplateMessage and what WATI answers', () => {
     expect(await send('50766124546', 'giftcard_entrega_b', [])).toMatchObject({ result: false, info: 'Template not found' })
   })
 
+  // An ordinary send (a confirmation, a reminder) has the client's number in
+  // its address and their name among its values, and WATI's answer repeats
+  // both, with the contact it holds. The log is read by everyone who can open
+  // the project: it says which template went and how WATI answered.
+  describe('what an ordinary send writes to the log', () => {
+    const parameters = [
+      { name: '1', value: 'Mariela Quintero' },
+      { name: '3', value: 'jueves, 10 de diciembre' },
+    ]
+    const written = () =>
+      (['log', 'warn', 'error'] as const)
+        .flatMap((m) => vi.mocked(console[m]).mock.calls)
+        .flat()
+        .map(String)
+        .join('\n')
+
+    it('sends the number and the values, hands back the whole answer, and logs the template, the status and the time alone', async () => {
+      const send = await load()
+      const answer = {
+        result: true,
+        phone_number: '50766124546',
+        template_name: 'confirmacion_cita2',
+        parameteres: parameters,
+        contact: { wAid: '50766124546', firstName: 'Mariela', fullName: 'Mariela Quintero', phone: '50766124546' },
+        validWhatsAppNumber: true,
+      }
+      global.fetch = vi.fn(async () => Response.json(answer)) as unknown as typeof fetch
+
+      const got = await send('6612-4546', 'confirmacion_cita2', parameters)
+
+      expect(got).toEqual(answer)
+      expect(urlOf()).toContain('whatsappNumber=50766124546')
+      const init = (global.fetch as unknown as { mock: { calls: unknown[][] } }).mock.calls[0][1] as RequestInit
+      expect(JSON.parse(String(init.body)).parameters).toEqual(parameters)
+      expect(written()).toContain('WATI request: POST /api/v1/sendTemplateMessage template=confirmacion_cita2 parameters=1, 3')
+      expect(written()).toMatch(
+        /WATI response: 200 in \d+ ms \{"result":true,"template_name":"confirmacion_cita2","validWhatsAppNumber":true\}/
+      )
+      expect(written()).not.toContain('66124546')
+      expect(written()).not.toContain('Mariela')
+      expect(written()).not.toContain('10 de diciembre')
+    })
+
+    it('logs the reason WATI gives for a refusal, without the number it repeats', async () => {
+      const send = await load()
+      const answer = { result: false, info: 'No open session for 50766124546' }
+      global.fetch = vi.fn(async () => Response.json(answer)) as unknown as typeof fetch
+
+      expect(await send('50766124546', 'confirmacion_cita2', parameters)).toEqual(answer)
+
+      expect(written()).toContain('"result":false')
+      expect(written()).toContain('No open session for [not logged]')
+      expect(written()).not.toContain('66124546')
+    })
+  })
+
   // A gift card's link is the card itself: the send that carries it asks for
   // its values to be kept out of the log, like a sign-in code.
   it('writes the values of a secret send to no log, in the request or in what WATI answers', async () => {

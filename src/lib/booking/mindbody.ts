@@ -5,6 +5,7 @@
 
 import type { MindbodyTokenResponse } from '@/types/booking'
 import { ITBM_TAX_RATE, PROGRAM_NAMES as SHARED_PROGRAM_NAMES } from './constants'
+import { fieldNamesForLog, mindbodyBodyForLog, mindbodyPathForLog } from './mindbodyLog'
 
 // Environment variables (server-side only)
 const MINDBODY_API_KEY = process.env.MINDBODY_API_KEY
@@ -159,22 +160,38 @@ export async function mindbodyRequest<T>(
     if (queryString) url += `?${queryString}`
   }
 
+  // The log names the request without the personal values of its query (a
+  // client search carries an email or a phone): see mindbodyLog.ts.
+  const requestForLog = `${method} ${mindbodyPathForLog(url.slice(MINDBODY_API_URL.length))}`
+
   for (let attempt = 1; attempt <= maxAttempts; attempt++) {
     // Get access token (re-fetched each attempt in case the previous token was stale)
     const token = await getAccessToken()
 
-    console.log('Mindbody API request:', method, url, attempt > 1 ? `(attempt ${attempt})` : '')
-
-    const response = await fetch(url, {
-      method,
-      headers: {
-        'Content-Type': 'application/json',
-        'Api-Key': MINDBODY_API_KEY!,
-        'SiteId': MINDBODY_SITE_ID!,
-        'Authorization': `Bearer ${token}`,
-      },
-      body: body ? JSON.stringify(body) : undefined,
-    })
+    // One line per attempt, written when Mindbody has answered: what was
+    // asked, the status and how long it took.
+    const startedAt = Date.now()
+    const attemptForLog = attempt > 1 ? ` (attempt ${attempt})` : ''
+    let response: Response
+    try {
+      response = await fetch(url, {
+        method,
+        headers: {
+          'Content-Type': 'application/json',
+          'Api-Key': MINDBODY_API_KEY!,
+          'SiteId': MINDBODY_SITE_ID!,
+          'Authorization': `Bearer ${token}`,
+        },
+        body: body ? JSON.stringify(body) : undefined,
+      })
+    } catch (error) {
+      console.error(
+        `Mindbody API request: ${requestForLog} → no answer after ${Date.now() - startedAt} ms${attemptForLog}:`,
+        error instanceof Error ? error.message : error
+      )
+      throw error
+    }
+    console.log(`Mindbody API request: ${requestForLog} → ${response.status} in ${Date.now() - startedAt} ms${attemptForLog}`)
 
     if (!response.ok) {
       const errorText = await response.text()
@@ -191,7 +208,9 @@ export async function mindbodyRequest<T>(
       console.error(`Mindbody API error: ${response.status}`, {
         endpoint,
         method,
-        body: body ? JSON.stringify(body) : undefined,
+        // The shape of what was sent, with its ids and amounts; never a name,
+        // an email, a phone or a note.
+        body: body ? JSON.stringify(mindbodyBodyForLog(body)) : undefined,
         errorText: isHtml ? `[HTML ${response.status} page]` : errorText,
       })
       throw new Error(`Mindbody API error: ${response.status} - ${errorDetail}`)
@@ -299,15 +318,14 @@ export async function addClient(clientData: {
     Gender: clientData.Gender || 'Female', // Default gender (spa clientele)
   }
 
-  // Mindbody API expects the client fields directly at the root level
-  console.log('addClient - Sending to Mindbody:', JSON.stringify(requestData, null, 2))
+  // Mindbody API expects the client fields directly at the root level.
+  // The log says which fields went, not what they hold.
+  console.log(`addClient - Sending to Mindbody: fields ${fieldNamesForLog(requestData)}`)
 
   const response = await mindbodyRequest<AddClientResponse>('/client/addclient', {
     method: 'POST',
     body: requestData
   })
-
-  console.log('addClient - Mindbody response:', JSON.stringify(response, null, 2))
 
   // Check for error in response
   if (response.Error) {
@@ -316,9 +334,12 @@ export async function addClient(clientData: {
   }
 
   if (!response.Client) {
-    console.error('Mindbody addClient - No client in response:', response)
+    console.error(`Mindbody addClient - No client in response: fields ${fieldNamesForLog(response)}`)
     throw new Error('Mindbody API did not return a client')
   }
+
+  // The answer is the client's whole record: the log keeps its id.
+  console.log(`addClient - Mindbody response: client ${response.Client.Id}`)
 
   return response.Client
 }
@@ -1346,8 +1367,10 @@ export async function addAppointment(appointmentData: {
     }
   }
 
+  // The note is the customer's own words (and a gift card code): the log
+  // keeps the ids and the times of the request, and of the answer below.
   console.log('=== addAppointment called ===')
-  console.log('Request data:', JSON.stringify(appointmentData, null, 2))
+  console.log('Request data:', JSON.stringify(mindbodyBodyForLog(appointmentData)))
 
   // Mindbody API expects specific field names - ensure proper casing
   // The API is case-sensitive and expects these exact field names
@@ -1362,14 +1385,12 @@ export async function addAppointment(appointmentData: {
     StaffRequested: appointmentData.StaffRequested ?? false,
   }
 
-  console.log('Final request body:', JSON.stringify(requestBody, null, 2))
+  console.log('Final request body:', JSON.stringify(mindbodyBodyForLog(requestBody)))
 
   const response = await mindbodyRequest<AppointmentResponse>('/appointment/addappointment', {
     method: 'POST',
     body: requestBody
   })
-
-  console.log('Mindbody addAppointment response:', JSON.stringify(response, null, 2))
 
   // Check for error in response
   if (response.Error) {
@@ -1379,9 +1400,17 @@ export async function addAppointment(appointmentData: {
 
   // Validate that we got an appointment back
   if (!response.Appointment || !response.Appointment.Id) {
-    console.error('Mindbody API did not return a valid appointment:', response)
+    console.error(`Mindbody API did not return a valid appointment: fields ${fieldNamesForLog(response)}`)
     throw new Error('Mindbody API did not return a valid appointment')
   }
+
+  // The answer carries the client's record and the note: the log keeps what
+  // names the appointment.
+  const { Id, ClientId, LocationId, StaffId, StartDateTime, EndDateTime, Status } = response.Appointment
+  console.log(
+    'Mindbody addAppointment response:',
+    JSON.stringify({ Id, ClientId, LocationId, StaffId, StartDateTime, EndDateTime, Status })
+  )
 
   console.log('Successfully created appointment:', response.Appointment.Id)
 

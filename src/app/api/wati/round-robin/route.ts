@@ -62,14 +62,18 @@ async function handle(request: NextRequest, phoneRaw: unknown) {
   // WATI sends the raw variable; an unresolved "{{phone}}" or blank still gets
   // a turn so the chat is never left in the default pool. Unknown phones get a
   // unique key so they don't all share one team via the 24 h stickiness.
-  const phone = cleanPhone(phoneRaw) || `unknown-${Date.now()}`
+  const givenPhone = cleanPhone(phoneRaw)
+  const phone = givenPhone || `unknown-${Date.now()}`
 
   const statusMode = new URL(request.url).searchParams.get('mode') === 'status'
   const statusFor = (team: Team) => (statusMode && team === 'sfc' ? 202 : 200)
 
   try {
     const result = await pick(phone)
-    console.log(`WATI round-robin: ${phone} -> ${result.team}${result.reused ? ' (reused)' : ''}`)
+    // The phone is in the round-robin table; the log says whether one came.
+    console.log(
+      `WATI round-robin: chat with ${givenPhone ? 'a phone' : 'no phone'} -> ${result.team}${result.reused ? ' (reused)' : ''}`
+    )
     return NextResponse.json(result, { status: statusFor(result.team) })
   } catch (err) {
     console.error('WATI round-robin failed:', err)
