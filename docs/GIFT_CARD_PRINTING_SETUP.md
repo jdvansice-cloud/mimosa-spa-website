@@ -162,11 +162,14 @@ A second computer at the same spa (a Windows PC, another Mac) can issue gift car
 
 ```
 Chrome on the second computer
-  └─ ws://<address of the Mac>:8182  (spa network)
+  └─ wss://<address of the Mac>:8181 if the certificate below is set up,
+     otherwise ws://<address of the Mac>:8182  (spa network, unencrypted)
       └─ QZ Tray on the front-desk Mac → CUPS queue "D520" → label
 ```
 
-The second computer needs **no QZ Tray, no printer driver and no certificate**. (QZ Tray installed there does no harm; it is simply not used for this.) All the calibrated settings stay in one place: the Mac.
+To get it working, the second computer needs **no QZ Tray, no printer driver and no certificate**. (QZ Tray installed there does no harm; it is simply not used for this.) All the calibrated settings stay in one place: the Mac.
+
+> **Security: without the certificate step the link is not encrypted.** The label image, which carries the card's serial and barcode, then crosses the spa's network in the clear. Someone connected to that same network who captures traffic could read the serial of a card as it prints (a Privilege card is a bearer card worth up to $1,350). Use the plain link only when customers are **not** on that network (separate guest Wi-Fi), or do the "Encrypting the link" step below. The print screen says which is in use: **Probar conexión** shows a "Conexión sin cifrar" notice when the link is plain.
 
 **On the Mac that has the printer** (steps 1–6 already done):
 
@@ -184,14 +187,30 @@ The second computer needs **no QZ Tray, no printer driver and no certificate**. 
 
 The choice is saved per browser on that computer. To undo it: **Impresora: Cambiar** → **En esta computadora**.
 
+**Encrypting the link (optional, once per Mac):**
+
+The site always tries the encrypted connection first and only falls back to the plain one when it is refused. It is refused until the Mac's QZ Tray has a certificate that names the Mac's network address and the second computer trusts it. From QZ's print-server guide (https://qz.io/docs/print-server), **not yet run by us on a real machine**:
+
+1. Give the Mac a fixed address first (router reservation): the certificate is tied to it.
+2. On the Mac, in Terminal (asks for the Mac's password), with the Mac's real address in place of `192.168.1.20`:
+
+   ```
+   sudo "/Applications/QZ Tray.app/Contents/MacOS/QZ Tray" certgen --hosts "localhost;localhost.qz.io;192.168.1.20"
+   ```
+
+   `localhost` stays in the list so the Mac's own printing keeps working. Then restart QZ Tray (`pkill -f qz-tray; sleep 2; open -a "QZ Tray"`) and **print a test from the Mac itself before going on**: if that fails, rerun the command with only `"localhost;localhost.qz.io"` to go back.
+3. On the Mac: QZ Tray menu → Advanced → Troubleshooting → **Browse Shared Folder** → copy `root-ca.crt` to the second computer.
+4. On a Windows PC: double-click `root-ca.crt` → Install Certificate → **Local Machine** → place it in **Trusted Root Certification Authorities** → Finish. Restart Chrome.
+5. **Probar conexión** again: the "Conexión sin cifrar" notice should be gone.
+
 **Good to know:**
 
-- Only a **private IP address** (`192.168.…`, `10.…`, `172.16–31.…`) or a **`.local` name** is accepted. That is the browser's rule, not ours: an https page may open a plain `ws://` connection only to those, and only since Chrome 147 with the local-network permission (https://qz.io/docs/lna, https://developer.chrome.com/blog/local-network-access). Firefox and Safari do not allow it; they would need the certificate route in QZ's print-server guide, which this site does not set up.
+- Only a **private IP address** (`192.168.…`, `10.…`, `172.16–31.…`) or a **`.local` name** is accepted. That is the browser's rule, not ours: an https page may open a plain `ws://` connection only to those, and only since Chrome 147 with the local-network permission (https://qz.io/docs/lna, https://developer.chrome.com/blog/local-network-access). Firefox and Safari do not allow the plain link at all; they work only with the encrypted one.
 - Both computers must be on the **same network**. A guest Wi-Fi that isolates devices from each other blocks it.
 - Any QZ Tray window (the "Allow" dialog, if `override.crt` were ever missing) appears on the **Mac's** screen, not on the computer that asked.
 - The remembered printer and this setting are separate: the second computer still picks the D520 by name through the Mac's QZ Tray.
 
-> **Status, 2026-12-07:** built and checked on the dev machine against a stand-in for QZ Tray reached over the network address (connect, printer lookup, print job, unreachable computer, switching back). **Not yet tried with a real PC and a front-desk Mac**: the first set-up is the test of the Mac's firewall, Chrome's permission prompt on the PC, and the real QZ Tray answering on port 8182.
+> **Status, 2026-12-07:** built and checked on the dev machine against a stand-in for QZ Tray reached over the network address (connect, printer lookup, print job, unreachable computer, switching back, and falling back to the plain link when the secure port presents a certificate the browser does not trust). **Not yet tried with a real PC and a front-desk Mac**: the first set-up is the test of the Mac's firewall, Chrome's permission prompt on the PC, and the real QZ Tray answering over the network. The encrypted link has **never** been seen working: neither the `certgen` command nor a successful `wss://` connection was tried.
 
 ---
 
