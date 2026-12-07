@@ -1,8 +1,10 @@
 import { getScheduleItems, getStaff } from '@/lib/booking/mindbody'
 import { addDays, panamaToday } from './sync'
+import { saleShares, type StoredPayment } from './payments'
 import {
   fetchAll,
   fetchDaily,
+  fetchOnlineDaily,
   minusOneYear,
   serviceClient,
   type DailyApptRow,
@@ -75,8 +77,15 @@ export async function getSalesReport(start: string, end: string, location: KpiLo
   // Normal mode: cash basis (money received at the register).
   // Gift-card mode: only the portion of sales paid with gift cards.
   const salesView = gcMode ? 'kpi_daily_gc_usage' : 'kpi_daily_sales_cash'
+  // Money paid online (website) counts under "Todas" only: never in a spa's
+  // own report, never in the gift card usage view, and not at all until the
+  // view exists (fetchOnlineDaily then answers null).
+  const onlineRows = async (from: string, to: string): Promise<Array<DailySaleRow & GcUsageRow>> =>
+    location === 'all' && !gcMode
+      ? (((await fetchOnlineDaily(supabase, from, to)) ?? []) as Array<DailySaleRow & GcUsageRow>)
+      : []
 
-  const [sales, counts, appts, lySales, lyAppts] = await Promise.all([
+  const [spaSales, counts, appts, spaLySales, lyAppts, onlineSales, onlineLySales] = await Promise.all([
     fetchDaily<DailySaleRow & GcUsageRow>(supabase, salesView, 'sale_date', start, end, location),
     gcMode
       ? Promise.resolve([] as DailyCountRow[])
@@ -88,7 +97,11 @@ export async function getSalesReport(start: string, end: string, location: KpiLo
     gcMode
       ? Promise.resolve([] as DailyClientVisitRow[])
       : fetchDaily<DailyClientVisitRow>(supabase, 'kpi_daily_client_visits', 'day', lyRange.start, lyRange.end, location),
+    onlineRows(start, end),
+    onlineRows(lyRange.start, lyRange.end),
   ])
+  const sales = [...spaSales, ...onlineSales]
+  const lySales = [...spaLySales, ...onlineLySales]
 
   const netByDate = new Map<string, number>()
   for (const r of sales) netByDate.set(r.sale_date, (netByDate.get(r.sale_date) ?? 0) + Number(r.net))
@@ -160,7 +173,10 @@ export async function getSalesReport(start: string, end: string, location: KpiLo
     const fullEnd = isMonthToDate
       ? `${lyRange.start.slice(0, 7)}-${String(new Date(Date.UTC(ly, lm, 0)).getUTCDate()).padStart(2, '0')}`
       : `${lyRange.start.slice(0, 4)}-12-31`
-    const fullRows = await fetchDaily<DailySaleRow>(supabase, salesView, 'sale_date', fullStart, fullEnd, location)
+    const fullRows = [
+      ...(await fetchDaily<DailySaleRow>(supabase, salesView, 'sale_date', fullStart, fullEnd, location)),
+      ...(await onlineRows(fullStart, fullEnd)),
+    ]
     lyFull = {
       net: round2(fullRows.reduce((s, r) => s + Number(r.net), 0)),
       kind: isMonthToDate ? 'month' : 'year',
@@ -514,6 +530,7 @@ interface SaleRow {
   location_id: number
   client_id: string | null
   payment_types: string[]
+  payments: StoredPayment[] | null
   gc_paid: number | null
   comp_paid: number | null
   total_paid: number | null
@@ -541,13 +558,16 @@ export async function getDayTransactions(date: string, location: KpiLocation, gc
   let salesRows = await fetchAll<SaleRow>((from, to) => {
     let q = supabase
       .from('mb_sales')
-      .select('id,sale_datetime,location_id,client_id,payment_types,gc_paid,comp_paid,total_paid')
+      .select('id,sale_datetime,location_id,client_id,payment_types,payments,gc_paid,comp_paid,total_paid')
       .eq('sale_date', date)
     if (location !== 'all') q = q.eq('location_id', location)
     return q.order('sale_datetime', { ascending: true }).order('id', { ascending: true }).range(from, to) as unknown as PromiseLike<{ data: SaleRow[] | null; error: { message: string } | null }>
   })
   if (gcMode) salesRows = salesRows.filter(s => (Number(s.gc_paid) || 0) > 0)
   if (salesRows.length === 0) return []
+  // Same rule as the day's row above this list: money paid online counts under
+  // "Todas" only, and only once the view that feeds that row exists.
+  const includeOnline = location === 'all' && !gcMode && (await fetchOnlineDaily(supabase, date, date)) !== null
 
   const saleIds = salesRows.map(s => s.id)
   const itemRows: ItemRow[] = []
@@ -596,16 +616,8 @@ export async function getDayTransactions(date: string, location: KpiLocation, gc
       (sum, it) => (it.bucket === 'tip' && !it.returned ? sum + (Number(it.net_amount) || 0) : sum),
       0
     )
-    const total = Number(s.total_paid) || 0
-    const denom = total - tipSum
-    let factor: number
-    if (total <= 0) factor = gcMode ? 0 : 1
-    else if (denom <= 0) factor = 0
-    else {
-      const gcShare = Math.min(1, Math.max(0, (Number(s.gc_paid) || 0) / denom))
-      const compShare = Math.min(1, Math.max(0, (Number(s.comp_paid) || 0) / denom))
-      factor = gcMode ? gcShare : Math.max(0, 1 - gcShare - compShare)
-    }
+    const shares = saleShares(s, tipSum)
+    const factor = gcMode ? shares.gc : shares.spa + (includeOnline ? shares.online : 0)
     const net = itemNet * factor
     return {
       saleId: s.id,
