@@ -23,8 +23,8 @@ export const EXPLAIN: Record<string, ExplainEntry> = {
     en: 'A treatment = one appointment on the schedule (one service performed). A visit averages ~1.5–2 treatments because packages book each service separately.',
   },
   neto: {
-    es: 'Ventas sin ITBMS y sin propinas, en método de caja: dinero recibido en caja. La porción pagada con gift card o cortesía se excluye (ese dinero entró cuando se vendió la gift card). Cuadra al centavo con el reporte de pagos de Mindbody.',
-    en: 'Sales excluding ITBMS and tips, on a cash basis: money received at the register. The portion paid with a gift card or cortesía is excluded (that money came in when the gift card was sold). Reconciles to the cent with Mindbody\'s payments report.',
+    es: 'Ventas sin ITBMS y sin propinas, en método de caja: dinero recibido. La porción pagada con gift card o cortesía se excluye (ese dinero entró cuando se vendió la gift card). Lo pagado en línea (página web) cuenta en "Todas" como Online y no en el total de ninguna sucursal; en los reportes de Mindbody aparece bajo San Francisco.',
+    en: 'Sales excluding ITBMS and tips, on a cash basis: money received. The portion paid with a gift card or cortesía is excluded (that money came in when the gift card was sold). Money paid online (website) counts in "All" as Online and in no location\'s own total; Mindbody\'s reports show it under San Francisco.',
   },
   meta: {
     es: 'La meta es el período completo del año pasado (p. ej. todo julio 2025). Los % siempre comparan las mismas fechas: 1–15 de julio vs 1–15 de julio, nunca un mes parcial contra uno completo.',
@@ -67,8 +67,8 @@ export const EXPLAIN: Record<string, ExplainEntry> = {
     en: 'Services vs retail vs gift cards sold. Note: a gift-card sale is money in, but it becomes business revenue when redeemed (see Negocio).',
   },
   sucursal: {
-    es: 'Ventas netas del período por sucursal, con el % del total y (en Año) el avance del presupuesto de cada gerente.',
-    en: 'Period net sales per location, with share of total and (on Year) each manager\'s budget progress.',
+    es: 'Ventas netas del período por sucursal, con el % del total y (en Año) el avance del presupuesto de cada gerente. Online = lo pagado en la página web; no cuenta para el presupuesto de ninguna sucursal.',
+    en: 'Period net sales per location, with share of total and (on Year) each manager\'s budget progress. Online = money paid on the website; it counts toward no location\'s budget.',
   },
   top_servicios: {
     es: 'Servicios con mayor neto del período, con su cantidad vendida. Útil para decidir qué promover o reforzar.',
