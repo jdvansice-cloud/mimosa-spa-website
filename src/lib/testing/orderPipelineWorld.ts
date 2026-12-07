@@ -69,8 +69,11 @@ export const world = {
    * 'gc-shop-settings'): the copy Next's data cache would still be holding.
    */
   cached: {} as Record<string, unknown>,
-  /** WhatsApp (WATI) is set up; each template sent is recorded in `calls`. */
+  /** WhatsApp (WATI) is set up; each template sent is recorded in `calls` and, with its values, in `whatsapps`. */
   watiConfigured: false,
+  /** WATI takes the request and answers "no" (a template Meta has not approved, a wrong name); nothing is recorded as sent. */
+  watiRefuses: false,
+  whatsapps: [] as Array<{ phone: string; template: string; parameters: Array<{ name: string; value: string }> }>,
   /**
    * The next reads of ONE row (`.single()`, `.maybeSingle()`), per table and in
    * order: `false` is a read the database does not answer, `true` one it
@@ -127,6 +130,8 @@ export function resetWorld(): void {
   world.giftCardSaleValue = undefined
   world.cached = {}
   world.watiConfigured = false
+  world.watiRefuses = false
+  world.whatsapps = []
   world.rowReadsAnswered = {}
   world.listReadsAnswered = {}
   world.writesTaken = {}
@@ -239,9 +244,11 @@ export const emailModule = {
 // not set up unless a test says so (world.watiConfigured).
 export const watiModule = {
   isWatiConfigured: () => world.watiConfigured,
-  sendTemplateMessage: async (phone: string, template: string) => {
+  sendTemplateMessage: async (phone: string, template: string, parameters: Array<{ name: string; value: string }> = []) => {
     if (!world.watiConfigured) return { result: false, error: 'not configured' }
+    if (world.watiRefuses) return { result: false, error: 'template not found' }
     world.calls.push(`whatsapp:${template} to ${phone}`)
+    world.whatsapps.push({ phone, template, parameters })
     return { result: true }
   },
 }

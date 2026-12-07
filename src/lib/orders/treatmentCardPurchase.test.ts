@@ -128,23 +128,28 @@ describe('a paid treatment gift card', () => {
       expect.objectContaining({ giftCardId: 555, recipientEmail: 'luis@example.com', giftMessage: 'Feliz cumpleaños' }),
     ])
   })
-  it('is never sent by WhatsApp, and raises an alarm, if one ever asks for it; a dollar card still is', async () => {
+  it('goes by WhatsApp like a dollar card: the same message, with no amount', async () => {
     const alarm = vi.spyOn(console, 'error').mockImplementation(() => {})
     const askForWhatsapp = () => {
       world.watiConfigured = true
       world.tables.gc_shop_settings[0].whatsapp_delivery_enabled = true
-      Object.assign(cards()[0], { delivery_whatsapp: true, recipient_phone: '50760000000', whatsapp_sent_at: null })
+      Object.assign(cards()[0], { delivery_whatsapp: true, recipient_phone: '50766123456', whatsapp_sent_at: null })
     }
-    const whatsapps = () => world.calls.filter((c) => c.startsWith('whatsapp:'))
 
-    seedTreatmentCardPurchase(); await run(); askForWhatsapp()
-    await deliverOrder(cards()[0].id as string)
-    expect(whatsapps()).toEqual([])
-    expect(alarm).toHaveBeenCalledWith(expect.stringMatching(/^ALARM: treatment gift card .* asks for WhatsApp delivery/))
+    for (const seedPurchase of [() => seedTreatmentCardPurchase(), () => seedPaidCardPurchase(1)]) {
+      resetWorld(); seedPurchase(); await run(); askForWhatsapp()
+      await deliverOrder(cards()[0].id as string)
 
-    resetWorld(); seedPaidCardPurchase(1); await run(); askForWhatsapp()
-    await deliverOrder(cards()[0].id as string)
-    expect(whatsapps()).toEqual(['whatsapp:giftcard_entrega to 50760000000'])
+      expect(world.whatsapps).toEqual([{ phone: '50766123456', template: 'giftcard_entrega', parameters: [
+        { name: 'nombre', value: 'Luis' },
+        { name: 'remitente', value: 'Ana Pérez' },
+        { name: 'tarjeta', value: world.tables.gift_cards[0].view_token },
+      ] }])
+      expect(world.tables.gift_cards[0].view_token).toBeTruthy()
+      expect(cards()[0]).toMatchObject({ whatsapp_error: null })
+      expect(cards()[0].whatsapp_sent_at).not.toBeNull()
+    }
+    expect(alarm).not.toHaveBeenCalledWith(expect.stringMatching(/^ALARM/))
   })
   it('records it when Mindbody gives the card another value', async () => {
     // The mismatch is also raised as an alarm on the console; the test reads the order.

@@ -20,6 +20,7 @@ import {
 import { stepTimer, type StepTimer } from '@/lib/timing'
 import { readTreatmentsCardId } from '@/lib/giftshop/treatmentOptions'
 import { sendTemplateMessage, isWatiConfigured } from '@/lib/booking/wati'
+import { GIFT_WHATSAPP_TEMPLATE, giftWhatsappParameters } from '@/lib/giftshop/whatsappMessage'
 import { SITE_URL } from '@/lib/nav'
 
 // Idempotent fulfillment pipeline for a PAID gc_orders row. Each step
@@ -941,27 +942,24 @@ export async function deliverOrder(
   // The gift is not due yet (scheduled): WhatsApp waits with it.
   if (opts.receiptOnly) return
 
-  // A treatment card never goes by WhatsApp: the template states the amount.
-  // Checkout refuses that choice, so reaching here would be a bug.
-  if (order.item_kind === 'treatments' && order.delivery_whatsapp && !order.whatsapp_sent_at) {
-    console.error(`ALARM: treatment gift card ${order.order_number} asks for WhatsApp delivery; not sent`)
-  }
-
-  // WhatsApp delivery via approved template (opt-in + flag + template approved)
+  // WhatsApp delivery via approved template (opt-in + flag + template approved).
+  // One message for every kind of card: it states no amount, so a treatment
+  // card goes out like any other (giftshop/whatsappMessage.ts).
   if (
-    order.item_kind !== 'treatments' &&
     !order.whatsapp_sent_at &&
     order.delivery_whatsapp &&
     order.recipient_phone &&
     settings.whatsapp_delivery_enabled &&
     isWatiConfigured()
   ) {
-    const res = await sendTemplateMessage(order.recipient_phone, 'giftcard_entrega', [
-      { name: '1', value: card.view_token },
-      { name: 'nombre', value: order.recipient_name },
-      { name: 'remitente', value: buyerName },
-      { name: 'monto', value: amountLabel },
-    ])
+    const parameters = giftWhatsappParameters({
+      recipientName: order.recipient_name,
+      buyerName: order.buyer_name,
+      viewToken: card.view_token,
+    })
+    const res = parameters
+      ? await sendTemplateMessage(order.recipient_phone, GIFT_WHATSAPP_TEMPLATE, parameters)
+      : { result: false, error: 'no recipient name' }
     await supabase
       .from('gc_orders')
       .update(
