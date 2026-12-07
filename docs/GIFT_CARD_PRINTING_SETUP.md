@@ -156,6 +156,43 @@ The **Prueba** button prints a calibration pattern. On a good print:
 - New roll loaded → auto-identification (USB unplugged, hold feed 3–6 s) → hit **Prueba** to confirm registration.
 - Faint prints → raise Darkness (Terminal: rerun the step-3 command with `Darkness=13`, up to 15).
 
+## 7. A second computer with no printer (prints through this Mac)
+
+A second computer at the same spa (a Windows PC, another Mac) can issue gift cards and print their labels on the D520 that is plugged into the front-desk Mac. Its browser sends the label over the spa's network to the **QZ Tray on the Mac**, which prints it exactly as if the Mac had asked. QZ calls this a "print server" (https://qz.io/docs/print-server).
+
+```
+Chrome on the second computer
+  └─ ws://<address of the Mac>:8182  (spa network)
+      └─ QZ Tray on the front-desk Mac → CUPS queue "D520" → label
+```
+
+The second computer needs **no QZ Tray, no printer driver and no certificate**. (QZ Tray installed there does no harm; it is simply not used for this.) All the calibrated settings stay in one place: the Mac.
+
+**On the Mac that has the printer** (steps 1–6 already done):
+
+1. It must be **on and awake** whenever the other computer prints, with QZ Tray running. System Settings → Energy (or Lock Screen): let the display sleep if you like, but not the computer.
+2. If the macOS **firewall** is on (System Settings → Network → Firewall → Options), QZ Tray must be set to **Allow incoming connections**.
+3. Find its address: open any gift card's print screen on the Mac → in the "Impresión directa" box, **Impresora: Cambiar** → **Ver la dirección de esta computadora**. It shows the IP (for example `192.168.1.20`).
+4. Keep that address from changing: reserve it for the Mac in the router (DHCP reservation). Alternative: use the Mac's local name instead of the IP (System Settings → General → Sharing → Local hostname, for example `recepcion-imac.local`); it survives an IP change, but depends on the second computer resolving `.local` names.
+
+**On the second computer:**
+
+1. **Chrome 147 or newer** (Edge works too). Log in with that spa's reception user.
+2. Open any gift card's print screen → **Impresora: Cambiar** → **En otra computadora de esta red** → type the Mac's address → **Guardar**.
+3. Click **Probar conexión**. The first time, Chrome asks whether the site may connect to devices on the local network: choose **Allow / Permitir**. A good result reads "Conectado a QZ Tray 2.2.6 en 192.168.1.20. Impresora de etiquetas: D520."
+4. Click **Prueba** and then print a real label. Both come out of the Mac's printer.
+
+The choice is saved per browser on that computer. To undo it: **Impresora: Cambiar** → **En esta computadora**.
+
+**Good to know:**
+
+- Only a **private IP address** (`192.168.…`, `10.…`, `172.16–31.…`) or a **`.local` name** is accepted. That is the browser's rule, not ours: an https page may open a plain `ws://` connection only to those, and only since Chrome 147 with the local-network permission (https://qz.io/docs/lna, https://developer.chrome.com/blog/local-network-access). Firefox and Safari do not allow it; they would need the certificate route in QZ's print-server guide, which this site does not set up.
+- Both computers must be on the **same network**. A guest Wi-Fi that isolates devices from each other blocks it.
+- Any QZ Tray window (the "Allow" dialog, if `override.crt` were ever missing) appears on the **Mac's** screen, not on the computer that asked.
+- The remembered printer and this setting are separate: the second computer still picks the D520 by name through the Mac's QZ Tray.
+
+> **Status, 2026-12-07:** built and checked on the dev machine against a stand-in for QZ Tray reached over the network address (connect, printer lookup, print job, unreachable computer, switching back). **Not yet tried with a real PC and a front-desk Mac**: the first set-up is the test of the Mac's firewall, Chrome's permission prompt on the PC, and the real QZ Tray answering on port 8182.
+
 ---
 
 ## Troubleshooting
@@ -163,6 +200,8 @@ The **Prueba** button prints a calibration pattern. On a good print:
 | Symptom | Cause | Fix |
 |---|---|---|
 | "No se pudo conectar con QZ Tray" | QZ Tray not running | Open QZ Tray from Applications; check menu-bar icon |
+| "No se pudo conectar con la computadora de la impresora (…)" on the second computer (section 7) | The Mac is off or asleep, QZ Tray is closed there, its address changed, its firewall blocks QZ Tray, the two are on different networks, or Chrome's local-network permission was denied | On the Mac: wake it, open QZ Tray, re-read the address (Impresora: Cambiar → Ver la dirección de esta computadora) and compare. On the second computer: click the icon left of the address bar → site settings → allow local network access, reload, **Probar conexión** |
+| Second computer says connected but "no aparece la impresora de etiquetas" | The D520 is unplugged or off at the Mac | Check the USB cable and power at the Mac; it lists the printers the Mac does see |
 | QZ "Allow" dialog on every print | `override.crt` missing | Step 4 cert install, restart QZ Tray |
 | Label prints sideways | Driver rotation | `lpoptions -p D520 -o Rotate=0` (and note the app already pre-rotates — never "fix" rotation in the app) |
 | Blurry text / unscannable barcode | Driver scaling | Rerun the full step-3 `lpoptions` line (PageSize is the usual culprit) |

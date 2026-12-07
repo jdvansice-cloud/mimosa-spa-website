@@ -15,6 +15,8 @@ import {
 import type { CardAction } from '@/lib/giftcards/cardAccess'
 import { PRINT_SWITCHES, type PrintKey } from '@/lib/giftcards/printSwitches'
 import { printGiftCardLabel, printTestLabel, savePrinter, QzError } from '@/lib/qz/qzPrint'
+import { getPrintHost } from '@/lib/qz/printHost'
+import { PrintServerSetting } from '@/components/admin/giftcards/PrintServerSetting'
 
 interface GiftCard extends LabelCard {
   id: string
@@ -46,6 +48,10 @@ export default function GiftCardPrintPage() {
   const [printerChoices, setPrinterChoices] = useState<string[] | null>(null)
   const [savingOption, setSavingOption] = useState<PrintKey | null>(null)
   const [optionMessage, setOptionMessage] = useState<string | null>(null)
+  // Which computer's QZ Tray prints for this browser: '' = this one. It lives
+  // in localStorage; nothing that shows it renders before the card has loaded
+  // in the browser, so reading it here causes no server/client mismatch.
+  const [printHost, setPrintHost] = useState(() => getPrintHost())
 
   useEffect(() => {
     if (!id) return
@@ -318,8 +324,13 @@ export default function GiftCardPrintPage() {
             <BookOpen className="h-3.5 w-3.5" /> Manual del personal
           </Link>
         </div>
+        <PrintServerSetting host={printHost} onChange={setPrintHost} />
         <ul className="list-disc pl-4 space-y-0.5">
-          <li><span className="font-medium text-dark">QZ Tray</span> debe estar instalado y ejecutándose en esta computadora (qz.io/download). La D520 va conectada por <span className="font-medium text-dark">USB</span>.</li>
+          {printHost ? (
+            <li>Esta computadora imprime a través de <span className="font-mono text-dark">{printHost}</span>: allá deben estar encendida la computadora, abierto <span className="font-medium text-dark">QZ Tray</span> y conectada la D520 por <span className="font-medium text-dark">USB</span>. Los avisos de QZ Tray, si aparecen, salen en esa pantalla.</li>
+          ) : (
+            <li><span className="font-medium text-dark">QZ Tray</span> debe estar instalado y ejecutándose en esta computadora (qz.io/download). La D520 va conectada por <span className="font-medium text-dark">USB</span>.</li>
+          )}
           <li>Al cargar un rollo nuevo: con el USB desconectado, <span className="font-medium text-dark">mantén presionado feed 3–6 s</span> para que la impresora calibre la etiqueta; reconecta y usa &quot;Prueba&quot; — el marco impreso debe coincidir con el borde de la etiqueta.</li>
           <li>&quot;Imprimir Etiqueta&quot; envía la imagen a 203 dpi directo a la impresora, sin diálogo. &quot;Diálogo del navegador&quot; es el respaldo: tamaño 3&quot; × 2&quot;, márgenes 0, escala 100%.</li>
           <li>Las etiquetas <span className="font-medium text-dark">transparentes</span> necesitan más calor que el papel: si la impresión sale clara, sube <span className="font-medium text-dark">Darkness</span> (los parches 100/50/25% de la prueba sirven de referencia).</li>
