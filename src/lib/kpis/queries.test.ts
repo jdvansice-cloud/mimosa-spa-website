@@ -1,0 +1,165 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { fakeSupabase, type FakeTable } from './fakeSupabase.testutil'
+import { DAY, NOW, onlineFixture } from './onlineFixture.testutil'
+
+let db: ReturnType<typeof fakeSupabase>
+vi.mock('@supabase/supabase-js', () => ({ createClient: () => db }))
+
+import { aggregateSales, buildLocationSplit, fetchOnlineDaily, getKpis, type ItemRow, type Supabase } from './queries'
+
+const use = (tables: Record<string, FakeTable>) => {
+  db = fakeSupabase(tables)
+  return db
+}
+
+beforeEach(() => {
+  vi.useFakeTimers({ toFake: ['Date'] })
+  vi.setSystemTime(NOW)
+})
+afterEach(() => {
+  vi.useRealTimers()
+})
+
+describe('aggregateSales', () => {
+  const items = onlineFixture().mb_sale_items as unknown as ItemRow[]
+
+  it('counts money paid online when asked to, in the total and in the gift card slice', () => {
+    const agg = aggregateSales(items, 'cash', true)
+    expect(agg.net).toBeCloseTo(324.53)
+    expect(agg.mixNet.giftcard).toBeCloseTo(164.53)
+    expect(agg.mixNet.service).toBeCloseTo(160)
+    expect(agg.saleCount).toBe(5)
+  })
+
+  it('leaves it out otherwise, as it always has', () => {
+    const agg = aggregateSales(items, 'cash', false)
+    expect(agg.net).toBeCloseTo(190)
+    expect(agg.mixNet.giftcard).toBeCloseTo(30)
+    expect(agg.saleCount).toBe(3)
+    expect(aggregateSales(items).net).toBeCloseTo(190)
+  })
+
+  it('never counts it in the gift card usage view', () => {
+    expect(aggregateSales(items, 'gc', true).net).toBe(0)
+  })
+})
+
+describe('buildLocationSplit', () => {
+  const range = { start: '2026-12-01', end: DAY }
+
+  it('shows the two spas and an Online line when money was paid online', () => {
+    const rows = [...(onlineFixture().kpi_daily_sales_cash as never[]), ...(onlineFixture().kpi_daily_sales_online as never[])]
+    expect(buildLocationSplit(rows, range, 324.53)).toEqual([
+      { locationId: 1, name: 'Costa del Este', net: 130, sharePct: 40 },
+      { locationId: 2, name: 'San Francisco', net: 60, sharePct: 18 },
+      { locationId: -1, name: 'Online', net: 134.53, sharePct: 41 },
+    ])
+  })
+
+  it('shows only the two spas when nothing was paid online in the period', () => {
+    const rows = onlineFixture().kpi_daily_sales_cash as never[]
+    expect(buildLocationSplit(rows, range, 190)).toEqual([
+      { locationId: 1, name: 'Costa del Este', net: 130, sharePct: 68 },
+      { locationId: 2, name: 'San Francisco', net: 60, sharePct: 32 },
+    ])
+    // last year's online money is outside the period: no line for it
+    const withLastYear = [...rows, { sale_date: '2025-12-03', location_id: -1, bucket: 'giftcard', net: 20 }]
+    expect(buildLocationSplit(withLastYear, range, 190)).toHaveLength(2)
+  })
+})
+
+describe('fetchOnlineDaily', () => {
+  const asClient = (tables: Record<string, FakeTable>) => use(tables) as unknown as Supabase
+
+  it('gives the rows of the dates asked for', async () => {
+    const rows = await fetchOnlineDaily(asClient(onlineFixture()), '2026-12-01', DAY)
+    expect(rows).toEqual([{ sale_date: DAY, location_id: -1, bucket: 'giftcard', net: 134.53 }])
+  })
+
+  it('gives null when the view does not exist yet', async () => {
+    expect(await fetchOnlineDaily(asClient(onlineFixture({ onlineView: false })), '2026-12-01', DAY)).toBeNull()
+    const pg = { kpi_daily_sales_online: { error: { code: '42P01', message: 'relation "public.kpi_daily_sales_online" does not exist' } } }
+    expect(await fetchOnlineDaily(asClient(pg), '2026-12-01', DAY)).toBeNull()
+  })
+
+  it('does not hide any other failure', async () => {
+    const down = { kpi_daily_sales_online: { error: { code: '57014', message: 'canceling statement due to statement timeout' } } }
+    await expect(fetchOnlineDaily(asClient(down), '2026-12-01', DAY)).rejects.toThrow(/statement timeout/)
+  })
+})
+
+describe('getKpis', () => {
+  it('"Todas" counts the money paid online: total, mix, last year, the months and an Online line', async () => {
+    use(onlineFixture())
+    const k = await getKpis('mtd', 'all')
+
+    expect(k.asOf).toBe(DAY)
+    expect(k.sales.net).toBe(324.53)
+    expect(k.sales.mix).toEqual({ service: 160, retail: 0, giftcard: 164.53 })
+    expect(k.sales.lyNet).toBe(100)
+    expect(k.monthly.net.cur[11]).toBe(324.53)
+    expect(k.monthly.net.prev[11]).toBe(100)
+    expect(k.goals?.net).toBe(100)
+    // the day's point on the month chart
+    expect(k.sales.series.current[5]).toBe(324.53)
+    expect(k.locationSplit).toEqual([
+      { locationId: 1, name: 'Costa del Este', net: 130, sharePct: 40 },
+      { locationId: 2, name: 'San Francisco', net: 60, sharePct: 18 },
+      { locationId: -1, name: 'Online', net: 134.53, sharePct: 41 },
+    ])
+  })
+
+  it('no spa gets the online money in its budget progress', async () => {
+    use(onlineFixture())
+    const k = await getKpis('ytd', 'all')
+    expect(k.budget?.perLocation?.map(p => [p.locationId, p.netYtd])).toEqual([[1, 130], [2, 60]])
+  })
+
+  it('the hourly chart of a day counts it too', async () => {
+    use(onlineFixture())
+    const k = await getKpis('today', 'all')
+    expect(k.sales.series.unit).toBe('hour')
+    expect(k.sales.series.current[k.sales.series.labels.indexOf('15:00')]).toBe(134.53)
+    expect(k.sales.net).toBe(324.53)
+  })
+
+  it('San Francisco, where Mindbody files the online sales, shows none of it', async () => {
+    const fake = use(onlineFixture())
+    const k = await getKpis('mtd', 2)
+
+    expect(k.sales.net).toBe(60)
+    expect(k.sales.mix.giftcard).toBe(0)
+    expect(k.sales.lyNet).toBe(0)
+    expect(k.monthly.net.cur[11]).toBe(60)
+    expect(k.locationSplit).toBeNull()
+    expect(fake.reads).not.toContain('kpi_daily_sales_online')
+  })
+
+  it('Costa del Este is as before', async () => {
+    use(onlineFixture())
+    const k = await getKpis('mtd', 1)
+    expect(k.sales.net).toBe(130)
+    expect(k.sales.lyNet).toBe(80)
+  })
+
+  it('until the view exists, "Todas" is the sum of the spas, with no error', async () => {
+    use(onlineFixture({ onlineView: false }))
+    const k = await getKpis('mtd', 'all')
+
+    expect(k.sales.net).toBe(190)
+    expect(k.sales.mix.giftcard).toBe(30)
+    expect(k.sales.lyNet).toBe(80)
+    expect(k.monthly.net.cur[11]).toBe(190)
+    expect(k.locationSplit).toEqual([
+      { locationId: 1, name: 'Costa del Este', net: 130, sharePct: 68 },
+      { locationId: 2, name: 'San Francisco', net: 60, sharePct: 32 },
+    ])
+  })
+
+  it('the gift card usage view does not read the online money', async () => {
+    const fake = use(onlineFixture())
+    const k = await getKpis('mtd', 'all', true)
+    expect(k.sales.net).toBe(0)
+    expect(fake.reads).not.toContain('kpi_daily_sales_online')
+  })
+})
