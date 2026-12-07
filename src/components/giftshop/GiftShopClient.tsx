@@ -13,6 +13,7 @@ import { ShopBottomBar } from './ShopBottomBar'
 import { TreatmentCardBuilder, type BuiltTreatmentCard } from './TreatmentCardBuilder'
 import { recapLine } from '@/lib/giftshop/recap'
 import { chooseDelivery, contactBagFields, deliveryOptions, pickupBagFields, pickupBranchError } from '@/lib/giftshop/deliveryChoice'
+import { isSendableWhatsAppNumber } from '@/lib/portal/phones'
 import { treatmentCardName, promotionIdFromSearch, shownPickMode, type PickMode, type TreatmentCardOptions } from '@/lib/giftshop/treatmentCard'
 import { formatTreatmentNames } from '@/lib/giftcards/treatments'
 import { usd, usdWhole } from '@/lib/money'
@@ -258,7 +259,7 @@ export function GiftShopClient({ locale }: { locale: string }) {
     const errs: FieldErrors = {}
     if (!form.recipientName.trim()) errs.recipientName = t('errRecipientName')
     if (form.deliveryMethod === 'email' && !EMAIL_RE.test(form.recipientEmail.trim())) errs.recipientEmail = t('errRecipientEmail')
-    if (form.deliveryMethod === 'whatsapp' && form.recipientPhone.replace(/\D/g, '').length < 8) errs.recipientPhone = t('errRecipientPhone')
+    if (form.deliveryMethod === 'whatsapp' && !isSendableWhatsAppNumber(form.recipientPhone)) errs.recipientPhone = t('errRecipientPhone')
     if (pickupBranchError(form, pickupBranches)) errs.pickupConfigId = t('errPickupBranch')
     setFieldErrors(errs)
     return Object.keys(errs).length === 0

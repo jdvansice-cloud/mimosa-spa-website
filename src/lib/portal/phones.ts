@@ -17,6 +17,23 @@ export function whatsAppNumber(written: unknown): string {
 }
 
 /**
+ * Whether a WhatsApp message can be sent to this number at all. One rule for
+ * the sender (lib/booking/wati.ts, which refuses the others) and for the gift
+ * card checkout, so a number the sender would refuse is refused before the
+ * buyer pays. Not sendable: no number; the 6000-0000 the desks type for a
+ * client with no phone (a message to it would reach whoever owns that number);
+ * a number of one repeated digit; and anything shorter than eleven digits with
+ * its country code, which is not a complete mobile number of the countries the
+ * spa serves (a Panamanian landline has ten).
+ */
+export function isSendableWhatsAppNumber(written: unknown): boolean {
+  const number = whatsAppNumber(written)
+  if (number === '50760000000' || number === '60000000') return false
+  if (number.length < 11) return false
+  return !/^(\d)\1{6}$/.test(number.slice(-7))
+}
+
+/**
  * The country codes the sign-in pages offer, each with how many digits a
  * number of that country has after the code.
  */

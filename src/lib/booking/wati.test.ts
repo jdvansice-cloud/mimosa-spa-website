@@ -75,3 +75,51 @@ describe('sendTemplateMessage with a placeholder phone', () => {
     expect(global.fetch).not.toHaveBeenCalled()
   })
 })
+
+// The real sender, with only the network replaced: what goes to WATI for a
+// number of another country, and that the whole answer of WATI comes back (the
+// gift card delivery reads `info` and `validWhatsAppNumber` from it).
+describe('sendTemplateMessage and what WATI answers', () => {
+  const originalFetch = global.fetch
+  const urlOf = () => String((global.fetch as unknown as { mock: { calls: unknown[][] } }).mock.calls[0][0])
+  const load = async () => {
+    vi.stubEnv('WATI_ACCESS_TOKEN', 'test-token')
+    vi.resetModules()
+    for (const m of ['log', 'warn', 'error'] as const) vi.spyOn(console, m).mockImplementation(() => {})
+    return (await import('./wati')).sendTemplateMessage
+  }
+
+  afterEach(() => {
+    global.fetch = originalFetch
+    vi.unstubAllEnvs()
+    vi.restoreAllMocks()
+    vi.resetModules()
+  })
+
+  it('sends a number of another country as it was written, and a Panamanian one with 507', async () => {
+    const send = await load()
+    global.fetch = vi.fn(async () => Response.json({ result: true, validWhatsAppNumber: true })) as unknown as typeof fetch
+    await send('13055551234', 'giftcard_entrega_b', [])
+    expect(urlOf()).toContain('whatsappNumber=13055551234')
+
+    global.fetch = vi.fn(async () => Response.json({ result: true, validWhatsAppNumber: true })) as unknown as typeof fetch
+    await send('6612-4546', 'giftcard_entrega_b', [])
+    expect(urlOf()).toContain('whatsappNumber=50766124546')
+  })
+
+  it('hands back that the number is not on WhatsApp, and the reason of a refusal', async () => {
+    const send = await load()
+    global.fetch = vi.fn(async () => Response.json({ result: true, validWhatsAppNumber: false })) as unknown as typeof fetch
+    expect(await send('50766124546', 'giftcard_entrega_b', [])).toMatchObject({ result: true, validWhatsAppNumber: false })
+
+    global.fetch = vi.fn(async () => Response.json({ result: false, info: 'Template not found' })) as unknown as typeof fetch
+    expect(await send('50766124546', 'giftcard_entrega_b', [])).toMatchObject({ result: false, info: 'Template not found' })
+  })
+
+  it('does not call WATI for a number too short to be complete', async () => {
+    const send = await load()
+    global.fetch = vi.fn() as unknown as typeof fetch
+    expect(await send('5073983737', 'giftcard_entrega_b', [])).toMatchObject({ result: false, error: 'placeholder phone' })
+    expect(global.fetch).not.toHaveBeenCalled()
+  })
+})

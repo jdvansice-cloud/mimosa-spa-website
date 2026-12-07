@@ -20,7 +20,7 @@ import {
 import { stepTimer, type StepTimer } from '@/lib/timing'
 import { readTreatmentsCardId } from '@/lib/giftshop/treatmentOptions'
 import { sendTemplateMessage, isWatiConfigured } from '@/lib/booking/wati'
-import { GIFT_WHATSAPP_TEMPLATE, giftWhatsappParameters } from '@/lib/giftshop/whatsappMessage'
+import { GIFT_WHATSAPP_TEMPLATE, giftWhatsappParameters, whatsappSendFailure } from '@/lib/giftshop/whatsappMessage'
 import { SITE_URL } from '@/lib/nav'
 
 // Idempotent fulfillment pipeline for a PAID gc_orders row. Each step
@@ -957,15 +957,17 @@ export async function deliverOrder(
       buyerName: order.buyer_name,
       viewToken: card.view_token,
     })
-    const res = parameters
-      ? await sendTemplateMessage(order.recipient_phone, GIFT_WHATSAPP_TEMPLATE, parameters)
-      : { result: false, error: 'no recipient name' }
+    // Taken by WATI is not yet sent: a number that is not on WhatsApp is
+    // accepted too, and WATI's reason for a refusal is not in `error`.
+    const failure = parameters
+      ? whatsappSendFailure(await sendTemplateMessage(order.recipient_phone, GIFT_WHATSAPP_TEMPLATE, parameters))
+      : 'no recipient name'
     await supabase
       .from('gc_orders')
       .update(
-        res.result
+        failure === null
           ? { whatsapp_sent_at: new Date().toISOString(), whatsapp_error: null }
-          : { whatsapp_error: (res.error || 'send failed').slice(0, 300) }
+          : { whatsapp_error: failure }
       )
       .eq('id', orderId)
   }

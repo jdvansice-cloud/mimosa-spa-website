@@ -3,7 +3,7 @@
 // Server-side only - handles WhatsApp notifications
 // ===========================================
 
-import { whatsAppNumber } from '@/lib/portal/phones'
+import { isSendableWhatsAppNumber, whatsAppNumber } from '@/lib/portal/phones'
 
 // v1 API uses the full URL including account ID (e.g. https://live-mt-server.wati.io/1036696)
 const WATI_API_URL = process.env.WATI_API_URL || 'https://live-mt-server.wati.io'
@@ -13,10 +13,19 @@ const WATI_ACCESS_TOKEN = process.env.WATI_ACCESS_TOKEN || process.env.WATI_API_
 // TYPES
 // ===========================================
 
-interface WatiResponse {
+/**
+ * What a send answers. `error` is ours (not configured, a refused number, the
+ * network, an HTTP error); the rest is WATI's own answer, handed back whole.
+ * WATI writes the reason of a refusal in `info` or `message`, and answers
+ * `result: true` with `validWhatsAppNumber: false` for a number that is not on
+ * WhatsApp (seen with a real send to a landline on 7 Dec 2026).
+ */
+export interface WatiResponse {
   result: boolean
-  info?: string
+  info?: string | null
+  message?: string | null
   error?: string
+  validWhatsAppNumber?: boolean
 }
 
 interface BookingConfirmationData {
@@ -58,21 +67,10 @@ function formatPhoneForWati(phone: string): string {
 // number as "no phone" everywhere we'd otherwise send a template/message.
 // ===========================================
 
+// The rule itself lives in lib/portal/phones.ts (isSendableWhatsAppNumber),
+// where the gift card checkout shares it.
 export function isPlaceholderPhone(phone: string): boolean {
-  if (!phone) return true
-
-  const formatted = formatPhoneForWati(phone)
-
-  if (formatted === '50760000000' || formatted === '60000000') return true
-
-  // Too short to be a real Panama WhatsApp number once normalized.
-  if (formatted.length < 11) return true
-
-  // Last 7 digits all the same digit (e.g. ...0000000, ...1111111).
-  const last7 = formatted.slice(-7)
-  if (/^(\d)\1{6}$/.test(last7)) return true
-
-  return false
+  return !isSendableWhatsAppNumber(phone)
 }
 
 // ===========================================

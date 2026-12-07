@@ -2,6 +2,8 @@
 // in the shop; the server stores only the contact field for that channel so
 // the fulfillment's "email whenever an address exists, WhatsApp additive"
 // rule yields exactly one delivery.
+import { isSendableWhatsAppNumber, whatsAppNumber } from '@/lib/portal/phones'
+
 export type DeliveryMethod = 'email' | 'whatsapp' | 'self' | 'pickup'
 
 export interface DeliveryInput {
@@ -31,6 +33,9 @@ export interface DeliveryRejected {
 /** Pick-up is switched off, or the spas that offer it could not be read. */
 export const PICKUP_UNAVAILABLE = 'La recogida en el spa no está disponible en este momento.'
 
+/** The number was written, and no WhatsApp message could be sent to it (too short, a made-up number). */
+export const WHATSAPP_NUMBER_INVALID = 'Revisa el WhatsApp de quien recibe: escribe el número completo, con el código del país.'
+
 const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/
 
 function cleanEmail(v: unknown): string {
@@ -52,11 +57,14 @@ export function resolveDelivery(
   // Legacy clients (no deliveryMethod) keep the pre-launch derivation.
   if (input.deliveryMethod === undefined) {
     if (email && !EMAIL_RE.test(email)) return { ok: false, error: 'Correo del destinatario inválido' }
+    // Only a phone: the card goes by WhatsApp, so the number follows the rule of that method.
+    const byWhatsapp = !email && !!phone
+    if (byWhatsapp && !isSendableWhatsAppNumber(phone)) return { ok: false, error: WHATSAPP_NUMBER_INVALID }
     return {
       ok: true,
       method: email ? 'email' : phone ? 'whatsapp' : 'self',
       recipientEmail: email || null,
-      recipientPhone: phone || null,
+      recipientPhone: (byWhatsapp ? whatsAppNumber(phone) : phone) || null,
       deliveryEmail: !!email,
       deliveryWhatsapp: !!phone,
       allowSchedule: !!(email || phone),
@@ -70,8 +78,11 @@ export function resolveDelivery(
       if (!EMAIL_RE.test(email)) return { ok: false, error: 'Correo del destinatario inválido' }
       return { ok: true, method: 'email', recipientEmail: email, recipientPhone: null, deliveryEmail: true, deliveryWhatsapp: false, allowSchedule: true, pickupConfigId: null }
     case 'whatsapp':
-      if (phone.length < 8) return { ok: false, error: 'Indica el WhatsApp de quien recibe' }
-      return { ok: true, method: 'whatsapp', recipientEmail: null, recipientPhone: phone, deliveryEmail: false, deliveryWhatsapp: true, allowSchedule: true, pickupConfigId: null }
+      if (!phone) return { ok: false, error: 'Indica el WhatsApp de quien recibe' }
+      // The sender refuses these numbers; refused here, nothing is charged for a message that could not leave.
+      if (!isSendableWhatsAppNumber(phone)) return { ok: false, error: WHATSAPP_NUMBER_INVALID }
+      // Kept as it is sent: eight digits are a Panamanian number and get 507.
+      return { ok: true, method: 'whatsapp', recipientEmail: null, recipientPhone: whatsAppNumber(phone), deliveryEmail: false, deliveryWhatsapp: true, allowSchedule: true, pickupConfigId: null }
     case 'self':
       return { ok: true, method: 'self', recipientEmail: null, recipientPhone: null, deliveryEmail: false, deliveryWhatsapp: false, allowSchedule: false, pickupConfigId: null }
     case 'pickup': {
