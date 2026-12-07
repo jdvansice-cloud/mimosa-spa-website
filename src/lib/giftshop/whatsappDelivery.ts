@@ -6,9 +6,10 @@
 import type { SupabaseClient } from '@supabase/supabase-js'
 import { getRecentMessages } from '@/lib/booking/wati'
 import { isEmailConfigured, sendEmail } from '@/lib/email/resend'
-import { whatsappNotArrivedEmail } from '@/lib/email/templates/giftcard'
+import { esc, whatsappNotArrivedEmail } from '@/lib/email/templates/giftcard'
+import { getShopSettings } from '@/lib/giftshop/data'
 import { giftForwardUrl } from '@/lib/giftshop/thankYou'
-import { GIFT_WHATSAPP_TEMPLATE, whatsappDeliveryOutcome } from '@/lib/giftshop/whatsappMessage'
+import { GIFT_WHATSAPP_TEMPLATE, isSpaSideWhatsappFailure, whatsappDeliveryOutcome } from '@/lib/giftshop/whatsappMessage'
 import { SITE_URL } from '@/lib/nav'
 
 const MINUTE_MS = 60_000
@@ -18,6 +19,13 @@ const ASK_FOR_MS = 48 * HOUR_MS
 /** How many sent messages one run asks about, and how many unsent notices it sends. */
 const ASK_PER_RUN = 40
 const NOTICES_PER_RUN = 20
+/**
+ * How long one run goes on asking WATI. Each question may wait ten seconds
+ * (lib/booking/wati.ts); when WATI is not answering, the run stops asking
+ * after a minute so the cron's later passes still get their turn. What was
+ * not asked is asked by the next run.
+ */
+const ASK_FOR_AT_MOST_MS = 60_000
 
 /**
  * The delivery check of the gift card cron (it runs every 10 minutes, and only
@@ -31,6 +39,8 @@ const NOTICES_PER_RUN = 20
  *    buyer is told by email, once (notifyWhatsappFailure);
  *  - anything else (on its way, not found, WATI did not answer): nothing changes.
  * A message is asked about on every run in its first hour, then once an hour.
+ * A failure whose reason is not the recipient's number is also told to the spa
+ * (alertSpaOfWhatsappFailure).
  *
  * It also sends the notice of any failure the buyer has not been told about
  * yet (the mail service refused it, or the run stopped before it went).
@@ -58,11 +68,16 @@ export async function checkWhatsappDeliveries(
   }
 
   const firstRunOfTheHour = now.getUTCMinutes() < 10
+  const askingSince = Date.now()
   for (const order of sent ?? []) {
     const sentAt = order.whatsapp_sent_at as string | null
     const phone = order.recipient_phone as string | null
     if (!sentAt || !phone) continue
     if (at - new Date(sentAt).getTime() > HOUR_MS && !firstRunOfTheHour) continue
+    if (Date.now() - askingSince > ASK_FOR_AT_MOST_MS) {
+      console.error('gift card WhatsApp check: WATI is slow to answer, the rest is asked on the next run')
+      break
+    }
 
     const answer = await getRecentMessages(phone)
     if (!answer.ok) {
@@ -99,6 +114,7 @@ export async function checkWhatsappDeliveries(
     if (!failed || failed.length === 0) continue
     tally.failed++
     if ((await notifyWhatsappFailure(supabase, order.id as string)) === 'sent') tally.notices++
+    await alertSpaOfWhatsappFailure(order.order_number as string, outcome.reason)
   }
 
   // Failures whose buyer has not been told yet.
@@ -213,5 +229,39 @@ export async function notifyWhatsappFailure(
   } catch (e) {
     console.error(`the "WhatsApp did not arrive" notice of order ${orderId} failed:`, e)
     return 'not_sent'
+  }
+}
+
+/**
+ * Tells the spa of a failure that is not about the recipient's number. Such a
+ * reason may be the spa's own (WATI's session ended, Meta paused the template,
+ * WATI did not answer), and then every gift after it fails the same way, while
+ * each buyer is only told that their message did not arrive. One line in the
+ * server log and one email to the address of the shop's staff notices, per
+ * failed attempt. The card's link is in neither. Never throws.
+ */
+export async function alertSpaOfWhatsappFailure(orderNumber: string, reason: string): Promise<void> {
+  if (!isSpaSideWhatsappFailure(reason)) return
+  try {
+    console.error(
+      `ALERT: the WhatsApp of gift card order ${orderNumber} was not sent, and the reason is not the recipient's number ` +
+        `(${reason}): other gifts by WhatsApp may be failing too`
+    )
+    const { notify_email: to } = await getShopSettings()
+    if (!to || !isEmailConfigured()) return
+    const sent = await sendEmail({
+      to,
+      subject: `WhatsApp de Gift Card no enviado (${orderNumber}): revisar WATI`,
+      html:
+        `<p>El WhatsApp del pedido ${esc(orderNumber)} no se pudo enviar.<br/>Motivo: ${esc(reason)}</p>` +
+        `<p>El motivo no es el número de quien recibe. Puede ser WATI (sesión vencida, plantilla ` +
+        `<code>${GIFT_WHATSAPP_TEMPLATE}</code> pausada por Meta, servicio caído), y en ese caso los demás regalos ` +
+        `por WhatsApp también están fallando.</p>` +
+        `<p>A quien compró se le avisa por correo, con el enlace de su tarjeta. Cuando esté resuelto, ` +
+        `"Reenviar" en /admin/giftcards/orders lo intenta otra vez.</p>`,
+    })
+    if (!sent.ok) console.error(`the spa was not told by email of the failed WhatsApp of ${orderNumber}:`, sent.error)
+  } catch (e) {
+    console.error(`the spa was not told by email of the failed WhatsApp of ${orderNumber}:`, e)
   }
 }

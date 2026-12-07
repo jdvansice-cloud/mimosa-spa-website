@@ -9,6 +9,7 @@ import { GiftCardDetail, type GiftCardDetailData } from '@/components/admin/gift
 import { StatusPill } from '@/components/admin/AdminTable'
 import { Button } from '@/components/ui'
 import type { CardAction } from '@/lib/giftcards/cardAccess'
+import { EMAIL_ONLY_RESEND } from '@/lib/giftshop/whatsappState'
 
 /**
  * Standalone view of one gift card — the deep-linkable version of the inline
@@ -82,7 +83,8 @@ export default function GiftCardDetailPage() {
       const res = await fetch(`/api/admin/giftcards/orders/${onlineOrder.id}`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ action: 'resend' }),
+        // The email alone: this button never sends a WhatsApp.
+        body: JSON.stringify(EMAIL_ONLY_RESEND),
       })
       const data = await res.json().catch(() => ({}))
       if (!res.ok) throw new Error(data?.error || 'No se pudo reenviar el correo')

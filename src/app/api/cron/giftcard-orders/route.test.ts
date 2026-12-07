@@ -20,8 +20,10 @@ vi.mock('@/lib/efactura/emit', async () => (await import('@/lib/testing/orderPip
 vi.mock('next/cache', async () => (await import('@/lib/testing/orderPipelineWorld')).nextCacheModule)
 vi.mock('@/lib/nav', () => ({ SITE_URL: 'https://mimosa.example' }))
 
-import { GET as giftCardCron } from './route'
+import { GET as giftCardCron, maxDuration } from './route'
 import { fulfillOrder } from '@/lib/giftshop/fulfillment'
+import { notifyWhatsappFailure } from '@/lib/giftshop/whatsappDelivery'
+import { giftshopAdminClient } from '@/lib/giftshop/data'
 
 /** The cron runs; answers its own summary. */
 const runCron = async () => {
@@ -259,6 +261,7 @@ describe('the gift card cron, on cards delivered by WhatsApp', () => {
   const PHONE = '50766123456'
   const NOTICE = 'No pudimos entregar tu Gift Card por WhatsApp'
   const notices = () => world.emails.filter((mail) => mail.subject === NOTICE)
+  const toTheSpa = () => world.emails.filter((mail) => mail.to === 'ventas@mimosa.example').map((mail) => mail.subject)
   const minutesAgo = (minutes: number) => new Date(Date.now() - minutes * 60_000).toISOString()
   const whatsappOrder = (over: Record<string, unknown> = {}) =>
     finishedOrder({ delivery_email: false, recipient_email: null, delivery_whatsapp: true, recipient_phone: PHONE, ...over })
@@ -361,6 +364,65 @@ describe('the gift card cron, on cards delivered by WhatsApp', () => {
       expect(order().whatsapp_failure_notified_at).not.toBeNull()
       expect(notices().map((mail) => mail.to)).toEqual(['ana@example.com'])
       expect(summary).toMatchObject({ whatsappFailed: 1, whatsappNotices: 1, whatsappDelivered: 0 })
+      // The number is the reason: nothing for the spa to look at.
+      expect(toTheSpa()).toEqual([])
+    })
+
+    // Any other reason may be the spa's own (Meta paused the template): the
+    // gifts after this one would fail the same way.
+    it('tells the spa too when WATI gives a reason that is not the number', async () => {
+      seedWhatsapp({ whatsapp_sent_at: minutesAgo(5) })
+      world.watiMessages[PHONE] = [giftMessage('FAILED', 5, { failedDetail: 'Template paused' })]
+
+      await runCron()
+
+      expect(notices()).toHaveLength(1)
+      expect(toTheSpa()).toEqual(['WhatsApp de Gift Card no enviado (GC261204-A1B2C3): revisar WATI'])
+    })
+
+    // Staff can press "Reenviar" while the check is asking WATI about the
+    // send that went before. What WATI says of the old send is not written
+    // on the new one.
+    it('does not mark a new send as failed, or tell the buyer, for the failure of the send before it', async () => {
+      seedWhatsapp({ whatsapp_sent_at: minutesAgo(5) })
+      world.watiMessages[PHONE] = [giftMessage('FAILED', 5, { failedDetail: 'Message undeliverable' })]
+      const resentAt = new Date(Date.now() - 1000).toISOString()
+      world.whileAskingWati = () => { order().whatsapp_sent_at = resentAt }
+
+      await runCron()
+
+      expect(order()).toMatchObject({ whatsapp_sent_at: resentAt, whatsapp_error: null })
+      expect(notices()).toEqual([])
+    })
+
+    it('does not mark a new send as delivered for the arrival of the send before it', async () => {
+      seedWhatsapp({ whatsapp_sent_at: minutesAgo(5) })
+      world.watiMessages[PHONE] = [giftMessage('DELIVERED', 5)]
+      const resentAt = new Date(Date.now() - 1000).toISOString()
+      world.whileAskingWati = () => { order().whatsapp_sent_at = resentAt }
+
+      await runCron()
+
+      expect(order()).toMatchObject({ whatsapp_sent_at: resentAt, whatsapp_delivered_at: null })
+    })
+
+    // Each question to WATI may take ten seconds. When WATI is not answering,
+    // the check stops asking after a minute, so the passes after it still run.
+    it('stops asking after a minute when WATI is slow to answer', async () => {
+      seedWhatsapp({ whatsapp_sent_at: minutesAgo(5) })
+      for (let n = 2; n <= 9; n++) {
+        world.tables.gc_orders.push({
+          ...whatsappOrder({ whatsapp_sent_at: minutesAgo(5), recipient_phone: `5076612345${n}` }),
+          id: `gc${n}`, order_number: `GC261204-SLOW0${n}`,
+        })
+      }
+      world.watiMessagesUnanswered = true
+      world.whileAskingWati = () => { vi.setSystemTime(Date.now() + 10_000) }
+
+      const summary = await runCron()
+
+      expect(world.watiMessageLookups).toHaveLength(7)
+      expect(summary).toMatchObject({ ok: true })
     })
 
     it('does not send the message again, or a second notice, on the runs after a failure', async () => {
@@ -459,7 +521,23 @@ describe('the gift card cron, on cards delivered by WhatsApp', () => {
     expect(summary).toMatchObject({ whatsappDelivered: 1, whatsappFailed: 1, whatsappNotices: 1 })
   })
 
+  // Its WhatsApp passes wait for WATI, up to ten seconds a message.
+  it('is given five minutes to run', () => {
+    expect(maxDuration).toBe(300)
+  })
+
   describe('a failure the buyer has not been told about yet', () => {
+    // The buyer is told once. Two runs that find the same failure untold at
+    // the same moment: one of them marks the order, and only that one writes.
+    it('is told once when two runs tell it at the same moment', async () => {
+      seedWhatsapp({ whatsapp_error: 'not on WhatsApp' })
+      const supabase = giftshopAdminClient()
+
+      await Promise.all([notifyWhatsappFailure(supabase, 'gc1'), notifyWhatsappFailure(supabase, 'gc1')])
+
+      expect(notices()).toHaveLength(1)
+    })
+
     it('is told on the next run', async () => {
       seedWhatsapp({ whatsapp_error: 'not on WhatsApp' })
 

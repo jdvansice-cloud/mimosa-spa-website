@@ -20,8 +20,13 @@ import {
 import { stepTimer, type StepTimer } from '@/lib/timing'
 import { readTreatmentsCardId } from '@/lib/giftshop/treatmentOptions'
 import { sendTemplateMessage, isWatiConfigured } from '@/lib/booking/wati'
-import { GIFT_WHATSAPP_TEMPLATE, giftWhatsappParameters, whatsappSendFailure } from '@/lib/giftshop/whatsappMessage'
-import { notifyWhatsappFailure } from '@/lib/giftshop/whatsappDelivery'
+import {
+  GIFT_WHATSAPP_TEMPLATE,
+  GIFT_WHATSAPP_TIMEOUT_MS,
+  giftWhatsappParameters,
+  whatsappSendFailure,
+} from '@/lib/giftshop/whatsappMessage'
+import { alertSpaOfWhatsappFailure, notifyWhatsappFailure } from '@/lib/giftshop/whatsappDelivery'
 import { SITE_URL } from '@/lib/nav'
 
 // Idempotent fulfillment pipeline for a PAID gc_orders row. Each step
@@ -791,7 +796,9 @@ async function maybeIssueBonusCard(
  */
 export async function deliverOrder(
   orderId: string,
-  opts: { receiptOnly?: boolean; forceReceipt?: boolean } = {}
+  // `emailOnly`: the emails that are owed, and no WhatsApp (the card page's
+  // "Reenviar correo").
+  opts: { receiptOnly?: boolean; forceReceipt?: boolean; emailOnly?: boolean } = {}
 ): Promise<void> {
   const supabase = giftshopAdminClient()
 
@@ -940,8 +947,9 @@ export async function deliverOrder(
     }
   }
 
-  // The gift is not due yet (scheduled): WhatsApp waits with it.
-  if (opts.receiptOnly) return
+  // The gift is not due yet (scheduled): WhatsApp waits with it. Nor does a
+  // pass that was asked for the emails alone send one.
+  if (opts.receiptOnly || opts.emailOnly) return
 
   // WhatsApp delivery via approved template (opt-in + flag + template approved).
   // One message for every kind of card: it states no amount, so a treatment
@@ -981,10 +989,15 @@ export async function deliverOrder(
     })
     // Taken by WATI is not yet sent: a number that is not on WhatsApp is
     // accepted too, and WATI's reason for a refusal is not in `error`. The
-    // card's link is the card, so the values go to no log (`secret`).
+    // card's link is the card, so the values go to no log (`secret`). WATI is
+    // waited for ten seconds: the order is already marked, and a send that
+    // never ended would leave it so.
     const failure = parameters
       ? whatsappSendFailure(
-          await sendTemplateMessage(order.recipient_phone, GIFT_WHATSAPP_TEMPLATE, parameters, { secret: true })
+          await sendTemplateMessage(order.recipient_phone, GIFT_WHATSAPP_TEMPLATE, parameters, {
+            secret: true,
+            timeoutMs: GIFT_WHATSAPP_TIMEOUT_MS,
+          })
         )
       : 'no recipient name'
     if (failure !== null) {
@@ -1001,6 +1014,8 @@ export async function deliverOrder(
       // Not silent: the buyer is told, once, and can send the card themselves.
       // A notice that cannot go now is sent by the cron (it never throws).
       await notifyWhatsappFailure(supabase, orderId)
+      // And the spa, when the reason is not the number (it never throws).
+      await alertSpaOfWhatsappFailure(order.order_number, failure)
     }
   }
 }

@@ -75,14 +75,20 @@ export const world = {
   watiRefuses: false,
   /** WATI takes the message and says the number is not on WhatsApp (`result: true, validWhatsAppNumber: false`), as it did for a landline on 7 Dec 2026. */
   watiNotOnWhatsapp: false,
+  /** WATI never answers a send: the sender gives up when its time limit ends, and says so. */
+  watiSilent: false,
+  /** Runs while WATI is being asked for a number's messages (staff press "Reenviar" meanwhile; time passes). */
+  whileAskingWati: null as null | (() => void),
+  /** Runs while an email is being sent (another run writes to the order meanwhile). */
+  whileSendingEmail: null as null | (() => void),
   /** What WATI holds for a number, newest first, as its `getMessages` answers (asked by the delivery check). */
   watiMessages: {} as Record<string, unknown[]>,
   /** WATI does not answer when asked for a number's messages. */
   watiMessagesUnanswered: false,
   /** Every number WATI was asked about, in order. */
   watiMessageLookups: [] as string[],
-  /** `secret`: the sender was asked to keep the values out of the log. */
-  whatsapps: [] as Array<{ phone: string; template: string; parameters: Array<{ name: string; value: string }>; secret: boolean }>,
+  /** `secret`: the sender was asked to keep the values out of the log. `timeoutMs`: how long it may wait for WATI (null: no limit). */
+  whatsapps: [] as Array<{ phone: string; template: string; parameters: Array<{ name: string; value: string }>; secret: boolean; timeoutMs: number | null }>,
   /**
    * The next reads of ONE row (`.single()`, `.maybeSingle()`), per table and in
    * order: `false` is a read the database does not answer, `true` one it
@@ -141,6 +147,9 @@ export function resetWorld(): void {
   world.watiConfigured = false
   world.watiRefuses = false
   world.watiNotOnWhatsapp = false
+  world.watiSilent = false
+  world.whileAskingWati = null
+  world.whileSendingEmail = null
   world.whatsapps = []
   world.watiMessages = {}
   world.watiMessagesUnanswered = false
@@ -247,6 +256,7 @@ export const mindbodyModule = {
 export const emailModule = {
   isEmailConfigured: () => true,
   sendEmail: async (mail: { to: string; subject: string; kind?: string; html?: string }) => {
+    world.whileSendingEmail?.()
     if (world.throwingEmailsTo.includes(mail.to)) throw new Error('mail service unreachable')
     if (world.refusedEmailsTo.includes(mail.to)) return { ok: false, error: 'refused' }
     world.emails.push({ to: mail.to, subject: mail.subject, kind: mail.kind ?? 'purchase', html: mail.html ?? '' })
@@ -262,19 +272,22 @@ export const watiModule = {
     phone: string,
     template: string,
     parameters: Array<{ name: string; value: string }> = [],
-    options: { secret?: boolean } = {}
+    options: { secret?: boolean; timeoutMs?: number } = {}
   ) => {
     if (!world.watiConfigured) return { result: false, error: 'not configured' }
+    if (world.watiSilent) return { result: false, error: 'WATI did not answer' }
     if (world.watiRefuses) return { result: false, info: 'Template not found' }
     world.calls.push(`whatsapp:${template} to ${phone}`)
-    world.whatsapps.push({ phone, template, parameters, secret: options.secret === true })
+    world.whatsapps.push({ phone, template, parameters, secret: options.secret === true, timeoutMs: options.timeoutMs ?? null })
     if (world.watiNotOnWhatsapp) return { result: true, validWhatsAppNumber: false }
     return { result: true, validWhatsAppNumber: true }
   },
   getRecentMessages: async (phone: string) => {
     world.watiMessageLookups.push(phone)
+    const items = world.watiMessages[phone] ?? []
+    world.whileAskingWati?.()
     if (world.watiMessagesUnanswered) return { ok: false as const, error: 'HTTP 500' }
-    return { ok: true as const, items: world.watiMessages[phone] ?? [] }
+    return { ok: true as const, items }
   },
 }
 

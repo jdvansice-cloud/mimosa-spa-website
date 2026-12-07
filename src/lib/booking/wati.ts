@@ -73,6 +73,16 @@ export function isPlaceholderPhone(phone: string): boolean {
   return !isSendableWhatsAppNumber(phone)
 }
 
+/**
+ * How long WATI is waited for by a caller that cannot wait for ever: a gift
+ * card's send marks its order first, and its delivery check asks about many
+ * numbers in one run of the cron.
+ */
+export const WATI_TIMEOUT_MS = 10_000
+/** The reason handed back when WATI did not answer in that time. */
+export const WATI_NO_ANSWER = 'WATI did not answer'
+const timedOut = (error: unknown): boolean => (error as { name?: string } | null)?.name === 'TimeoutError'
+
 // ===========================================
 // API REQUEST HELPER
 // POST /api/v1/sendTemplateMessage?whatsappNumber=PHONE
@@ -84,8 +94,9 @@ async function sendTemplate(
   parameters: Array<{ name: string; value: string }>,
   // `secret`: the values are a way in (a sign-in code). They are sent, and
   // written to no log, neither in the request nor in WATI's answer, which
-  // repeats them.
-  options: { secret?: boolean } = {}
+  // repeats them. `timeoutMs`: the send gives up when WATI has not answered
+  // in that time (WATI_NO_ANSWER); without it the send waits, as it always did.
+  options: { secret?: boolean; timeoutMs?: number } = {}
 ): Promise<WatiResponse> {
   if (!WATI_ACCESS_TOKEN) {
     console.warn('WATI_ACCESS_TOKEN not configured')
@@ -123,10 +134,17 @@ async function sendTemplate(
         'Content-Type': 'application/json',
       },
       body: JSON.stringify(body),
+      ...(options.timeoutMs ? { signal: AbortSignal.timeout(options.timeoutMs) } : {}),
     })
 
     if (!response.ok) {
-      const errorText = await response.text()
+      let errorText = await response.text()
+      // WATI's text for an error may repeat the values it was sent.
+      if (options.secret) {
+        for (const { value } of parameters) {
+          if (value) errorText = errorText.split(value).join('[not logged]')
+        }
+      }
       console.error(`WATI API error: ${response.status}`, errorText)
       return { result: false, error: `HTTP ${response.status}: ${errorText}` }
     }
@@ -140,6 +158,10 @@ async function sendTemplate(
     )
     return responseData
   } catch (error) {
+    if (timedOut(error)) {
+      console.error(`WATI did not answer in ${options.timeoutMs} ms (template: ${templateName})`)
+      return { result: false, error: WATI_NO_ANSWER }
+    }
     console.error('WATI API request failed:', error)
     return { result: false, error: String(error) }
   }
@@ -154,7 +176,8 @@ export async function sendTemplateMessage(
   templateName: string,
   parameters: Array<{ name: string; value: string }>,
   // `secret`: the values are written to no log (a gift card's link is the card).
-  options: { secret?: boolean } = {}
+  // `timeoutMs`: give up when WATI has not answered in that time.
+  options: { secret?: boolean; timeoutMs?: number } = {}
 ): Promise<WatiResponse> {
   return sendTemplate(phone, templateName, parameters, options)
 }
@@ -165,24 +188,30 @@ export async function sendTemplateMessage(
 // What WATI holds for a number, newest first, each with how it ended
 // (`statusString`: SENT, DELIVERED, READ, FAILED with `failedDetail`). The
 // gift card delivery check reads it (giftshop/whatsappDelivery.ts). The answer
-// is a conversation with a client: nothing of it is written to a log.
+// is a conversation with a client: nothing of it is written to a log. WATI is
+// waited for `timeoutMs` and no longer.
 // ===========================================
 
 export async function getRecentMessages(
   phone: string,
-  pageSize = 30
+  pageSize = 30,
+  timeoutMs = WATI_TIMEOUT_MS
 ): Promise<{ ok: true; items: unknown[] } | { ok: false; error: string }> {
   if (!WATI_ACCESS_TOKEN) return { ok: false, error: 'WATI not configured' }
   if (isPlaceholderPhone(phone)) return { ok: false, error: 'placeholder phone' }
 
   const url = `${WATI_API_URL}/api/v1/getMessages/${formatPhoneForWati(phone)}?pageSize=${pageSize}&pageNumber=1`
   try {
-    const response = await fetch(url, { headers: { Authorization: `Bearer ${WATI_ACCESS_TOKEN}` } })
+    const response = await fetch(url, {
+      headers: { Authorization: `Bearer ${WATI_ACCESS_TOKEN}` },
+      signal: AbortSignal.timeout(timeoutMs),
+    })
     if (!response.ok) return { ok: false, error: `HTTP ${response.status}` }
     const data = await response.json()
     const items = data?.messages?.items
     return Array.isArray(items) ? { ok: true, items } : { ok: false, error: 'no message list' }
   } catch (error) {
+    if (timedOut(error)) return { ok: false, error: WATI_NO_ANSWER }
     return { ok: false, error: String(error) }
   }
 }

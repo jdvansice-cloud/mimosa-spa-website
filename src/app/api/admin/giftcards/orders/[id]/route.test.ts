@@ -2,6 +2,7 @@ import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 import { NextRequest } from 'next/server'
 import { resetWorld, world } from '@/lib/testing/orderPipelineWorld'
 import { finishedOrder, issuedCard, seedShop } from '@/lib/testing/giftShopOrder'
+import { EMAIL_ONLY_RESEND } from '@/lib/giftshop/whatsappState'
 
 // "Retry" on an order of the admin gift card list, with the real card engine.
 // Only what leaves the process is replaced (database, Mindbody, mail): see
@@ -439,6 +440,61 @@ describe('"Reenviar" on a card whose WhatsApp did not arrive', () => {
     await act({ action: 'resend' })
 
     expect(order()).toMatchObject({ whatsapp_sent_at: null, whatsapp_error: 'Template not found' })
+  })
+
+  // The card page's button reads "Reenviar correo", and any gift card desk
+  // may press it. It asks for the email alone: a recipient who already has
+  // the WhatsApp is not messaged again from the spa's number.
+  describe('asked for the email alone (the card page\'s "Reenviar correo")', () => {
+    const SENT = '2026-12-05T15:00:00.000Z'
+    const DELIVERED = '2026-12-05T15:01:00.000Z'
+    const seedWhatsapp = (over: Record<string, unknown>) => {
+      seedShop(
+        finishedOrder({ delivery_email: false, recipient_email: null, delivery_whatsapp: true, recipient_phone: '50766123456', ...over }),
+        [issuedCard()]
+      )
+      world.tables.gc_shop_settings[0].whatsapp_delivery_enabled = true
+      world.watiConfigured = true
+    }
+
+    it('sends the buyer\'s copy again and no WhatsApp, and the order still reads as delivered', async () => {
+      seedWhatsapp({ whatsapp_sent_at: SENT, whatsapp_delivered_at: DELIVERED })
+
+      const answer = await act(EMAIL_ONLY_RESEND)
+
+      expect(answer).toEqual({ status: 200, body: { ok: true } })
+      expect(world.whatsapps).toEqual([])
+      expect(order()).toMatchObject({ whatsapp_sent_at: SENT, whatsapp_delivered_at: DELIVERED })
+      expect(world.emails.some((mail) => mail.to === 'ana@example.com')).toBe(true)
+    })
+
+    it('does not try a failed WhatsApp again: that is the list\'s "Reenviar"', async () => {
+      seedWhatsapp({ whatsapp_error: 'not on WhatsApp' })
+
+      await act(EMAIL_ONLY_RESEND)
+
+      expect(world.whatsapps).toEqual([])
+      expect(order()).toMatchObject({ whatsapp_sent_at: null, whatsapp_error: 'not on WhatsApp' })
+    })
+
+    it('does not send a WhatsApp that is still waiting: the cron sends it on its day', async () => {
+      seedWhatsapp({})
+
+      await act(EMAIL_ONLY_RESEND)
+
+      expect(world.whatsapps).toEqual([])
+      expect(order()).toMatchObject({ whatsapp_sent_at: null, whatsapp_error: null })
+    })
+
+    // The list's "Reenviar" asks first (resendQuestion), then does send again.
+    it('is not what the list\'s "Reenviar" does: that one messages the recipient again', async () => {
+      seedWhatsapp({ whatsapp_sent_at: SENT, whatsapp_delivered_at: DELIVERED })
+
+      await act({ action: 'resend' })
+
+      expect(world.whatsapps.map((w) => w.phone)).toEqual(['50766123456'])
+      expect(order().whatsapp_delivered_at).toBeNull()
+    })
   })
 
   // Where the delivery migration has not run, the write that forgets "delivered"
