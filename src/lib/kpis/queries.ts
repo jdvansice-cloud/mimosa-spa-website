@@ -1,6 +1,7 @@
 import { createClient } from '@supabase/supabase-js'
 import { LOCATION_IDS, LOCATION_MANAGERS, LOCATION_NAMES, MONTHLY_BUDGETS, PANAMA_TZ } from './constants'
 import { addDays, panamaToday } from './sync'
+import { ONLINE_LOCATION_ID, ONLINE_LOCATION_NAME, saleShares, type StoredPayment } from './payments'
 
 // ===========================================
 // KPI aggregation for the /admin/kpis dashboard.
@@ -105,7 +106,7 @@ export interface KpiPayload {
 
 export const MONTH_LABELS_ES = ['Ene', 'Feb', 'Mar', 'Abr', 'May', 'Jun', 'Jul', 'Ago', 'Sep', 'Oct', 'Nov', 'Dic']
 
-interface ItemRow {
+export interface ItemRow {
   sale_id: number
   description: string | null
   bucket: string
@@ -120,6 +121,7 @@ interface ItemRow {
     gc_paid: number | null
     comp_paid: number | null
     total_paid: number | null
+    payments: StoredPayment[] | null
   }
 }
 
@@ -134,8 +136,10 @@ export type MoneyMode = 'cash' | 'gc'
  * Per-sale money factors. Tips are part of total_paid but not of the items,
  * so they're excluded from the denominator (matches Mindbody's report exactly).
  * Tip line items are tax-free, so net_amount == their gross.
+ * `includeOnline` (the "Todas" scope) adds the part paid on the website, which
+ * a spa's own figures never count: see saleShares.
  */
-function buildSaleFactors(items: ItemRow[], mode: MoneyMode): Map<number, number> {
+function buildSaleFactors(items: ItemRow[], mode: MoneyMode, includeOnline = false): Map<number, number> {
   const tips = new Map<number, number>()
   const sales = new Map<number, ItemRow['sale']>()
   for (const it of items) {
@@ -146,20 +150,8 @@ function buildSaleFactors(items: ItemRow[], mode: MoneyMode): Map<number, number
   }
   const out = new Map<number, number>()
   for (const [id, sale] of sales) {
-    const total = Number(sale.total_paid) || 0
-    const denom = total - (tips.get(id) ?? 0)
-    let f: number
-    if (total <= 0) f = mode === 'cash' ? 1 : 0
-    else if (denom <= 0) f = 0
-    else {
-      const gc = Math.min(1, Math.max(0, (Number(sale.gc_paid) || 0) / denom))
-      if (mode === 'gc') f = gc
-      else {
-        const comp = Math.min(1, Math.max(0, (Number(sale.comp_paid) || 0) / denom))
-        f = Math.max(0, 1 - gc - comp)
-      }
-    }
-    out.set(id, f)
+    const shares = saleShares(sale, tips.get(id) ?? 0)
+    out.set(id, mode === 'gc' ? shares.gc : shares.spa + (includeOnline ? shares.online : 0))
   }
   return out
 }
@@ -266,7 +258,7 @@ async function fetchItems(supabase: Supabase, start: string, end: string, locati
   return fetchAll<ItemRow>((from, to) => {
     let q = supabase
       .from('mb_sale_items')
-      .select('sale_id,line_no,description,bucket,net_amount,returned,quantity,sale:mb_sales!inner(sale_date,sale_datetime,location_id,client_id,gc_paid,comp_paid,total_paid)')
+      .select('sale_id,line_no,description,bucket,net_amount,returned,quantity,sale:mb_sales!inner(sale_date,sale_datetime,location_id,client_id,gc_paid,comp_paid,total_paid,payments)')
       .gte('sale.sale_date', start)
       .lte('sale.sale_date', end)
     if (location !== 'all') q = q.eq('sale.location_id', location)
@@ -308,9 +300,63 @@ export function fetchDaily<T>(supabase: Supabase, view: string, dateCol: string,
   })
 }
 
+/** PostgREST's and Postgres's codes for a table or view that does not exist. */
+const MISSING_RELATION_CODES = new Set(['PGRST205', '42P01'])
+
+/**
+ * The money paid online (website), per day and bucket, from the view
+ * kpi_daily_sales_online; its rows carry the stand-in location
+ * ONLINE_LOCATION_ID. Null when the view does not exist yet (migration
+ * 20261207 not run): the caller then counts no online money anywhere, exactly
+ * as before the view.
+ */
+export async function fetchOnlineDaily(supabase: Supabase, start: string, end: string): Promise<DailySaleRow[] | null> {
+  const PAGE = 1000
+  const all: DailySaleRow[] = []
+  for (let from = 0; ; from += PAGE) {
+    // Deterministic ordering, as in fetchDaily: pages over a grouped view are unstable without it.
+    const { data, error } = (await supabase
+      .from('kpi_daily_sales_online')
+      .select('*')
+      .gte('sale_date', start)
+      .lte('sale_date', end)
+      .order('sale_date', { ascending: true })
+      .order('bucket', { ascending: true })
+      .range(from, from + PAGE - 1)) as { data: DailySaleRow[] | null; error: { code?: string; message: string } | null }
+    if (error) {
+      if (error.code && MISSING_RELATION_CODES.has(error.code)) return null
+      throw new Error(error.message)
+    }
+    const rows = data ?? []
+    all.push(...rows)
+    if (rows.length < PAGE) break
+  }
+  return all
+}
+
 // ---------- aggregation helpers over view rows ----------
 
 const inRange = (d: string, r: { start: string; end: string }) => d >= r.start && d <= r.end
+
+/** The "Por sucursal" card: the two spas, and Online when money was paid online in the period. */
+export function buildLocationSplit(
+  rows: DailySaleRow[],
+  range: { start: string; end: string },
+  totalNet: number
+): NonNullable<KpiPayload['locationSplit']> {
+  const byLoc = new Map<number, number>()
+  for (const row of rows) {
+    if (inRange(row.sale_date, range)) byLoc.set(row.location_id, (byLoc.get(row.location_id) ?? 0) + Number(row.net))
+  }
+  const line = (locationId: number, name: string) => {
+    const net = byLoc.get(locationId) ?? 0
+    return { locationId, name, net: round2(net), sharePct: totalNet > 0 ? Math.round((100 * net) / totalNet) : 0 }
+  }
+  const split = [...LOCATION_IDS].map(id => line(id, LOCATION_NAMES[id]))
+  const online = line(ONLINE_LOCATION_ID, ONLINE_LOCATION_NAME)
+  if (online.net !== 0) split.push(online)
+  return split
+}
 
 function sumSales(rows: DailySaleRow[], r: { start: string; end: string }): number {
   let net = 0
@@ -335,7 +381,7 @@ function nullFuture(arr: number[], lastValidIdx: number): Array<number | null> {
 
 // ---------- current-period aggregation over raw rows ----------
 
-interface SalesAgg {
+export interface SalesAgg {
   net: number
   saleCount: number
   mixNet: { service: number; retail: number; giftcard: number }
@@ -345,14 +391,14 @@ interface SalesAgg {
   serviceByClientDate: Map<string, number>
 }
 
-function aggregateSales(items: ItemRow[], mode: MoneyMode = 'cash'): SalesAgg {
+export function aggregateSales(items: ItemRow[], mode: MoneyMode = 'cash', includeOnline = false): SalesAgg {
   const agg: SalesAgg = {
     net: 0, saleCount: 0,
     mixNet: { service: 0, retail: 0, giftcard: 0 },
     byHour: new Map(), byClient: new Map(),
     serviceByName: new Map(), serviceByClientDate: new Map(),
   }
-  const factors = buildSaleFactors(items, mode)
+  const factors = buildSaleFactors(items, mode, includeOnline)
   const saleIds = new Set<number>()
   for (const it of items) {
     if (it.returned || it.bucket === 'tip') continue
@@ -478,10 +524,10 @@ function cohortStats(cohortAppts: ApptRow[], windowAppts: ApptRow[]) {
 
 // ---------- series builders ----------
 
-function hourlySeries(cur: SalesAgg, lyItems: ItemRow[], nowHour: number, mode: MoneyMode): KpiSeries {
+function hourlySeries(cur: SalesAgg, lyItems: ItemRow[], nowHour: number, mode: MoneyMode, includeOnline: boolean): KpiSeries {
   const HOURS = Array.from({ length: 15 }, (_, i) => 7 + i) // 7:00 – 21:00
   const lyByHour = new Map<number, number>()
-  const lyFactors = buildSaleFactors(lyItems, mode)
+  const lyFactors = buildSaleFactors(lyItems, mode, includeOnline)
   for (const it of lyItems) {
     if (it.returned || it.bucket === 'tip') continue
     const factor = lyFactors.get(it.sale_id) ?? (mode === 'cash' ? 1 : 0)
@@ -554,6 +600,7 @@ export async function getKpis(period: KpiPeriod, location: KpiLocation, gcMode =
     curAppts, futureAppts,
     cohortWindowAppts, lyCohortWindowAppts,
     syncState,
+    onlineDaily,
   ] = await Promise.all([
     fetchItems(supabase, range.start, range.end, location),
     period === 'today' ? fetchItems(supabase, lyRange.start, lyRange.end, location) : Promise.resolve([] as ItemRow[]),
@@ -573,18 +620,24 @@ export async function getKpis(period: KpiPeriod, location: KpiLocation, gcMode =
     gcMode ? noAppts : fetchAppts(supabase, `${cohort.start}T00:00:00`, `${addDays(cohort.end, 91)}T23:59:59`, location),
     gcMode ? noAppts : fetchAppts(supabase, `${lyCohort.start}T00:00:00`, `${addDays(lyCohort.end, 91)}T23:59:59`, location),
     supabase.from('kpi_sync_state').select('updated_at').eq('key', 'sales_last_sync').maybeSingle(),
+    // Money paid online counts in "Todas" only, never in a spa's own figures
+    // and never in the gift card usage view.
+    location === 'all' && !gcMode ? fetchOnlineDaily(supabase, viewStart, asOf) : Promise.resolve(null),
   ])
+  // Without the view (null) no online money is counted anywhere, so the rows
+  // read one by one and the daily views keep agreeing.
+  const includeOnline = onlineDaily !== null
 
   // In gc mode the usage view feeds both the "sales" and "counts" roles;
   // rows carry a synthetic bucket so downstream grouping still works.
   const salesDaily: DailySaleRow[] = gcMode
     ? (salesDailyRaw as GcUsageRow[]).map(r => ({ sale_date: r.sale_date, location_id: r.location_id, bucket: 'service', net: r.net }))
-    : (salesDailyRaw as DailySaleRow[])
+    : [...(salesDailyRaw as DailySaleRow[]), ...(onlineDaily ?? [])]
   const countsDaily: DailyCountRow[] = gcMode
     ? (salesDailyRaw as GcUsageRow[]).map(r => ({ sale_date: r.sale_date, location_id: r.location_id, sale_count: r.tx_count }))
     : countsDailyRaw
 
-  const cur = aggregateSales(curItems, mode)
+  const cur = aggregateSales(curItems, mode, includeOnline)
   const curVisits = visitStats(curAppts)
 
   // ---- last-year figures from the daily views ----
@@ -729,7 +782,7 @@ export async function getKpis(period: KpiPeriod, location: KpiLocation, gcMode =
   let series: KpiSeries
   if (period === 'today') {
     // "Ayer" — a complete day, so show all hours
-    series = hourlySeries(cur, lyDayItems, 24, mode)
+    series = hourlySeries(cur, lyDayItems, 24, mode, includeOnline)
   } else if (period === 'mtd' || period === 'lastmonth') {
     series = dailySeries(salesDaily, range, lyRange, asOf)
   } else {
@@ -861,22 +914,8 @@ export async function getKpis(period: KpiPeriod, location: KpiLocation, gcMode =
   }))
 
   // ---- location split (from the daily view, current range) ----
-  let locationSplit: KpiPayload['locationSplit'] = null
-  if (location === 'all') {
-    const byLoc = new Map<number, number>()
-    for (const row of salesDaily) {
-      if (inRange(row.sale_date, range)) byLoc.set(row.location_id, (byLoc.get(row.location_id) ?? 0) + Number(row.net))
-    }
-    locationSplit = [1, 2].map(id => {
-      const net = byLoc.get(id) ?? 0
-      return {
-        locationId: id,
-        name: LOCATION_NAMES[id],
-        net: round2(net),
-        sharePct: cur.net > 0 ? Math.round((100 * net) / cur.net) : 0,
-      }
-    })
-  }
+  const locationSplit: KpiPayload['locationSplit'] =
+    location === 'all' ? buildLocationSplit(salesDaily, range, cur.net) : null
 
   return {
     period,
