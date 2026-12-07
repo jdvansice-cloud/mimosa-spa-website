@@ -75,6 +75,12 @@ export const world = {
   watiRefuses: false,
   /** WATI takes the message and says the number is not on WhatsApp (`result: true, validWhatsAppNumber: false`), as it did for a landline on 7 Dec 2026. */
   watiNotOnWhatsapp: false,
+  /** What WATI holds for a number, newest first, as its `getMessages` answers (asked by the delivery check). */
+  watiMessages: {} as Record<string, unknown[]>,
+  /** WATI does not answer when asked for a number's messages. */
+  watiMessagesUnanswered: false,
+  /** Every number WATI was asked about, in order. */
+  watiMessageLookups: [] as string[],
   /** `secret`: the sender was asked to keep the values out of the log. */
   whatsapps: [] as Array<{ phone: string; template: string; parameters: Array<{ name: string; value: string }>; secret: boolean }>,
   /**
@@ -136,6 +142,9 @@ export function resetWorld(): void {
   world.watiRefuses = false
   world.watiNotOnWhatsapp = false
   world.whatsapps = []
+  world.watiMessages = {}
+  world.watiMessagesUnanswered = false
+  world.watiMessageLookups = []
   world.rowReadsAnswered = {}
   world.listReadsAnswered = {}
   world.writesTaken = {}
@@ -261,6 +270,11 @@ export const watiModule = {
     world.whatsapps.push({ phone, template, parameters, secret: options.secret === true })
     if (world.watiNotOnWhatsapp) return { result: true, validWhatsAppNumber: false }
     return { result: true, validWhatsAppNumber: true }
+  },
+  getRecentMessages: async (phone: string) => {
+    world.watiMessageLookups.push(phone)
+    if (world.watiMessagesUnanswered) return { ok: false as const, error: 'HTTP 500' }
+    return { ok: true as const, items: world.watiMessages[phone] ?? [] }
   },
 }
 

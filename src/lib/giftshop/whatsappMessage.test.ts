@@ -1,5 +1,11 @@
 import { describe, it, expect } from 'vitest'
-import { GIFT_WHATSAPP_TEMPLATE, giftWhatsappParameters, whatsappName, whatsappSendFailure } from './whatsappMessage'
+import {
+  GIFT_WHATSAPP_TEMPLATE,
+  giftWhatsappParameters,
+  whatsappDeliveryOutcome,
+  whatsappName,
+  whatsappSendFailure,
+} from './whatsappMessage'
 
 // What the WhatsApp message of a gift card carries. The text itself lives in
 // WATI (docs/WATI_PLANTILLAS.md); the site sends only these three values.
@@ -92,5 +98,89 @@ describe('whatsappSendFailure', () => {
   it('reads an answer with no result as a refusal', () => {
     expect(whatsappSendFailure({} as never)).toBe('send failed')
     expect(whatsappSendFailure(null as never)).toBe('send failed')
+  })
+})
+
+// What became of a message, read from what WATI holds for the number
+// (`getMessages`). The two shapes below are the real answers of 7 Dec 2026:
+// one message to a phone with WhatsApp, one to a landline. A message carries
+// no id the send answered with, so it is found by its template and its time.
+describe('whatsappDeliveryOutcome', () => {
+  const SENT_AT = '2026-12-07T18:03:02.000Z'
+  const message = (over: Record<string, unknown> = {}) => ({
+    eventDescription: 'Broadcast message with using "giftcard_entrega_b" template was received 07|12|2026',
+    finalText: 'Hola Prueba,\n\nMimosa (prueba) te ha enviado una Gift Card de Mimosa Spa Retreat.',
+    statusString: 'DELIVERED',
+    id: '6b16f4d88a5c91d94b1546f2',
+    created: '2026-12-07T18:03:04.247Z',
+    conversationId: '6b16f4d76b7545eb26330e66',
+    eventType: 'broadcastMessage',
+    ...over,
+  })
+  const outcome = (items: unknown, sentAt = SENT_AT) =>
+    whatsappDeliveryOutcome(items, { template: 'giftcard_entrega_b', sentAt })
+
+  it('reads a message that reached the phone as delivered', () => {
+    expect(outcome([message()])).toEqual({ state: 'delivered' })
+    expect(outcome([message({ statusString: 'READ' })])).toEqual({ state: 'delivered' })
+    expect(outcome([message({ statusString: 'Replied' })])).toEqual({ state: 'delivered' })
+  })
+
+  it('reads a message WATI could not deliver as failed, with its reason', () => {
+    expect(outcome([message({ statusString: 'FAILED', failedDetail: 'Message undeliverable' })])).toEqual({
+      state: 'failed', reason: 'Message undeliverable',
+    })
+    expect(outcome([message({ statusString: 'FAILED' })])).toEqual({ state: 'failed', reason: 'not delivered' })
+    expect(outcome([message({ statusString: 'FAILED', failedDetail: 'x'.repeat(400) })])).toMatchObject({
+      reason: 'x'.repeat(300),
+    })
+  })
+
+  it('keeps waiting for a message that is on its way, or in a state it does not know', () => {
+    expect(outcome([message({ statusString: 'SENT' })])).toEqual({ state: 'waiting' })
+    expect(outcome([message({ statusString: 'PENDING' })])).toEqual({ state: 'waiting' })
+    expect(outcome([message({ statusString: undefined })])).toEqual({ state: 'waiting' })
+  })
+
+  // Only an explicit failure is a failure: anything it cannot find or read
+  // changes nothing (a buyer is never told a gift that arrived did not).
+  it('keeps waiting when the message is not among those WATI answers', () => {
+    expect(outcome([])).toEqual({ state: 'waiting' })
+    expect(outcome([message({ eventType: 'message', statusString: 'FAILED' })])).toEqual({ state: 'waiting' })
+    expect(outcome([message({
+      eventDescription: 'Broadcast message with using "recordatorio_cita4" template was received 07|12|2026',
+      statusString: 'FAILED',
+    })])).toEqual({ state: 'waiting' })
+  })
+
+  it('does not take another template whose name only starts the same', () => {
+    expect(whatsappDeliveryOutcome([message({ statusString: 'FAILED' })], { template: 'giftcard_entrega', sentAt: SENT_AT })).toEqual({ state: 'waiting' })
+  })
+
+  it('does not take a message of another time for this one', () => {
+    expect(outcome([message({ statusString: 'FAILED', created: '2026-12-06T18:03:04.000Z' })])).toEqual({ state: 'waiting' })
+    expect(outcome([message({ statusString: 'FAILED', created: '2026-12-07T18:19:03.000Z' })])).toEqual({ state: 'waiting' })
+    expect(outcome([message({ statusString: 'FAILED', created: '2026-12-07T17:59:00.000Z' })])).toEqual({ state: 'waiting' })
+    expect(outcome([message({ statusString: 'FAILED', created: 'yesterday' })])).toEqual({ state: 'waiting' })
+  })
+
+  // Two cards to the same phone, sent seconds apart: each order reads the
+  // first message that came after its own send.
+  it('reads, of two messages to the same phone, the one that followed this send', () => {
+    const first = message({ statusString: 'FAILED', failedDetail: 'Message undeliverable', created: '2026-12-07T18:03:04.900Z' })
+    const second = message({ statusString: 'DELIVERED', created: '2026-12-07T18:03:05.500Z', id: 'm2' })
+    expect(outcome([second, first], '2026-12-07T18:03:02.000Z')).toMatchObject({ state: 'failed' })
+    expect(outcome([second, first], '2026-12-07T18:03:05.000Z')).toEqual({ state: 'delivered' })
+  })
+
+  it('takes a message stamped a moment before the send when none came after (clocks differ)', () => {
+    expect(outcome([message({ created: '2026-12-07T18:03:01.500Z' })])).toEqual({ state: 'delivered' })
+  })
+
+  it('keeps waiting on an answer that is not a list of messages', () => {
+    for (const answer of [null, undefined, 'error', { items: [] }, [null, 7, 'x', {}]]) {
+      expect(outcome(answer)).toEqual({ state: 'waiting' })
+    }
+    expect(whatsappDeliveryOutcome([message({ statusString: 'FAILED' })], { template: 'giftcard_entrega_b', sentAt: 'not a time' })).toEqual({ state: 'waiting' })
   })
 })

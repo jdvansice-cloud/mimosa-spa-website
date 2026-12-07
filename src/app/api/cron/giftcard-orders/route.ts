@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { giftshopAdminClient, getShopSettings } from '@/lib/giftshop/data'
 import { fulfillOrder, deliverOrder } from '@/lib/giftshop/fulfillment'
+import { checkWhatsappDeliveries } from '@/lib/giftshop/whatsappDelivery'
 import {
   RECOVERY_GRACE_MS,
   pendingGiftCardOrderIds,
@@ -20,6 +21,8 @@ const ABANDON_PER_RUN = 25
 // Reconciliation cron for the online gift-card shop:
 // (a) complete stuck paid orders, (b) send due scheduled deliveries,
 // (c) retry failed Mindbody registrations, (d) expire abandoned orders,
+// (f) send the WhatsApp deliveries that are waiting, (i) ask WATI what became
+// of the ones sent and tell the buyer of one that failed,
 // (g) ask Tilopay about pending orders that may have been paid after all,
 // (h) report finished orders whose Mindbody sale has an unknown outcome.
 export async function GET(request: NextRequest) {
@@ -31,7 +34,8 @@ export async function GET(request: NextRequest) {
   const supabase = giftshopAdminClient()
   const now = Date.now()
   const summary = {
-    refulfilled: 0, scheduledSent: 0, whatsappSent: 0, mindbodyRetried: 0, abandoned: 0, flagged: 0,
+    refulfilled: 0, scheduledSent: 0, whatsappSent: 0, whatsappDelivered: 0, whatsappFailed: 0, whatsappNotices: 0,
+    mindbodyRetried: 0, abandoned: 0, flagged: 0,
     saleOutcomeUnknown: 0,
     paymentsChecked: 0, paymentsRecovered: 0, paymentsNeedReview: 0, paymentChecksFailed: 0,
   }
@@ -91,8 +95,9 @@ export async function GET(request: NextRequest) {
 
   // (f) WhatsApp deliveries that were waiting for the template approval:
   // exactly one automatic attempt per order once the setting is on. A failed
-  // attempt writes whatsapp_error and is left for manual follow-up in
-  // /admin/giftcards/orders (the buyer's receipt carries the forward link).
+  // attempt writes whatsapp_error, the buyer is emailed the card's link with
+  // the forward button, and the order is left for staff in
+  // /admin/giftcards/orders ("Reenviar" tries again).
   const settings = await getShopSettings()
   if (settings.whatsapp_delivery_enabled) {
     const nowIso = new Date(now).toISOString()
@@ -113,6 +118,18 @@ export async function GET(request: NextRequest) {
       } catch (e) {
         console.error('cron whatsapp delivery failed', o.id, e)
       }
+    }
+
+    // (i) what became of the messages already sent: WATI is asked. One that
+    // arrived is marked; one that failed is kept with its reason and the buyer
+    // is told once by email (lib/giftshop/whatsappDelivery.ts).
+    try {
+      const checked = await checkWhatsappDeliveries(supabase, new Date(now))
+      summary.whatsappDelivered = checked.delivered
+      summary.whatsappFailed = checked.failed
+      summary.whatsappNotices = checked.notices
+    } catch (e) {
+      console.error('cron whatsapp delivery check failed', e)
     }
   }
 

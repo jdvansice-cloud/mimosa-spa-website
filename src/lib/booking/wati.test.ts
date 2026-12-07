@@ -144,3 +144,69 @@ describe('sendTemplateMessage and what WATI answers', () => {
     expect(global.fetch).not.toHaveBeenCalled()
   })
 })
+
+// The delivery check of the gift cards asks WATI what it holds for a number.
+// The answer is a conversation: nothing of it is written to a log.
+describe('getRecentMessages', () => {
+  const originalFetch = global.fetch
+  const calls = () => (global.fetch as unknown as { mock: { calls: unknown[][] } }).mock.calls
+  const load = async () => {
+    vi.stubEnv('WATI_ACCESS_TOKEN', 'test-token')
+    vi.stubEnv('WATI_API_URL', 'https://wati.example/1036696')
+    vi.resetModules()
+    for (const m of ['log', 'warn', 'error'] as const) vi.spyOn(console, m).mockImplementation(() => {})
+    return (await import('./wati')).getRecentMessages
+  }
+  const written = () =>
+    (['log', 'warn', 'error'] as const).flatMap((m) => vi.mocked(console[m]).mock.calls).flat().map(String).join('\n')
+
+  afterEach(() => {
+    global.fetch = originalFetch
+    vi.unstubAllEnvs()
+    vi.restoreAllMocks()
+    vi.resetModules()
+  })
+
+  it('asks for the number\'s latest messages and hands back the list', async () => {
+    const ask = await load()
+    const items = [{ eventType: 'broadcastMessage', statusString: 'DELIVERED', finalText: 'Hola Prueba' }]
+    global.fetch = vi.fn(async () => Response.json({ result: 'success', messages: { items } })) as unknown as typeof fetch
+
+    expect(await ask('6612-4546')).toEqual({ ok: true, items })
+
+    expect(String(calls()[0][0])).toBe('https://wati.example/1036696/api/v1/getMessages/50766124546?pageSize=30&pageNumber=1')
+    expect(calls()[0][1]).toMatchObject({ headers: { Authorization: 'Bearer test-token' } })
+    expect((calls()[0][1] as { method?: string }).method ?? 'GET').toBe('GET')
+  })
+
+  it('writes nothing of the conversation to a log', async () => {
+    const ask = await load()
+    global.fetch = vi.fn(async () =>
+      Response.json({ result: 'success', messages: { items: [{ finalText: 'Hola Prueba, texto privado' }] } })
+    ) as unknown as typeof fetch
+
+    await ask('50766124546')
+
+    expect(written()).not.toContain('texto privado')
+  })
+
+  it('does not ask about a number no message can be sent to', async () => {
+    const ask = await load()
+    global.fetch = vi.fn() as unknown as typeof fetch
+
+    expect(await ask('50760000000')).toEqual({ ok: false, error: 'placeholder phone' })
+    expect(global.fetch).not.toHaveBeenCalled()
+  })
+
+  it('says so when WATI answers with an error, with something that is not a list, or not at all', async () => {
+    const ask = await load()
+    global.fetch = vi.fn(async () => new Response('down', { status: 500 })) as unknown as typeof fetch
+    expect(await ask('50766124546')).toEqual({ ok: false, error: 'HTTP 500' })
+
+    global.fetch = vi.fn(async () => Response.json({ result: false, info: 'Invalid contact' })) as unknown as typeof fetch
+    expect(await ask('50766124546')).toEqual({ ok: false, error: 'no message list' })
+
+    global.fetch = vi.fn(async () => { throw new Error('socket hang up') }) as unknown as typeof fetch
+    expect(await ask('50766124546')).toMatchObject({ ok: false, error: expect.stringContaining('socket hang up') })
+  })
+})

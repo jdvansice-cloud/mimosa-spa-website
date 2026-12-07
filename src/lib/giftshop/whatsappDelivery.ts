@@ -4,10 +4,121 @@
 // giftshop/fulfillment.ts (deliverOrder); the message in giftshop/whatsappMessage.ts.
 
 import type { SupabaseClient } from '@supabase/supabase-js'
+import { getRecentMessages } from '@/lib/booking/wati'
 import { isEmailConfigured, sendEmail } from '@/lib/email/resend'
 import { whatsappNotArrivedEmail } from '@/lib/email/templates/giftcard'
 import { giftForwardUrl } from '@/lib/giftshop/thankYou'
+import { GIFT_WHATSAPP_TEMPLATE, whatsappDeliveryOutcome } from '@/lib/giftshop/whatsappMessage'
 import { SITE_URL } from '@/lib/nav'
+
+const MINUTE_MS = 60_000
+const HOUR_MS = 60 * MINUTE_MS
+/** WATI is asked about a message for two days; after that the order stays as "sent". */
+const ASK_FOR_MS = 48 * HOUR_MS
+/** How many sent messages one run asks about, and how many unsent notices it sends. */
+const ASK_PER_RUN = 40
+const NOTICES_PER_RUN = 20
+
+/**
+ * The delivery check of the gift card cron (it runs every 10 minutes, and only
+ * while "Entrega por WhatsApp" is on).
+ *
+ * WATI taking a message is not the message arriving. For every order whose
+ * message was sent in the last two days and is not known to have arrived, WATI
+ * is asked what it holds for that number:
+ *  - arrived (delivered, read): the order is marked, and not asked about again;
+ *  - failed: the order goes back to "not sent" with WATI's reason, and the
+ *    buyer is told by email, once (notifyWhatsappFailure);
+ *  - anything else (on its way, not found, WATI did not answer): nothing changes.
+ * A message is asked about on every run in its first hour, then once an hour.
+ *
+ * It also sends the notice of any failure the buyer has not been told about
+ * yet (the mail service refused it, or the run stopped before it went).
+ */
+export async function checkWhatsappDeliveries(
+  supabase: SupabaseClient,
+  now: Date
+): Promise<{ delivered: number; failed: number; notices: number }> {
+  const tally = { delivered: 0, failed: 0, notices: 0 }
+  const at = now.getTime()
+
+  const { data: sent, error: sentError } = await supabase
+    .from('gc_orders')
+    .select('id, order_number, recipient_phone, whatsapp_sent_at')
+    .eq('status', 'fulfilled')
+    .eq('delivery_whatsapp', true)
+    .gte('whatsapp_sent_at', new Date(at - ASK_FOR_MS).toISOString())
+    // A message sent a moment ago is asked about on the next run.
+    .lte('whatsapp_sent_at', new Date(at - MINUTE_MS).toISOString())
+    .is('whatsapp_delivered_at', null)
+    .order('whatsapp_sent_at')
+    .limit(ASK_PER_RUN)
+  if (sentError) {
+    console.error('gift card WhatsApp check: the sent messages could not be read (migration 20261207_gc_whatsapp_delivery applied?):', sentError.message)
+  }
+
+  const firstRunOfTheHour = now.getUTCMinutes() < 10
+  for (const order of sent ?? []) {
+    const sentAt = order.whatsapp_sent_at as string | null
+    const phone = order.recipient_phone as string | null
+    if (!sentAt || !phone) continue
+    if (at - new Date(sentAt).getTime() > HOUR_MS && !firstRunOfTheHour) continue
+
+    const answer = await getRecentMessages(phone)
+    if (!answer.ok) {
+      console.error(`gift card WhatsApp check: WATI could not be asked about ${order.order_number}: ${answer.error}`)
+      continue
+    }
+    const outcome = whatsappDeliveryOutcome(answer.items, { template: GIFT_WHATSAPP_TEMPLATE, sentAt })
+    if (outcome.state === 'waiting') continue
+
+    // Both writes hold only while the order still carries the send this run
+    // read: staff may have pressed "Reenviar" in between.
+    if (outcome.state === 'delivered') {
+      const { data: marked, error } = await supabase
+        .from('gc_orders')
+        .update({ whatsapp_delivered_at: now.toISOString() })
+        .eq('id', order.id)
+        .eq('whatsapp_sent_at', sentAt)
+        .select('id')
+      if (error) console.error(`gift card WhatsApp check: ${order.order_number} arrived and could not be marked:`, error.message)
+      else if (marked && marked.length > 0) tally.delivered++
+      continue
+    }
+
+    const { data: failed, error } = await supabase
+      .from('gc_orders')
+      .update({ whatsapp_sent_at: null, whatsapp_error: outcome.reason })
+      .eq('id', order.id)
+      .eq('whatsapp_sent_at', sentAt)
+      .select('id')
+    if (error) {
+      console.error(`gift card WhatsApp check: ${order.order_number} failed (${outcome.reason}) and could not be marked:`, error.message)
+      continue
+    }
+    if (!failed || failed.length === 0) continue
+    tally.failed++
+    if ((await notifyWhatsappFailure(supabase, order.id as string)) === 'sent') tally.notices++
+  }
+
+  // Failures whose buyer has not been told yet.
+  const { data: untold, error: untoldError } = await supabase
+    .from('gc_orders')
+    .select('id')
+    .eq('status', 'fulfilled')
+    .eq('delivery_whatsapp', true)
+    .not('whatsapp_error', 'is', null)
+    .is('whatsapp_failure_notified_at', null)
+    .limit(NOTICES_PER_RUN)
+  if (untoldError) {
+    console.error('gift card WhatsApp check: the failures still to tell could not be read:', untoldError.message)
+  }
+  for (const order of untold ?? []) {
+    if ((await notifyWhatsappFailure(supabase, order.id as string)) === 'sent') tally.notices++
+  }
+
+  return tally
+}
 
 /**
  * Emails the buyer that the WhatsApp of this order did not arrive. Once per
