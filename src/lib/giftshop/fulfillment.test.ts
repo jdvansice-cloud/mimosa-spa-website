@@ -835,6 +835,90 @@ describe('sending an issued card’s emails when the shop settings cannot be rea
   })
 })
 
+// The card's WhatsApp message, once the owner turns the delivery on: one
+// template for every card, with the recipient, the sender and the card's link.
+// The emails of these orders already went, so only WhatsApp is left to do.
+describe('an issued card that is delivered by WhatsApp', () => {
+  const seedWhatsapp = (over: Record<string, unknown> = {}) => {
+    seed(finishedOrder({ delivery_email: false, recipient_email: null, delivery_whatsapp: true, recipient_phone: '50766123456', ...over }), [issuedCard()])
+    world.tables.gc_shop_settings[0].whatsapp_delivery_enabled = true
+    world.watiConfigured = true
+  }
+
+  it('sends the recipient, the sender and the card, and marks the order as sent', async () => {
+    seedWhatsapp()
+
+    await deliverOrder('gc1')
+
+    expect(world.whatsapps).toEqual([{ phone: '50766123456', template: 'giftcard_entrega', parameters: [
+      { name: 'nombre', value: 'Luis' },
+      { name: 'remitente', value: 'Ana Pérez' },
+      { name: 'tarjeta', value: 'tok-card1' },
+    ] }])
+    expect(order().whatsapp_sent_at).not.toBeNull()
+    expect(order().whatsapp_error).toBeNull()
+    expect(emails()).toEqual([])
+  })
+
+  it('is not sent twice', async () => {
+    seedWhatsapp()
+
+    await deliverOrder('gc1')
+    await deliverOrder('gc1')
+
+    expect(world.whatsapps).toHaveLength(1)
+  })
+
+  it('sends nothing while the delivery is off', async () => {
+    seedWhatsapp()
+    world.tables.gc_shop_settings[0].whatsapp_delivery_enabled = false
+
+    await deliverOrder('gc1')
+
+    expect(world.whatsapps).toEqual([])
+    expect(order()).toMatchObject({ whatsapp_sent_at: null, whatsapp_error: null })
+  })
+
+  it('keeps the reason when WATI refuses the message', async () => {
+    seedWhatsapp()
+    world.watiRefuses = true
+
+    await deliverOrder('gc1')
+
+    expect(world.whatsapps).toEqual([])
+    expect(order()).toMatchObject({ whatsapp_sent_at: null, whatsapp_error: 'template not found' })
+    expect(emails()).toEqual([])
+  })
+
+  it('does not send a card with no recipient name, and says why', async () => {
+    seedWhatsapp({ recipient_name: '  ' })
+
+    await deliverOrder('gc1')
+
+    expect(world.whatsapps).toEqual([])
+    expect(order()).toMatchObject({ whatsapp_sent_at: null, whatsapp_error: 'no recipient name' })
+  })
+
+  it('sends a number from another country as it was written', async () => {
+    seedWhatsapp({ recipient_phone: '13055551234' })
+
+    await deliverOrder('gc1')
+
+    expect(world.whatsapps.map((w) => w.phone)).toEqual(['13055551234'])
+  })
+
+  it('writes the names on one line', async () => {
+    seedWhatsapp({ recipient_name: 'Luis\nAlberto', buyer_name: '' })
+
+    await deliverOrder('gc1')
+
+    expect(world.whatsapps[0].parameters.slice(0, 2)).toEqual([
+      { name: 'nombre', value: 'Luis Alberto' },
+      { name: 'remitente', value: 'Alguien especial' },
+    ])
+  })
+})
+
 // The standalone shop: a physical card picked up at a spa. The buyer's receipt
 // names the spa and still carries the card's link; staff are told where it is
 // collected; the spa gets its own notice when it has an address. That notice,
