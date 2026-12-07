@@ -229,6 +229,22 @@ describe('POST /api/checkout and a treatment gift card', () => {
       unit_price_cents: 23005, total_cents: 23005, tax_cents: 1505, tax_rate_code: '01', gc_face_value_cents: 23005,
       gc_treatment_names: ['Masaje Relajante', 'Masaje Relajante', 'Facial Hidratante'] })
   })
+  it('takes a treatment card by WhatsApp only while WhatsApp delivery is on', async () => {
+    const wa = { deliveryMethod: 'whatsapp', recipientEmail: undefined, recipientPhone: '50766123456' }
+    const off = await payForTreatmentCard(wa)
+    expect(off.status).toBe(400)
+    expect(await off.json()).toEqual({ error: 'La entrega por WhatsApp no está disponible todavía.' })
+    expect(state.cardAsks).toEqual([])
+    expect(state.tables.orders ?? []).toEqual([])
+
+    state.tables.gc_shop_settings[0].whatsapp_delivery_enabled = true
+    const on = await payForTreatmentCard(wa)
+    expect(on.status).toBe(200)
+    expect(state.cardAsks).toEqual([23005])
+    expect(state.tables.order_items[0]).toMatchObject({
+      item_type: 'gift_card', name_es: 'Gift Card de tratamientos', total_cents: 23005,
+      gc_delivery_method: 'whatsapp', gc_recipient_phone: '50766123456', gc_recipient_email: null })
+  })
   it('stops, charges nothing and creates no order when a price changed since the bag', async () => {
     const res = await payForTreatmentCard({ expectedTotalCents: 21000 })
     expect(res.status).toBe(409)

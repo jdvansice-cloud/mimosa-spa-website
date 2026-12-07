@@ -28,6 +28,12 @@ describe('bagGiftCardsToCheckout', () => {
     expect(out).toEqual({ selection: { treatments: [{ id: 101, qty: 2 }, { id: 201, qty: 1 }] }, expectedTotalCents: 23005,
       deliveryMethod: 'email', recipientName: 'Ana', recipientEmail: 'ana@example.com' })
   })
+  it('a treatment card sent by WhatsApp carries its phone', () => {
+    const [out] = bagGiftCardsToCheckout([{ key: 'k', name: 'Gift Card de tratamientos', amountCents: 23005,
+      selection: { treatments: [{ id: 101, qty: 2 }] }, recipientName: 'Ana', recipientPhone: '50766123456', deliveryMethod: 'whatsapp' }])
+    expect(out).toEqual({ selection: { treatments: [{ id: 101, qty: 2 }] }, expectedTotalCents: 23005,
+      deliveryMethod: 'whatsapp', recipientName: 'Ana', recipientPhone: '50766123456' })
+  })
   it('pick-up card sends its spa and no contact', () => {
     const g: BagGiftCard = { ...base, deliveryMethod: 'pickup', gcPickupConfigId: 'cfg-cde', recipientEmail: 'stale@x.co', recipientPhone: '5071', deliveryDate: '2026-12-20' }
     expect(bagGiftCardsToCheckout([g])).toEqual([{ catalogItemId: 'c1', deliveryMethod: 'pickup', pickupConfigId: 'cfg-cde', recipientName: 'Ana', designSlug: 'navidad', message: 'Hola' }])

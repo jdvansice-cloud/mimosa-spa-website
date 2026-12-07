@@ -13,8 +13,7 @@ export function bagGiftCardsToCheckout(items: BagGiftCard[]) {
     if (g.deliveryMethod === 'pickup') set('pickupConfigId', g.gcPickupConfigId)
     set('recipientName', g.recipientName)
     if (g.deliveryMethod === 'email') set('recipientEmail', g.recipientEmail)
-    // A treatment card is never delivered by WhatsApp, so it never sends a phone.
-    if (g.deliveryMethod === 'whatsapp' && !g.selection) set('recipientPhone', g.recipientPhone)
+    if (g.deliveryMethod === 'whatsapp') set('recipientPhone', g.recipientPhone)
     set('designSlug', g.designSlug)
     set('message', g.message)
     // A pick-up card has no send day.

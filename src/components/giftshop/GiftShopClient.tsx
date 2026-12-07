@@ -12,7 +12,7 @@ import { ShopStepHeader } from './ShopStepHeader'
 import { ShopBottomBar } from './ShopBottomBar'
 import { TreatmentCardBuilder, type BuiltTreatmentCard } from './TreatmentCardBuilder'
 import { recapLine } from '@/lib/giftshop/recap'
-import { chooseDelivery, deliveryOptions, pickupBagFields, pickupBranchError } from '@/lib/giftshop/deliveryChoice'
+import { chooseDelivery, contactBagFields, deliveryOptions, pickupBagFields, pickupBranchError } from '@/lib/giftshop/deliveryChoice'
 import { treatmentCardName, promotionIdFromSearch, shownPickMode, type PickMode, type TreatmentCardOptions } from '@/lib/giftshop/treatmentCard'
 import { formatTreatmentNames } from '@/lib/giftcards/treatments'
 import { usd, usdWhole } from '@/lib/money'
@@ -189,7 +189,7 @@ export function GiftShopClient({ locale }: { locale: string }) {
   const money = usdWhole
   const whatsappAvailable = !!catalog?.whatsappDeliveryEnabled
   const pickupBranches = catalog?.pickupBranches ?? []
-  const deliveryChoices = deliveryOptions({ whatsappAvailable, treatmentCard: !!custom, pickupOffered: pickupBranches.length > 0 })
+  const deliveryChoices = deliveryOptions({ whatsappAvailable, pickupOffered: pickupBranches.length > 0 })
   const todayIso = new Date().toISOString().slice(0, 10)
 
   // With the unified bag on, "details" hands off to the bag instead of a
@@ -212,11 +212,10 @@ export function GiftShopClient({ locale }: { locale: string }) {
         selection,
         treatmentNames: price.names,
         recipientName: form.recipientName.trim() || undefined,
-        recipientEmail: method === 'email' ? form.recipientEmail.trim() || undefined : undefined,
         deliveryMethod: method,
+        ...contactBagFields(form),
         ...pickupBagFields(form, pickupBranches),
         message: form.message || undefined,
-        deliveryDate: method !== 'self' && method !== 'pickup' ? form.scheduledDate || undefined : undefined,
       })
       // The Spanish name, the one the server stores, so analytics keeps one name per product.
       track('giftshop_add_to_bag', { locale, meta: { item: treatmentCardName(price, 'es'), delivery: method } })
@@ -241,13 +240,11 @@ export function GiftShopClient({ locale }: { locale: string }) {
       // Worth more than it costs: the bag shows what the card is worth.
       ...(item.sale_amount_cents ? { faceValueCents: item.amount_cents } : {}),
       recipientName: form.recipientName.trim() || undefined,
-      recipientEmail: method === 'email' ? form.recipientEmail.trim() || undefined : undefined,
-      recipientPhone: method === 'whatsapp' ? form.recipientPhone || undefined : undefined,
       deliveryMethod: method,
+      ...contactBagFields(form),
       ...pickupBagFields(form, pickupBranches),
       designSlug: item.default_design_slug ?? undefined,
       message: form.message || undefined,
-      deliveryDate: method !== 'self' && method !== 'pickup' ? form.scheduledDate || undefined : undefined,
     })
     track('giftshop_add_to_bag', { locale, meta: { item: item.name_es, delivery: method } })
     setItem(null)
@@ -267,13 +264,11 @@ export function GiftShopClient({ locale }: { locale: string }) {
     return Object.keys(errs).length === 0
   }
 
-  // A treatment card is never sent by WhatsApp, so that choice falls back to email.
   const continueWithTreatments = () => {
     if (!built) return
     setJustAdded(false)
     setCustom(built)
     setItem(null)
-    if (form.deliveryMethod === 'whatsapp') setForm({ ...form, deliveryMethod: 'email' })
     setFieldErrors({})
     setStep('details')
     // The builder can be long; start the next step at its top on a phone.
