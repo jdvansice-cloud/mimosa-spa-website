@@ -1,7 +1,13 @@
 // Test helper: an in-memory stand-in for the Supabase client, enough for the
 // KPI readers. Tables and views are plain arrays; filters work on real values
 // (dotted columns such as "sale.sale_date" read the embedded row), so a reader
-// that forgets a filter gets the wrong rows, as it would for real.
+// that forgets a filter gets the wrong rows, as it would for real. A read gets
+// back only the columns it selected, so a reader that forgets a column gets a
+// row without it, as it would for real. A filter the stand-in cannot apply
+// throws: silently ignoring it would let a broken reader pass.
+//
+// Not the same helper as src/lib/testing/fakeSupabase.ts (the order code's):
+// that one has no embedded rows and no missing-view answer.
 
 type Row = Record<string, unknown>
 export interface FakeError { code?: string; message: string }
@@ -16,9 +22,65 @@ export const MISSING_RELATION = (name: string): FakeError => ({
 const valueAt = (row: Row, path: string): unknown =>
   path.split('.').reduce<unknown>((o, k) => (o == null ? undefined : (o as Row)[k]), row)
 
+/** Splits "a,b,sale:mb_sales!inner(c,d)" at its top-level commas. */
+function splitColumns(columns: string): string[] {
+  const out: string[] = []
+  let depth = 0
+  let part = ''
+  for (const ch of columns) {
+    if (ch === '(') depth++
+    if (ch === ')') depth--
+    if (ch === ',' && depth === 0) {
+      out.push(part.trim())
+      part = ''
+    } else part += ch
+  }
+  if (part.trim()) out.push(part.trim())
+  return out
+}
+
+/** The row as PostgREST would give it back for that select. */
+function project(row: Row, columns: string): Row {
+  const out: Row = {}
+  for (const part of splitColumns(columns)) {
+    if (part === '*') {
+      Object.assign(out, row)
+      continue
+    }
+    const open = part.indexOf('(')
+    if (open === -1) {
+      if (part in row) out[part] = row[part]
+      continue
+    }
+    // An embedded row: "alias:table!inner(columns)" or "table(columns)".
+    const head = part.slice(0, open)
+    const key = (head.includes(':') ? head.split(':')[0] : head.split('!')[0]).trim()
+    const inner = part.slice(open + 1, part.lastIndexOf(')'))
+    const value = row[key]
+    out[key] = Array.isArray(value)
+      ? value.map(v => project(v as Row, inner))
+      : value == null
+        ? null
+        : project(value as Row, inner)
+  }
+  return out
+}
+
+/** A SQL "like" pattern as a test. */
+const like = (pattern: string) => {
+  const re = new RegExp(`^${pattern.replace(/[.*+?^${}()|[\]\\]/g, '\\$&').replace(/%/g, '.*').replace(/_/g, '.')}$`)
+  return (value: unknown) => typeof value === 'string' && re.test(value)
+}
+
+/** PostgREST's list form, ("a","b"), as values. */
+const listOf = (text: string) =>
+  text.replace(/^\(|\)$/g, '').split(',').map(v => v.trim().replace(/^"|"$/g, ''))
+
 export function fakeSupabase(tables: Record<string, FakeTable>) {
   /** Every table or view asked for, in order. */
   const reads: string[] = []
+  /** The columns each read selected, in order. */
+  const selects: Array<{ table: string; columns: string }> = []
 
   function from(name: string) {
     reads.push(name)
@@ -26,12 +88,14 @@ export function fakeSupabase(tables: Record<string, FakeTable>) {
     const filters: Array<(r: Row) => boolean> = []
     let window: [number, number] | null = null
     let single = false
+    let columns = '*'
 
     const run = () => {
       if (table === undefined) return { data: null, error: MISSING_RELATION(name) }
       if (!Array.isArray(table)) return { data: null, error: table.error }
       let rows = table.filter(r => filters.every(f => f(r)))
       if (window) rows = rows.slice(window[0], window[1] + 1)
+      rows = rows.map(r => project(r, columns))
       return single ? { data: rows[0] ?? null, error: null } : { data: rows, error: null }
     }
 
@@ -40,7 +104,14 @@ export function fakeSupabase(tables: Record<string, FakeTable>) {
       return builder
     }
 
+    const same = () => builder
+
     const known: Record<string, unknown> = {
+      select: (cols = '*') => {
+        columns = cols
+        selects.push({ table: name, columns: cols })
+        return builder
+      },
       eq: cmp((a, b) => a === b),
       neq: cmp((a, b) => a !== b),
       gte: cmp((a, b) => a >= b),
@@ -51,6 +122,18 @@ export function fakeSupabase(tables: Record<string, FakeTable>) {
         filters.push(r => values.includes(valueAt(r, col)))
         return builder
       },
+      not: (col: string, op: string, value: unknown) => {
+        if (op === 'like') {
+          const matches = like(String(value))
+          filters.push(r => !matches(valueAt(r, col)))
+        } else if (op === 'in') {
+          const values = listOf(String(value))
+          filters.push(r => !values.includes(String(valueAt(r, col))))
+        } else {
+          throw new Error(`fakeSupabase (KPI tests) cannot apply .not(…, '${op}', …): teach it before relying on it`)
+        }
+        return builder
+      },
       range: (a: number, b: number) => {
         window = [a, b]
         return builder
@@ -59,14 +142,27 @@ export function fakeSupabase(tables: Record<string, FakeTable>) {
         single = true
         return builder
       },
+      // The test data is small and already in order.
+      order: same,
+      limit: same,
       then: (resolve: (v: unknown) => unknown, reject: (e: unknown) => unknown) =>
         Promise.resolve(run()).then(resolve, reject),
     }
 
-    // select, order, limit, not… change nothing here.
-    const builder: unknown = new Proxy({}, { get: (_t, prop: string) => known[prop] ?? (() => builder) })
+    const builder: unknown = new Proxy(
+      {},
+      {
+        get: (_t, prop) => {
+          if (typeof prop !== 'string') return undefined
+          if (prop in known) return known[prop]
+          return () => {
+            throw new Error(`fakeSupabase (KPI tests) cannot apply .${prop}(): teach it before relying on it`)
+          }
+        },
+      }
+    )
     return builder
   }
 
-  return { from, reads }
+  return { from, reads, selects }
 }

@@ -121,7 +121,8 @@ export interface ItemRow {
     gc_paid: number | null
     comp_paid: number | null
     total_paid: number | null
-    payments: StoredPayment[] | null
+    /** Read only where the online share is counted ("Todas"). */
+    payments?: StoredPayment[] | null
   }
 }
 
@@ -252,13 +253,25 @@ export async function fetchAll<T>(build: (from: number, to: number) => PromiseLi
   return all
 }
 
-async function fetchItems(supabase: Supabase, start: string, end: string, location: KpiLocation): Promise<ItemRow[]> {
+/**
+ * `withPayments` also reads each sale's payment details, which only the online
+ * share needs ("Todas", see saleShares). Every other scope runs the query it
+ * ran before online money was counted.
+ */
+async function fetchItems(
+  supabase: Supabase,
+  start: string,
+  end: string,
+  location: KpiLocation,
+  withPayments = false
+): Promise<ItemRow[]> {
+  const saleColumns = `sale_date,sale_datetime,location_id,client_id,gc_paid,comp_paid,total_paid${withPayments ? ',payments' : ''}`
   // NB: deterministic .order() is required — PostgREST pagination without it
   // returns unstable row order and pages can miss/duplicate rows.
   return fetchAll<ItemRow>((from, to) => {
     let q = supabase
       .from('mb_sale_items')
-      .select('sale_id,line_no,description,bucket,net_amount,returned,quantity,sale:mb_sales!inner(sale_date,sale_datetime,location_id,client_id,gc_paid,comp_paid,total_paid,payments)')
+      .select(`sale_id,line_no,description,bucket,net_amount,returned,quantity,sale:mb_sales!inner(${saleColumns})`)
       .gte('sale.sale_date', start)
       .lte('sale.sale_date', end)
     if (location !== 'all') q = q.eq('sale.location_id', location)
@@ -593,6 +606,10 @@ export async function getKpis(period: KpiPeriod, location: KpiLocation, gcMode =
   const defaultViewStart = `${prevYear}-01-01`
   const viewStart = lyRange.start < defaultViewStart ? lyRange.start : defaultViewStart
 
+  // Money paid online counts in "Todas" only, never in a spa's own figures
+  // and never in the gift card usage view.
+  const onlineScope = location === 'all' && !gcMode
+
   const noAppts = Promise.resolve([] as ApptRow[])
   const [
     curItems, lyDayItems,
@@ -602,8 +619,8 @@ export async function getKpis(period: KpiPeriod, location: KpiLocation, gcMode =
     syncState,
     onlineDaily,
   ] = await Promise.all([
-    fetchItems(supabase, range.start, range.end, location),
-    period === 'today' ? fetchItems(supabase, lyRange.start, lyRange.end, location) : Promise.resolve([] as ItemRow[]),
+    fetchItems(supabase, range.start, range.end, location, onlineScope),
+    period === 'today' ? fetchItems(supabase, lyRange.start, lyRange.end, location, onlineScope) : Promise.resolve([] as ItemRow[]),
     gcMode
       ? fetchDaily<GcUsageRow>(supabase, 'kpi_daily_gc_usage', 'sale_date', viewStart, asOf, location)
       : fetchDaily<DailySaleRow>(supabase, 'kpi_daily_sales_cash', 'sale_date', viewStart, asOf, location),
@@ -620,9 +637,7 @@ export async function getKpis(period: KpiPeriod, location: KpiLocation, gcMode =
     gcMode ? noAppts : fetchAppts(supabase, `${cohort.start}T00:00:00`, `${addDays(cohort.end, 91)}T23:59:59`, location),
     gcMode ? noAppts : fetchAppts(supabase, `${lyCohort.start}T00:00:00`, `${addDays(lyCohort.end, 91)}T23:59:59`, location),
     supabase.from('kpi_sync_state').select('updated_at').eq('key', 'sales_last_sync').maybeSingle(),
-    // Money paid online counts in "Todas" only, never in a spa's own figures
-    // and never in the gift card usage view.
-    location === 'all' && !gcMode ? fetchOnlineDaily(supabase, viewStart, asOf) : Promise.resolve(null),
+    onlineScope ? fetchOnlineDaily(supabase, viewStart, asOf) : Promise.resolve(null),
   ])
   // Without the view (null) no online money is counted anywhere, so the rows
   // read one by one and the daily views keep agreeing.

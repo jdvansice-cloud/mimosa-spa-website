@@ -530,7 +530,8 @@ interface SaleRow {
   location_id: number
   client_id: string | null
   payment_types: string[]
-  payments: StoredPayment[] | null
+  /** Read only under "Todas", where the online share is counted. */
+  payments?: StoredPayment[] | null
   gc_paid: number | null
   comp_paid: number | null
   total_paid: number | null
@@ -554,20 +555,23 @@ const chunk = <T,>(arr: T[], size: number): T[][] => {
 
 export async function getDayTransactions(date: string, location: KpiLocation, gcMode = false): Promise<ReportTransaction[]> {
   const supabase = serviceClient()
+  // Money paid online counts under "Todas" only. Its payment details are read
+  // only there: a spa and the gift card usage list run the query they always ran.
+  const onlineScope = location === 'all' && !gcMode
 
   let salesRows = await fetchAll<SaleRow>((from, to) => {
     let q = supabase
       .from('mb_sales')
-      .select('id,sale_datetime,location_id,client_id,payment_types,payments,gc_paid,comp_paid,total_paid')
+      .select(`id,sale_datetime,location_id,client_id,payment_types,gc_paid,comp_paid,total_paid${onlineScope ? ',payments' : ''}`)
       .eq('sale_date', date)
     if (location !== 'all') q = q.eq('location_id', location)
     return q.order('sale_datetime', { ascending: true }).order('id', { ascending: true }).range(from, to) as unknown as PromiseLike<{ data: SaleRow[] | null; error: { message: string } | null }>
   })
   if (gcMode) salesRows = salesRows.filter(s => (Number(s.gc_paid) || 0) > 0)
   if (salesRows.length === 0) return []
-  // Same rule as the day's row above this list: money paid online counts under
-  // "Todas" only, and only once the view that feeds that row exists.
-  const includeOnline = location === 'all' && !gcMode && (await fetchOnlineDaily(supabase, date, date)) !== null
+  // Same rule as the day's row above this list: money paid online counts only
+  // once the view that feeds that row exists.
+  const includeOnline = onlineScope && (await fetchOnlineDaily(supabase, date, date)) !== null
 
   const saleIds = salesRows.map(s => s.id)
   const itemRows: ItemRow[] = []

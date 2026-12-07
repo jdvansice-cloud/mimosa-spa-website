@@ -46,7 +46,10 @@ Considered:
 ## Rules
 
 - A payment type is online when, lower-cased and trimmed, it contains `tilopay` or ends in ` web`. The same rule in code and in the view.
-- A sale's online share = `least(online paid, comp_paid) / (total_paid − tips)`, between 0 and 1, and 0 when `total_paid − tips` is not above 0. Capping at `comp_paid` is what prevents double counting: the spa's cash share already excludes exactly `comp_paid`, so Online can only take what the spa's share gave up. (A sale synced before August, whose `comp_paid` does not include its online payment, stays counted under its spa, once.)
+- A sale's online share = `least(online paid, comp_paid − courtesies paid) / (total_paid − tips)`, between 0 and 1, never above what the gift card share leaves, and 0 when nothing was paid in all (`total_paid` not above 0) or `total_paid − tips` is not above 0. Taking only what `comp_paid` holds beyond the courtesies is what prevents double counting: the spa's cash share already excludes exactly `comp_paid`, so Online can only take what the spa's share gave up. (A sale synced before August, whose `comp_paid` does not include its online payment, stays counted under its spa, once, also when the same sale has a courtesy.)
+  - *Amended 2026-12-07 after the final review.* The first wording capped at `comp_paid` alone, which counted the online part twice for a pre-August sale that also had a courtesy.
+- Payment details that are not a list, an entry that is not a payment, and an amount that is not a number count as nothing, in code and in the view, without an error.
+- The payment details are read only where the online share is counted ("Todas", not the gift card usage view). A spa's page runs the queries it ran before this change.
 - A sale's spa share is unchanged: `1 − gift card share − comp share`.
 - The view gives its rows `location_id = -1`.
 

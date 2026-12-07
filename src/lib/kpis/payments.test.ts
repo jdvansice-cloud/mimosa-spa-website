@@ -102,6 +102,49 @@ describe('saleShares', () => {
     expect(saleShares({ total_paid: 50, gc_paid: 0, comp_paid: 0, payments: web(50) }, 0)).toEqual({ spa: 1, gc: 0, online: 0 })
   })
 
+  it('a courtesy and an online payment stored before August: the online part stays with its spa, once', () => {
+    // comp_paid held only the courtesy then; the spa already kept the $50 paid online.
+    expect(
+      saleShares(
+        {
+          total_paid: 80,
+          gc_paid: 0,
+          comp_paid: 30,
+          payments: [{ type: 'Cortesía/Invitado', amount: 30 }, { type: 'Visa/MC Web', amount: 50 }],
+        },
+        0
+      )
+    ).toEqual({ spa: 0.625, gc: 0, online: 0 })
+  })
+
+  it('a courtesy, an online payment and cash, as stored today: each part counts once', () => {
+    const s = saleShares(
+      {
+        total_paid: 100,
+        gc_paid: 0,
+        comp_paid: 80,
+        payments: [
+          { type: 'Cortesía/Invitado', amount: 30 },
+          { type: 'Visa/MC Web', amount: 50 },
+          { type: 'Efectivo', amount: 20 },
+        ],
+      },
+      0
+    )
+    expect(s.spa).toBeCloseTo(0.2)
+    expect(s.online).toBeCloseTo(0.5)
+    expect(s.gc).toBe(0)
+  })
+
+  it('payment details that are not a list of payments are read as none', () => {
+    const odd = (payments: unknown) =>
+      saleShares({ total_paid: 100, gc_paid: 0, comp_paid: 0, payments: payments as never }, 0)
+    expect(odd({ type: 'Visa/MC Web', amount: 100 })).toEqual({ spa: 1, gc: 0, online: 0 })
+    expect(odd('Visa/MC Web')).toEqual({ spa: 1, gc: 0, online: 0 })
+    expect(odd([null, 7, 'x'])).toEqual({ spa: 1, gc: 0, online: 0 })
+    expect(onlinePaid([null, { type: 'Yappy Web', amount: 5 }] as never)).toBe(5)
+  })
+
   it('never gives Online more than the gift card share leaves', () => {
     expect(saleShares({ total_paid: 100, gc_paid: 50, comp_paid: 80, payments: web(80) }, 0)).toEqual({ spa: 0, gc: 0.5, online: 0.5 })
   })

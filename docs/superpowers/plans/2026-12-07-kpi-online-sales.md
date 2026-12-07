@@ -13,7 +13,7 @@
 ## Global Constraints
 
 - A payment type is online when, lower-cased and trimmed, it contains `tilopay` or ends in ` web`. Same rule in code and in the view.
-- Online share of a sale = `least(online paid, comp_paid) / (total_paid − tips)`, never above `1 − gift card share`, between 0 and 1, and 0 when `total_paid − tips` is not above 0.
+- Online share of a sale = `least(online paid, comp_paid) / (total_paid − tips)`, never above `1 − gift card share`, between 0 and 1, and 0 when `total_paid − tips` is not above 0. **Superseded after the final review (2026-12-07):** the cap is `comp_paid − courtesies paid`, see the spec's Rules; the task steps below still show the first wording.
 - Spa share and gift card share: exactly today's formulas. A spa's figures must not change.
 - `mb_sales.comp_paid` keeps its meaning (courtesy or online). The sync must write the same values as before.
 - Existing views and tables are not redefined or altered. The only database change is the new view.

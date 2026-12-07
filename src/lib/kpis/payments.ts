@@ -40,11 +40,26 @@ export function isCompPayment(type: string | null | undefined): boolean {
   return t.includes('cortes') || t.includes('invitado') || isOnlinePayment(t)
 }
 
+/** The payments of a sale that can be read: a stored value that is not a list counts as none. */
+function readable(payments: unknown): StoredPayment[] {
+  if (!Array.isArray(payments)) return []
+  return payments.filter((p): p is StoredPayment => typeof p === 'object' && p !== null)
+}
+
+function paidWith(payments: unknown, test: (type: string | null | undefined) => boolean): number {
+  let sum = 0
+  for (const p of readable(payments)) if (test(p.type)) sum += Number(p.amount) || 0
+  return sum
+}
+
 /** Dollars of a sale paid with online tenders. */
 export function onlinePaid(payments: StoredPayment[] | null | undefined): number {
-  let sum = 0
-  for (const p of payments ?? []) if (isOnlinePayment(p.type)) sum += Number(p.amount) || 0
-  return sum
+  return paidWith(payments, isOnlinePayment)
+}
+
+/** Dollars of a sale given as a courtesy: the part of comp_paid that is not online. */
+export function courtesyPaid(payments: StoredPayment[] | null | undefined): number {
+  return paidWith(payments, t => isCompPayment(t) && !isOnlinePayment(t))
 }
 
 export interface SaleMoney {
@@ -70,9 +85,11 @@ const clamp01 = (n: number) => Math.min(1, Math.max(0, n))
 
 /**
  * Splits a sale by how it was paid. `tips` is the sale's tip items: paid, but
- * not an item, so left out of the base. Online never takes more than
- * comp_paid: the spa share already gave up exactly comp_paid, so the same
- * money cannot count under a spa and as Online.
+ * not an item, so left out of the base. Online takes only what comp_paid holds
+ * beyond the courtesies: the spa share gave up exactly comp_paid, so the same
+ * money cannot count under a spa and as Online. A row stored before August
+ * 2026, when comp_paid held the courtesies alone, gives Online nothing: its
+ * online money is already in its spa's total.
  */
 export function saleShares(sale: SaleMoney, tips: number): SaleShares {
   const total = Number(sale.total_paid) || 0
@@ -84,6 +101,7 @@ export function saleShares(sale: SaleMoney, tips: number): SaleShares {
   const compPaid = Number(sale.comp_paid) || 0
   const gc = clamp01((Number(sale.gc_paid) || 0) / denom)
   const comp = clamp01(compPaid / denom)
-  const online = Math.min(clamp01(Math.min(onlinePaid(sale.payments), compPaid) / denom), 1 - gc)
+  const onlineInComp = Math.min(onlinePaid(sale.payments), Math.max(0, compPaid - courtesyPaid(sale.payments)))
+  const online = Math.min(clamp01(onlineInComp / denom), 1 - gc)
   return { spa: Math.max(0, 1 - gc - comp), gc, online }
 }
