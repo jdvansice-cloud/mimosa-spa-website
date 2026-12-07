@@ -42,6 +42,13 @@ describe('aggregateSales', () => {
   it('never counts it in the gift card usage view', () => {
     expect(aggregateSales(items, 'gc', true).net).toBe(0)
   })
+
+  it("puts each sale at the hour on the spa's clock, not at the UTC hour Mindbody gives", () => {
+    const byHour = [...aggregateSales(items, 'cash', true).byHour]
+      .map(([hour, net]) => [hour, Math.round(net * 100) / 100])
+      .sort(([a], [b]) => a - b)
+    expect(byHour).toEqual([[10, 100], [11, 60], [12, 30], [19, 50], [22, 84.53]])
+  })
 })
 
 describe('buildLocationSplit', () => {
@@ -115,12 +122,72 @@ describe('getKpis', () => {
     expect(k.budget?.perLocation?.map(p => [p.locationId, p.netYtd])).toEqual([[1, 130], [2, 60]])
   })
 
-  it('the hourly chart of a day counts it too', async () => {
-    withDb(onlineFixture())
-    const k = await getKpis('today', 'all')
-    expect(k.sales.series.unit).toBe('hour')
-    expect(k.sales.series.current[k.sales.series.labels.indexOf('15:00')]).toBe(134.53)
-    expect(k.sales.net).toBe(324.53)
+  describe('the hourly chart of a day', () => {
+    type Series = { labels: string[]; current: Array<number | null>; previous: Array<number | null> }
+    /** The hours that have money, by label. */
+    const points = (s: Series, line: 'current' | 'previous' = 'current') =>
+      Object.fromEntries(s.labels.map((label, i) => [label, s[line][i]] as const).filter(([, v]) => v))
+    const usualHours = Array.from({ length: 15 }, (_, i) => `${7 + i}:00`) // 7:00 to 21:00
+
+    /** The test data plus one more sale, in the tables the chart reads. */
+    const withSale = (sale: { id: number; date: string; stored: string; location_id: number; net: number }) => {
+      const tables = onlineFixture()
+      const row = {
+        id: sale.id, sale_date: sale.date, sale_datetime: `${sale.date}T${sale.stored}`, location_id: sale.location_id,
+        client_id: `c${sale.id}`, payment_types: ['Visa/MC'], payments: [{ type: 'Visa/MC', amount: sale.net }],
+        gc_paid: 0, comp_paid: 0, total_paid: sale.net,
+      }
+      const item = { sale_id: sale.id, line_no: 1, description: 'Masaje', bucket: 'service', net_amount: sale.net, returned: false, quantity: 1, sale: row }
+      return {
+        ...tables,
+        mb_sales: [...(tables.mb_sales as never[]), row],
+        mb_sale_items: [...(tables.mb_sale_items as never[]), item],
+      }
+    }
+
+    it("shows each sale at the hour on the spa's clock, the ones paid online at night too", async () => {
+      withDb(onlineFixture())
+      const k = await getKpis('today', 'all')
+      expect(k.sales.series.unit).toBe('hour')
+      expect(points(k.sales.series)).toEqual({ '10:00': 100, '11:00': 60, '12:00': 30, '19:00': 50, '22:00': 84.53 })
+    })
+
+    it("leaves no sale off: its points add up to the day's sales", async () => {
+      withDb(onlineFixture())
+      const k = await getKpis('today', 'all')
+      expect(k.sales.net).toBe(324.53)
+      expect(k.sales.series.current.reduce<number>((sum, v) => sum + (v ?? 0), 0)).toBeCloseTo(324.53)
+    })
+
+    it('runs from 7:00 to 21:00 on a day with no sale outside those hours', async () => {
+      withDb(onlineFixture())
+      const k = await getKpis('today', 1)
+      expect(k.sales.series.labels).toEqual(usualHours)
+      expect(points(k.sales.series)).toEqual({ '10:00': 100, '12:00': 30 })
+    })
+
+    it('grows to the hour of a sale made after 21:59', async () => {
+      withDb(onlineFixture())
+      const k = await getKpis('today', 'all')
+      expect(k.sales.series.labels).toEqual([...usualHours, '22:00'])
+    })
+
+    it('grows to the hour of a sale made before 7:00', async () => {
+      // stored 06:40 = 1:40 in the morning at the spa, the same date
+      withDb(withSale({ id: 6, date: DAY, stored: '06:40:00', location_id: 1, net: 45 }))
+      const k = await getKpis('today', 1)
+      expect(k.sales.series.labels).toEqual(['1:00', '2:00', '3:00', '4:00', '5:00', '6:00', ...usualHours])
+      expect(points(k.sales.series)).toEqual({ '1:00': 45, '10:00': 100, '12:00': 30 })
+    })
+
+    it("shows last year's sales of that date at the spa's hour too, and grows for them", async () => {
+      // stored 03:30 = 22:30 at the spa that same evening, a year before
+      withDb(withSale({ id: 7, date: '2025-12-06', stored: '03:30:00', location_id: 1, net: 40 }))
+      const k = await getKpis('today', 1)
+      expect(points(k.sales.series, 'previous')).toEqual({ '22:00': 40 })
+      expect(k.sales.series.labels).toEqual([...usualHours, '22:00'])
+      expect(points(k.sales.series)).toEqual({ '10:00': 100, '12:00': 30 })
+    })
   })
 
   it('San Francisco, where Mindbody files the online sales, shows none of it', async () => {

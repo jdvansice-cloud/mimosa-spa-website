@@ -36,7 +36,10 @@ function chunk<T>(arr: T[], size: number): T[][] {
   return out
 }
 
-// Mindbody puts a spurious 'Z' on SaleDateTime; times are actually site-local.
+// Mindbody ends some stamps with a 'Z' that does not mean what it says: it is
+// dropped and the stamp stored as it comes. An appointment's stamp is the spa's
+// clock time. A sale's is NOT: SaleDateTime is the spa's date with the UTC time
+// of day (saleTime.ts has what Mindbody was seen to answer).
 function localStamp(dt: string): string {
   return dt.replace(/Z$/, '')
 }
@@ -114,6 +117,8 @@ export async function syncSales(startDate: string, endDate: string) {
     const payments = s.Payments || []
     return {
       id: s.Id,
+      // The spa's date + the UTC time of day, kept as Mindbody gives it: readers
+      // turn the time back with saleSpaClock. The date part is the spa's date.
       sale_datetime: localStamp(s.SaleDateTime),
       sale_date: localStamp(s.SaleDateTime).slice(0, 10),
       // Rare sales arrive without a location (seen in Aug 2025 data); 0 = unknown,

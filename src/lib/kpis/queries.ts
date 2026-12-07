@@ -2,6 +2,7 @@ import { createClient } from '@supabase/supabase-js'
 import { LOCATION_IDS, LOCATION_MANAGERS, LOCATION_NAMES, MONTHLY_BUDGETS, PANAMA_TZ } from './constants'
 import { addDays, panamaToday } from './sync'
 import { ONLINE_LOCATION_ID, ONLINE_LOCATION_NAME, saleShares, type StoredPayment } from './payments'
+import { saleSpaHour } from './saleTime'
 
 // ===========================================
 // KPI aggregation for the /admin/kpis dashboard.
@@ -115,6 +116,7 @@ export interface ItemRow {
   quantity: number
   sale: {
     sale_date: string
+    /** The spa's date + the UTC time of day: read the hour with saleSpaHour. */
     sale_datetime: string
     location_id: number
     client_id: string | null
@@ -398,6 +400,7 @@ export interface SalesAgg {
   net: number
   saleCount: number
   mixNet: { service: number; retail: number; giftcard: number }
+  /** Net by hour on the spa's clock (0 to 23). */
   byHour: Map<number, number>
   byClient: Map<string, number>
   serviceByName: Map<string, { net: number; count: number }>
@@ -423,7 +426,7 @@ export function aggregateSales(items: ItemRow[], mode: MoneyMode = 'cash', inclu
     if (it.bucket === 'service' || it.bucket === 'retail' || it.bucket === 'giftcard') {
       agg.mixNet[it.bucket] += net
     }
-    const hour = Number(it.sale.sale_datetime.slice(11, 13))
+    const hour = saleSpaHour(it.sale.sale_datetime)
     agg.byHour.set(hour, (agg.byHour.get(hour) ?? 0) + net)
     if (it.sale.client_id) {
       agg.byClient.set(it.sale.client_id, (agg.byClient.get(it.sale.client_id) ?? 0) + net)
@@ -537,17 +540,26 @@ function cohortStats(cohortAppts: ApptRow[], windowAppts: ApptRow[]) {
 
 // ---------- series builders ----------
 
+/** The chart of a day shows these hours on the spa's clock, and any other hour with money in it. */
+const CHART_FIRST_HOUR = 7
+const CHART_LAST_HOUR = 21
+
 function hourlySeries(cur: SalesAgg, lyItems: ItemRow[], nowHour: number, mode: MoneyMode, includeOnline: boolean): KpiSeries {
-  const HOURS = Array.from({ length: 15 }, (_, i) => 7 + i) // 7:00 – 21:00
   const lyByHour = new Map<number, number>()
   const lyFactors = buildSaleFactors(lyItems, mode, includeOnline)
   for (const it of lyItems) {
     if (it.returned || it.bucket === 'tip') continue
     const factor = lyFactors.get(it.sale_id) ?? (mode === 'cash' ? 1 : 0)
     if (factor <= 0) continue
-    const h = Number(it.sale.sale_datetime.slice(11, 13))
+    const h = saleSpaHour(it.sale.sale_datetime)
     lyByHour.set(h, (lyByHour.get(h) ?? 0) + (Number(it.net_amount) || 0) * factor)
   }
+  // 7:00 to 21:00, grown to the hour of any money outside it (a card bought on
+  // the website at night), so the points of each line add up to its day.
+  const withMoney = [...cur.byHour, ...lyByHour].filter(([, net]) => round2(net) !== 0).map(([h]) => h)
+  const first = Math.min(CHART_FIRST_HOUR, ...withMoney)
+  const last = Math.max(CHART_LAST_HOUR, ...withMoney)
+  const HOURS = Array.from({ length: last - first + 1 }, (_, i) => first + i)
   return {
     unit: 'hour',
     labels: HOURS.map(h => `${h}:00`),
