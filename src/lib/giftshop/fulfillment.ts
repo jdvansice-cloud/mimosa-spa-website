@@ -945,30 +945,58 @@ export async function deliverOrder(
   // WhatsApp delivery via approved template (opt-in + flag + template approved).
   // One message for every kind of card: it states no amount, so a treatment
   // card goes out like any other (giftshop/whatsappMessage.ts).
+  // One automatic attempt per order: an order that keeps the reason of a failed
+  // attempt is left for staff, whose "Reenviar" clears the reason.
   if (
     !order.whatsapp_sent_at &&
+    !order.whatsapp_error &&
     order.delivery_whatsapp &&
     order.recipient_phone &&
     settings.whatsapp_delivery_enabled &&
     isWatiConfigured()
   ) {
+    // The order is marked as sent BEFORE the message leaves, and only by the
+    // run that finds it unmarked. A second run at the same moment marks
+    // nothing and sends nothing; a mark the database did not take means no
+    // message, where a message sent and never marked would be sent again by
+    // every run of the cron, to the same person.
+    const { data: marked, error: markError } = await supabase
+      .from('gc_orders')
+      .update({ whatsapp_sent_at: new Date().toISOString() })
+      .eq('id', orderId)
+      .is('whatsapp_sent_at', null)
+      .is('whatsapp_error', null)
+      .select('id')
+    if (markError) {
+      console.error(`the WhatsApp of ${order.order_number} was not sent, the order could not be marked first:`, markError.message)
+      return
+    }
+    if (!marked || marked.length === 0) return
+
     const parameters = giftWhatsappParameters({
       recipientName: order.recipient_name,
       buyerName: order.buyer_name,
       viewToken: card.view_token,
     })
     // Taken by WATI is not yet sent: a number that is not on WhatsApp is
-    // accepted too, and WATI's reason for a refusal is not in `error`.
+    // accepted too, and WATI's reason for a refusal is not in `error`. The
+    // card's link is the card, so the values go to no log (`secret`).
     const failure = parameters
-      ? whatsappSendFailure(await sendTemplateMessage(order.recipient_phone, GIFT_WHATSAPP_TEMPLATE, parameters))
+      ? whatsappSendFailure(
+          await sendTemplateMessage(order.recipient_phone, GIFT_WHATSAPP_TEMPLATE, parameters, { secret: true })
+        )
       : 'no recipient name'
-    await supabase
-      .from('gc_orders')
-      .update(
-        failure === null
-          ? { whatsapp_sent_at: new Date().toISOString(), whatsapp_error: null }
-          : { whatsapp_error: failure }
-      )
-      .eq('id', orderId)
+    if (failure !== null) {
+      const { error: unmarkError } = await supabase
+        .from('gc_orders')
+        .update({ whatsapp_sent_at: null, whatsapp_error: failure })
+        .eq('id', orderId)
+      if (unmarkError) {
+        console.error(
+          `the WhatsApp of ${order.order_number} failed (${failure}) and the order still reads as sent:`,
+          unmarkError.message
+        )
+      }
+    }
   }
 }

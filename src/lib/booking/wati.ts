@@ -152,9 +152,11 @@ async function sendTemplate(
 export async function sendTemplateMessage(
   phone: string,
   templateName: string,
-  parameters: Array<{ name: string; value: string }>
+  parameters: Array<{ name: string; value: string }>,
+  // `secret`: the values are written to no log (a gift card's link is the card).
+  options: { secret?: boolean } = {}
 ): Promise<WatiResponse> {
-  return sendTemplate(phone, templateName, parameters)
+  return sendTemplate(phone, templateName, parameters, options)
 }
 
 // Template: "Mimosa {{2}}" — strip the "Mimosa " prefix from location names

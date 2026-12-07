@@ -116,6 +116,27 @@ describe('sendTemplateMessage and what WATI answers', () => {
     expect(await send('50766124546', 'giftcard_entrega_b', [])).toMatchObject({ result: false, info: 'Template not found' })
   })
 
+  // A gift card's link is the card itself: the send that carries it asks for
+  // its values to be kept out of the log, like a sign-in code.
+  it('writes the values of a secret send to no log, in the request or in what WATI answers', async () => {
+    const send = await load()
+    global.fetch = vi.fn(async () =>
+      Response.json({ result: true, validWhatsAppNumber: true, parameteres: [{ name: 'tarjeta', value: 'tok-secret-1' }] })
+    ) as unknown as typeof fetch
+
+    const answer = await send('50766124546', 'giftcard_entrega_b', [{ name: 'tarjeta', value: 'tok-secret-1' }], { secret: true })
+
+    expect(answer).toMatchObject({ result: true, validWhatsAppNumber: true })
+    expect(JSON.stringify((global.fetch as unknown as { mock: { calls: unknown[][] } }).mock.calls[0])).toContain('tok-secret-1')
+    const written = (['log', 'warn', 'error'] as const)
+      .flatMap((m) => vi.mocked(console[m]).mock.calls)
+      .flat()
+      .map(String)
+      .join('\n')
+    expect(written).not.toContain('tok-secret-1')
+    expect(written).toContain('giftcard_entrega_b')
+  })
+
   it('does not call WATI for a number too short to be complete', async () => {
     const send = await load()
     global.fetch = vi.fn() as unknown as typeof fetch

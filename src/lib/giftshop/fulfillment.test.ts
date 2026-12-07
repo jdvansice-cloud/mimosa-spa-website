@@ -850,7 +850,7 @@ describe('an issued card that is delivered by WhatsApp', () => {
 
     await deliverOrder('gc1')
 
-    expect(world.whatsapps).toEqual([{ phone: '50766123456', template: 'giftcard_entrega_b', parameters: [
+    expect(world.whatsapps).toEqual([{ phone: '50766123456', template: 'giftcard_entrega_b', secret: true, parameters: [
       { name: 'nombre', value: 'Luis' },
       { name: 'remitente', value: 'Ana Pérez' },
       { name: 'tarjeta', value: 'tok-card1' },
@@ -926,6 +926,49 @@ describe('an issued card that is delivered by WhatsApp', () => {
       { name: 'nombre', value: 'Luis Alberto' },
       { name: 'remitente', value: 'Alguien especial' },
     ])
+  })
+
+  // The card's link is the card: whoever has it can show it at the spa. The
+  // sender is told not to write the values to the server log.
+  it('keeps the card\'s link out of the server log', async () => {
+    seedWhatsapp()
+
+    await deliverOrder('gc1')
+
+    expect(world.whatsapps[0].secret).toBe(true)
+  })
+
+  // One automatic attempt per order: a pass that finds the reason of a failed
+  // attempt on the order leaves it for staff ("Reenviar" clears the reason).
+  it('does not try again by itself after a failed attempt', async () => {
+    seedWhatsapp({ whatsapp_error: 'not on WhatsApp' })
+
+    await deliverOrder('gc1')
+
+    expect(world.whatsapps).toEqual([])
+    expect(order()).toMatchObject({ whatsapp_sent_at: null, whatsapp_error: 'not on WhatsApp' })
+  })
+
+  // The order is marked before the message leaves. A mark that could not be
+  // written means no message: a message sent and not marked would be sent
+  // again by every run of the cron, to the same person.
+  it('sends nothing when the order could not be marked first', async () => {
+    seedWhatsapp()
+    world.writesTaken = { gc_orders: [false] }
+
+    await deliverOrder('gc1')
+
+    expect(world.whatsapps).toEqual([])
+    expect(order()).toMatchObject({ whatsapp_sent_at: null, whatsapp_error: null })
+  })
+
+  it('sends one message when two runs deliver the same order at the same time', async () => {
+    seedWhatsapp()
+
+    await Promise.all([deliverOrder('gc1'), deliverOrder('gc1')])
+
+    expect(world.whatsapps).toHaveLength(1)
+    expect(order().whatsapp_sent_at).not.toBeNull()
   })
 })
 

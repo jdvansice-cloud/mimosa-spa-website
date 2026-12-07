@@ -35,6 +35,8 @@ export const shopOrder = (over: Record<string, unknown> = {}) => ({
   receipt_sent_at: null,
   whatsapp_sent_at: null,
   whatsapp_error: null,
+  whatsapp_delivered_at: null,
+  whatsapp_failure_notified_at: null,
   design_slug: 'general',
   locale: 'es',
   tilopay_tpt: '6590904',
