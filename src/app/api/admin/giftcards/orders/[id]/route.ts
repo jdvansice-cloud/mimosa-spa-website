@@ -20,8 +20,9 @@ type OrderRow = PickupOrderRow & {
 //                   (lost-redirect case); requires typing the tpt id
 // The desk of the branch these sales are recorded at may do the first two;
 // mark_paid stays with administration (lib/giftcards/onlineSalesAccess.ts).
-// `resend` is also open to any gift card staff, from the card page: it touches
-// the email only. A desk with no access to the online sales, or the shop
+// `resend` is also open to any gift card staff, from the card page: it sends
+// the card's email again, and its WhatsApp when the order asked for one and
+// that delivery is on. A desk with no access to the online sales, or the shop
 // branch's desk on a card recorded at another branch, does not send a gift
 // that is still waiting for its day. No desk resends a refunded purchase.
 export async function POST(
@@ -84,10 +85,23 @@ export async function POST(
 
   try {
     if (action === 'resend') {
+      // The reason of a failed WhatsApp goes too: the engine tries a WhatsApp
+      // once by itself and then leaves the order, and this is how staff have
+      // it tried again.
       await supabase
         .from('gc_orders')
-        .update({ email_sent_at: null, whatsapp_sent_at: null })
+        .update({ email_sent_at: null, whatsapp_sent_at: null, whatsapp_error: null })
         .eq('id', id)
+      // "Delivered" belongs to the message that went before. On its own: the
+      // column comes with migration 20261207_gc_whatsapp_delivery, and where
+      // that has not run this write is refused while the one above still holds.
+      const { error: deliveredError } = await supabase
+        .from('gc_orders')
+        .update({ whatsapp_delivered_at: null })
+        .eq('id', id)
+      if (deliveredError) {
+        console.error('whatsapp_delivered_at not cleared (migration 20261207_gc_whatsapp_delivery applied?):', deliveredError.message)
+      }
       // Self-delivery orders have no recipient email: what gets re-sent is the
       // buyer's copy of this card's receipt, with its view and send links.
       await deliverOrder(id, { forceReceipt: !order.recipient_email })

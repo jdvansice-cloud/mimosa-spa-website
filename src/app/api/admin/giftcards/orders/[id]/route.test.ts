@@ -404,3 +404,53 @@ describe('resending the email of a refunded purchase', () => {
     expect(world.emails.some((mail) => mail.to === 'luis@example.com')).toBe(true)
   })
 })
+
+// "Reenviar" is the one way a WhatsApp that failed is tried again: the engine
+// makes one attempt by itself and then leaves the order, with its reason, for
+// staff.
+describe('"Reenviar" on a card whose WhatsApp did not arrive', () => {
+  const seedFailedWhatsapp = () => {
+    seedShop(
+      finishedOrder({
+        delivery_email: false, recipient_email: null,
+        delivery_whatsapp: true, recipient_phone: '50766123456', whatsapp_error: 'not on WhatsApp',
+      }),
+      [issuedCard()]
+    )
+    world.tables.gc_shop_settings[0].whatsapp_delivery_enabled = true
+    world.watiConfigured = true
+  }
+
+  it('tries the WhatsApp again and forgets the old reason', async () => {
+    seedFailedWhatsapp()
+
+    const answer = await act({ action: 'resend' })
+
+    expect(answer).toEqual({ status: 200, body: { ok: true } })
+    expect(world.whatsapps.map((w) => w.phone)).toEqual(['50766123456'])
+    expect(order().whatsapp_error).toBeNull()
+    expect(order().whatsapp_sent_at).not.toBeNull()
+  })
+
+  it('keeps the new reason when it fails again', async () => {
+    seedFailedWhatsapp()
+    world.watiRefuses = true
+
+    await act({ action: 'resend' })
+
+    expect(order()).toMatchObject({ whatsapp_sent_at: null, whatsapp_error: 'Template not found' })
+  })
+
+  // Where the delivery migration has not run, the write that forgets "delivered"
+  // is refused. That write is on its own, so the email is sent again all the same.
+  it('still sends an email card again when the "delivered" mark cannot be cleared', async () => {
+    seedShop(finishedOrder(), [issuedCard()])
+    world.writesTaken = { gc_orders: [true, false] }
+
+    const answer = await act({ action: 'resend' })
+
+    expect(answer).toEqual({ status: 200, body: { ok: true } })
+    expect(world.emails.some((mail) => mail.to === 'luis@example.com')).toBe(true)
+    expect(order().email_sent_at).not.toBeNull()
+  })
+})

@@ -75,7 +75,8 @@ export const world = {
   watiRefuses: false,
   /** WATI takes the message and says the number is not on WhatsApp (`result: true, validWhatsAppNumber: false`), as it did for a landline on 7 Dec 2026. */
   watiNotOnWhatsapp: false,
-  whatsapps: [] as Array<{ phone: string; template: string; parameters: Array<{ name: string; value: string }> }>,
+  /** `secret`: the sender was asked to keep the values out of the log. */
+  whatsapps: [] as Array<{ phone: string; template: string; parameters: Array<{ name: string; value: string }>; secret: boolean }>,
   /**
    * The next reads of ONE row (`.single()`, `.maybeSingle()`), per table and in
    * order: `false` is a read the database does not answer, `true` one it
@@ -154,6 +155,7 @@ const database: FakeOptions = {
     gc_orders: () => ({
       mindbody_status: 'pending', mindbody_attempts: 0, gift_card_id: null,
       email_sent_at: null, receipt_sent_at: null, whatsapp_sent_at: null,
+      whatsapp_error: null, whatsapp_delivered_at: null, whatsapp_failure_notified_at: null,
       created_at: new Date().toISOString(),
     }),
   },
@@ -247,11 +249,16 @@ export const emailModule = {
 // not set up unless a test says so (world.watiConfigured).
 export const watiModule = {
   isWatiConfigured: () => world.watiConfigured,
-  sendTemplateMessage: async (phone: string, template: string, parameters: Array<{ name: string; value: string }> = []) => {
+  sendTemplateMessage: async (
+    phone: string,
+    template: string,
+    parameters: Array<{ name: string; value: string }> = [],
+    options: { secret?: boolean } = {}
+  ) => {
     if (!world.watiConfigured) return { result: false, error: 'not configured' }
     if (world.watiRefuses) return { result: false, info: 'Template not found' }
     world.calls.push(`whatsapp:${template} to ${phone}`)
-    world.whatsapps.push({ phone, template, parameters })
+    world.whatsapps.push({ phone, template, parameters, secret: options.secret === true })
     if (world.watiNotOnWhatsapp) return { result: true, validWhatsAppNumber: false }
     return { result: true, validWhatsAppNumber: true }
   },

@@ -140,7 +140,7 @@ describe('a paid treatment gift card', () => {
       resetWorld(); seedPurchase(); await run(); askForWhatsapp()
       await deliverOrder(cards()[0].id as string)
 
-      expect(world.whatsapps).toEqual([{ phone: '50766123456', template: 'giftcard_entrega_b', parameters: [
+      expect(world.whatsapps).toEqual([{ phone: '50766123456', template: 'giftcard_entrega_b', secret: true, parameters: [
         { name: 'nombre', value: 'Luis' },
         { name: 'remitente', value: 'Ana Pérez' },
         { name: 'tarjeta', value: world.tables.gift_cards[0].view_token },
