@@ -181,6 +181,81 @@ Cuando se crea una cita en Mindbody, el sistema genera un **AppointmentId** úni
 
 ---
 
+## Plantilla 3: `giftcard_entrega` (entrega de Gift Card por WhatsApp)
+
+Es el mensaje que recibe la persona a quien le regalan una Gift Card comprada
+en la tienda online, cuando quien compra elige "Por WhatsApp". Sirve para todas
+las tarjetas (de monto y de tratamientos): **no dice el monto**; se ve al abrir
+la tarjeta.
+
+Se envían a aprobación **dos plantillas el mismo día**, con las mismas tres
+variables. Meta decide la categoría (no WATI ni nosotros). Se usa la primera si
+Meta la deja como `UTILITY`; si la pasa a `MARKETING`, se usa la segunda. La que
+no se use se borra. El sitio envía con el nombre escrito en
+`src/lib/giftshop/whatsappMessage.ts` (`GIFT_WHATSAPP_TEMPLATE`).
+
+### Configuración (igual para las dos)
+
+| Campo | Valor |
+|-------|-------|
+| **Category** | `UTILITY` |
+| **Language** | `Spanish (es)` |
+| **Botón** | Call to Action → Visit Website → **Dynamic** |
+| **URL del botón** | `https://www.mimosaretreat.com/gift/{{tarjeta}}` |
+
+### 3a. `giftcard_entrega` (preferida: dice claramente qué se envió)
+
+```
+Hola {{nombre}},
+
+{{remitente}} te ha enviado una Gift Card de Mimosa Spa Retreat.
+
+Consulta los detalles de tu Gift Card a continuación.
+```
+
+Texto del botón: `Ver Gift Card`
+
+### 3b. `giftcard_entrega_b` (texto sugerido por WATI)
+
+```
+Hola {{nombre}},
+
+{{remitente}} te ha enviado una notificación de entrega de un regalo de Mimosa Spa Retreat.
+
+Consulta los detalles del regalo a continuación.
+```
+
+Texto del botón: `Ver detalles`
+
+### Variables
+
+| Variable | Descripción | Valor de ejemplo para el formulario |
+|----------|-------------|-------------------------------------|
+| `{{nombre}}` | Nombre de quien recibe | Ana |
+| `{{remitente}}` | Nombre de quien compra | María |
+| `{{tarjeta}}` | Final del enlace de la tarjeta (solo en el botón) | abc123 |
+
+Los nombres los escribe quien compra. El sitio los envía en una sola línea, con
+60 caracteres como máximo, y si alguien escribe una dirección web en lugar de un
+nombre, la envía de forma que WhatsApp no la convierta en enlace. El mensaje
+personal de quien compra **no** va en el WhatsApp; se ve en la tarjeta.
+
+### Sin emoji ni invitación a reservar
+
+El texto es neutro a propósito: un emoji de regalo o una frase como "reserva tu
+cita" hace más probable que Meta lo clasifique como `MARKETING` (cuesta más por
+mensaje, no se entrega a números de Estados Unidos (+1) y Meta puede retenerlo si
+la persona ya recibió muchos mensajes de empresas).
+
+### Antes de encender la entrega
+
+1. La plantilla elegida aparece como **Approved** en WATI.
+2. Correr `supabase/checks/gc_whatsapp_waiting.sql` en el SQL editor de Supabase
+   (solo lee). Lo esperado: ninguna fila.
+3. Encender "Entrega por WhatsApp activa" en `/admin/giftcards/shop`.
+
+---
+
 ## Notas Importantes
 
 ### Aprobación de WhatsApp
