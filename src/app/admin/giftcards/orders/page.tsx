@@ -6,6 +6,7 @@ import { Loader2, RefreshCw, ShoppingBag } from 'lucide-react'
 import { AdminPage } from '@/components/admin/AdminPage'
 import { AdminTable, CardField, StatusPill, type AdminColumn } from '@/components/admin/AdminTable'
 import { mayDoOnlineSalesAction, type OnlineSalesAccess } from '@/lib/giftcards/onlineSalesAccess'
+import { whatsappState } from '@/lib/giftshop/whatsappState'
 
 interface OrderRow {
   id: string
@@ -20,7 +21,12 @@ interface OrderRow {
   tilopay_method: string | null
   mindbody_tender: string | null
   email_sent_at: string | null
+  delivery_whatsapp: boolean | null
   whatsapp_sent_at: string | null
+  whatsapp_error: string | null
+  /** These two are absent where migration 20261207_gc_whatsapp_delivery has not run. */
+  whatsapp_delivered_at?: string | null
+  whatsapp_failure_notified_at?: string | null
   scheduled_send_at: string | null
   gift_card_id: string | null
   created_at: string
@@ -116,8 +122,27 @@ export default function AdminGcOrdersPage() {
 
   const money = (c: number) => `$${(c / 100).toFixed(2)}`
   const statusOf = (o: OrderRow) => STATUS_LABEL[o.status] ?? STATUS_LABEL.pending
-  const delivery = (o: OrderRow) =>
-    `${o.email_sent_at ? '✉️✓' : '✉️—'}${o.whatsapp_sent_at ? ' 💬✓' : ''}${o.scheduled_send_at ? ` 🗓 ${new Date(o.scheduled_send_at).toLocaleDateString('es-PA')}` : ''}`
+  // Email, then the WhatsApp when the card asked for one (waiting, sent,
+  // delivered or not delivered: lib/giftshop/whatsappState.ts), then its day.
+  // A WhatsApp that was not delivered says why, in words, under the marks.
+  const delivery = (o: OrderRow) => {
+    const whatsapp = whatsappState(o)
+    return (
+      <>
+        {o.email_sent_at ? '✉️✓' : '✉️—'}
+        {whatsapp && (
+          <>
+            {' '}
+            <span title={whatsapp.title} className={whatsapp.failed ? 'font-semibold text-red-600' : undefined}>
+              {whatsapp.mark}
+            </span>
+          </>
+        )}
+        {o.scheduled_send_at ? ` 🗓 ${new Date(o.scheduled_send_at).toLocaleDateString('es-PA')}` : ''}
+        {whatsapp?.failed && <span className="mt-0.5 block max-w-[240px] text-[11px] text-red-600">{whatsapp.title}</span>}
+      </>
+    )
+  }
 
   const may = (action: string) => mayDoOnlineSalesAction(access, 'card', action)
 

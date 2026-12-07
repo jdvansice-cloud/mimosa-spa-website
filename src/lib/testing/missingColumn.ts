@@ -31,3 +31,51 @@ export function withoutPickupColumns(client: SupabaseClient, table = 'gc_orders'
     from: (name: string) => (name === table ? failing() : client.from(name)),
   } as unknown as SupabaseClient
 }
+
+/**
+ * A table read before ONE migration ran: a `select()` on `table` that names any
+ * of `columns` answers undefined_column (42703), like PostgREST; every other
+ * query goes to the real double. `asked` collects the column list of each
+ * select on that table, in order.
+ */
+export function withoutColumns(
+  client: SupabaseClient,
+  table: string,
+  columns: string[],
+  asked: string[] = []
+): SupabaseClient {
+  const failing = (answer: unknown): unknown =>
+    new Proxy(
+      {},
+      {
+        get: (_t, prop) => {
+          if (prop === 'then') return (resolve: (v: unknown) => unknown, reject?: (e: unknown) => unknown) =>
+            Promise.resolve(answer).then(resolve, reject)
+          if (prop === 'single' || prop === 'maybeSingle') return async () => answer
+          return () => failing(answer)
+        },
+      },
+    )
+  return {
+    ...client,
+    from: (name: string) => {
+      const real = client.from(name) as unknown as Record<string, (...args: unknown[]) => unknown>
+      if (name !== table) return real
+      return {
+        ...real,
+        select: (list?: string, opts?: unknown) => {
+          asked.push(list ?? '*')
+          const named = (list ?? '').split(',').map((c) => c.trim())
+          const missing = columns.find((c) => named.includes(c))
+          if (missing) {
+            return failing({
+              data: null,
+              error: { code: '42703', message: `column ${table}.${missing} does not exist`, details: null, hint: null },
+            })
+          }
+          return real.select(list, opts)
+        },
+      }
+    },
+  } as unknown as SupabaseClient
+}
