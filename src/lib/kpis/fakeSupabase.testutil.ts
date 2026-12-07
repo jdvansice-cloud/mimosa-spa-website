@@ -3,8 +3,10 @@
 // (dotted columns such as "sale.sale_date" read the embedded row), so a reader
 // that forgets a filter gets the wrong rows, as it would for real. A read gets
 // back only the columns it selected, so a reader that forgets a column gets a
-// row without it, as it would for real. A filter the stand-in cannot apply
-// throws: silently ignoring it would let a broken reader pass.
+// row without it, as it would for real. Rows come back in the order the read
+// asked for, so a reader that shows them as they come shows the database's
+// order, not the order the test data was typed in. A filter the stand-in
+// cannot apply throws: silently ignoring it would let a broken reader pass.
 //
 // Not the same helper as src/lib/testing/fakeSupabase.ts (the order code's):
 // that one has no embedded rows and no missing-view answer.
@@ -72,6 +74,14 @@ const like = (pattern: string) => {
   return (value: unknown) => typeof value === 'string' && re.test(value)
 }
 
+/** Postgres order for the values the test data holds; a missing value goes last. */
+const compare = (a: unknown, b: unknown): number => {
+  if (a === b) return 0
+  if (a == null) return 1
+  if (b == null) return -1
+  return (a as never) < (b as never) ? -1 : 1
+}
+
 /** PostgREST's list form, ("a","b"), as values. */
 const listOf = (text: string) =>
   text.replace(/^\(|\)$/g, '').split(',').map(v => v.trim().replace(/^"|"$/g, ''))
@@ -86,6 +96,7 @@ export function fakeSupabase(tables: Record<string, FakeTable>) {
     reads.push(name)
     const table = tables[name]
     const filters: Array<(r: Row) => boolean> = []
+    const orders: Array<{ column: string; ascending: boolean }> = []
     let window: [number, number] | null = null
     let single = false
     let columns = '*'
@@ -94,6 +105,14 @@ export function fakeSupabase(tables: Record<string, FakeTable>) {
       if (table === undefined) return { data: null, error: MISSING_RELATION(name) }
       if (!Array.isArray(table)) return { data: null, error: table.error }
       let rows = table.filter(r => filters.every(f => f(r)))
+      // Array.sort is stable: rows that tie keep the order of the test data.
+      if (orders.length) rows = [...rows].sort((a, b) => {
+        for (const o of orders) {
+          const c = compare(valueAt(a, o.column), valueAt(b, o.column))
+          if (c !== 0) return o.ascending ? c : -c
+        }
+        return 0
+      })
       if (window) rows = rows.slice(window[0], window[1] + 1)
       rows = rows.map(r => project(r, columns))
       return single ? { data: rows[0] ?? null, error: null } : { data: rows, error: null }
@@ -142,8 +161,13 @@ export function fakeSupabase(tables: Record<string, FakeTable>) {
         single = true
         return builder
       },
-      // The test data is small and already in order.
-      order: same,
+      order: (column: string, options: { ascending?: boolean } = {}) => {
+        const other = Object.keys(options).find(k => k !== 'ascending')
+        if (other) throw new Error(`fakeSupabase (KPI tests) cannot apply .order(…, { ${other} }): teach it before relying on it`)
+        orders.push({ column, ascending: options.ascending !== false })
+        return builder
+      },
+      // The test data is small.
       limit: same,
       then: (resolve: (v: unknown) => unknown, reject: (e: unknown) => unknown) =>
         Promise.resolve(run()).then(resolve, reject),

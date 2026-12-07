@@ -1,6 +1,7 @@
 import { getScheduleItems, getStaff } from '@/lib/booking/mindbody'
 import { addDays, panamaToday } from './sync'
 import { saleShares, type StoredPayment } from './payments'
+import { saleSpaClock } from './saleTime'
 import {
   fetchAll,
   fetchDaily,
@@ -44,7 +45,7 @@ export interface SalesReport {
 
 export interface ReportTransaction {
   saleId: number
-  time: string // HH:MM local
+  time: string // HH:MM on the spa's clock
   clientId: string | null
   clientName: string | null
   locationId: number
@@ -526,6 +527,7 @@ export async function getAgendaDay(date: string, location: KpiLocation): Promise
 
 interface SaleRow {
   id: number
+  /** The spa's date + the UTC time of day: read the time with saleSpaClock. */
   sale_datetime: string
   location_id: number
   client_id: string | null
@@ -569,6 +571,9 @@ export async function getDayTransactions(date: string, location: KpiLocation, gc
   })
   if (gcMode) salesRows = salesRows.filter(s => (Number(s.gc_paid) || 0) > 0)
   if (salesRows.length === 0) return []
+  // The database orders by the stored time, which puts a sale made after 19:00
+  // first (saleTime.ts says why): put the list in the order of the spa's day.
+  salesRows.sort((a, b) => saleSpaClock(a.sale_datetime).localeCompare(saleSpaClock(b.sale_datetime)) || a.id - b.id)
   // Same rule as the day's row above this list: money paid online counts only
   // once the view that feeds that row exists.
   const includeOnline = onlineScope && (await fetchOnlineDaily(supabase, date, date)) !== null
@@ -625,7 +630,7 @@ export async function getDayTransactions(date: string, location: KpiLocation, gc
     const net = itemNet * factor
     return {
       saleId: s.id,
-      time: s.sale_datetime.slice(11, 16),
+      time: saleSpaClock(s.sale_datetime).slice(0, 5),
       clientId: s.client_id,
       clientName: s.client_id ? nameById.get(s.client_id) ?? null : null,
       locationId: s.location_id,

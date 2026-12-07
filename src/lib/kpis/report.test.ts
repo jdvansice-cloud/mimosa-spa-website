@@ -81,6 +81,13 @@ describe('getDayTransactions', () => {
     expect(list.reduce((s, t) => s + t.net, 0)).toBeCloseTo(324.53)
   })
 
+  it("shows each sale at the time on the spa's clock, in the order of the spa's day", async () => {
+    withDb(onlineFixture())
+    const list = await getDayTransactions(DAY, 'all')
+    // the database gives the two evening sales first: it stores them as 00:11 and 03:16
+    expect(list.map(t => [t.saleId, t.time])).toEqual([[1, '10:00'], [2, '11:00'], [3, '12:00'], [4, '19:11'], [5, '22:16']])
+  })
+
   it('under a spa it shows $0, as before', async () => {
     withDb(onlineFixture())
     expect(nets(await getDayTransactions(DAY, 2))).toEqual([[2, 60], [4, 0], [5, 0]])
