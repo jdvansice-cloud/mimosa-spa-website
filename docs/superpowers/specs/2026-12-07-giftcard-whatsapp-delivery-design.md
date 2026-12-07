@@ -16,6 +16,8 @@ A buyer in the online shop can have the spa send the gift card to the recipient'
 
 **One message with no amount, for every kind of card**, treatment cards included (dialog, 2026-12-07). The recipient sees the amount or the treatments when they open the card.
 
+**Neutral wording** (2026-12-07): the owner brought a text WATI suggested so that Meta does not file the template as Marketing: no emoji, no invitation to book.
+
 ## Approaches considered
 
 - **One message, no amount (chosen).** One template for Meta to approve; a small code change.
@@ -24,17 +26,31 @@ A buyer in the online shop can have the spa send the gift card to the recipient'
 
 ## The message
 
-Template `giftcard_entrega`, Spanish (es), submitted as Utility. Meta may file it as Marketing; it works either way, see Limits.
+Two templates are submitted on the same day, Spanish (es), category Utility, with the same three variables, so the code works with either. Meta decides the category, not WATI and not us. The first is used if Meta files it as Utility; otherwise the second; the one not used is deleted.
+
+**`giftcard_entrega`** (preferred: it says plainly what was sent)
 
 ```
-Hola {{nombre}} 🎁
+Hola {{nombre}},
 
-{{remitente}} te envió una Gift Card de Mimosa Spa Retreat.
+{{remitente}} te ha enviado una Gift Card de Mimosa Spa Retreat.
 
-Ábrela para ver tu regalo y cómo reservar tu cita.
+Consulta los detalles de tu Gift Card a continuación.
 ```
 
-Button "Visit website", dynamic, text `Ver mi regalo`, URL `https://www.mimosaretreat.com/gift/{{tarjeta}}`.
+Button "Visit website", dynamic, text `Ver Gift Card`, URL `https://www.mimosaretreat.com/gift/{{tarjeta}}`.
+
+**`giftcard_entrega_b`** (WATI's text as given)
+
+```
+Hola {{nombre}},
+
+{{remitente}} te ha enviado una notificación de entrega de un regalo de Mimosa Spa Retreat.
+
+Consulta los detalles del regalo a continuación.
+```
+
+Button "Visit website", dynamic, text `Ver detalles`, same URL.
 
 Sample values for the form: `nombre` Ana, `remitente` María, `tarjeta` abc123.
 
@@ -42,23 +58,23 @@ The buyer's personal note is not in the message (free text from a buyer does not
 
 ## What changes in the code
 
-1. **Every card can go by WhatsApp.** The treatment-card refusal goes away in the picker (`deliveryOptions`), in the treatment card builder of the bag (`buildTreatmentCardLine`, which then follows the same "WhatsApp is on" rule as the other cards) and in the send (`deliverOrder`).
-2. **The send matches the template:** parameters `nombre`, `remitente`, `tarjeta`; no amount. Names are made safe for a WhatsApp variable (one line, no runs of spaces, at most 60 characters; an empty sender reads "Alguien especial").
+1. **Every card can go by WhatsApp.** The treatment-card refusal goes away in the picker (`deliveryOptions` and the shop's fall-back to email), in what the bag sends to checkout (`bagGiftCardsToCheckout` left the phone out), in the treatment card builder of the bag (`buildTreatmentCardLine`, which then follows the same "WhatsApp is on" rule as the other cards) and in the send (`deliverOrder`).
+2. **The send matches the template:** parameters `nombre`, `remitente`, `tarjeta`; no amount. The template's name is one constant, so the choice between the two is one line once Meta answers. Names are made safe for a WhatsApp variable: one line, no runs of spaces, at most 60 characters, and a web address typed as a name is written so WhatsApp does not turn it into a link (the message comes from the spa's number). An empty sender reads "Alguien especial"; a card with no recipient name is not sent and the order keeps the reason.
 3. **A delivery that fails is not silent.** WATI accepting a message is not the message arriving (number not on WhatsApp, Meta's limits). When WATI reports the failure, the order shows it in the admin list and the buyer gets an email saying the WhatsApp did not arrive, with the card link and the "Enviar por WhatsApp" button to forward it themselves. How the failure is learned (WATI's "template message failed" notice, or asking WATI for the message's status from the existing cron) is settled with two real test sends once the template is approved: WATI's failure notice carries only message ids, so it depends on what the send answers.
 4. **Before the switch is turned on:** a read-only check lists orders that asked for WhatsApp and were never sent. The cron sends those as soon as the switch is on, so the owner sees them first.
-5. Docs: the template in `docs/WATI_PLANTILLAS.md`, the setup step in `docs/GIFT_SHOP_SETUP.md`, the delivery rows in `docs/HANDOFF.md` / `HANDOFF_ES.md`.
+5. Docs: the template in `docs/WATI_PLANTILLAS.md`, the setup step in `docs/GIFT_SHOP_SETUP.md`.
 
 ## Order of work
 
-1. Owner approves this design and creates the template in WATI (values above). Meta's review takes from minutes to a day or more.
+1. Owner creates both templates in WATI (values above). Meta's review takes from minutes to a day or more.
 2. Meanwhile: code changes 1, 2, 4 and 5, with tests, a review, landed on feat. Nothing changes for customers while the switch is off.
-3. Template approved: read it back from WATI (names of its variables and the button's link) and compare with what the code sends. Then, on the owner's word, two real test sends: one to his own WhatsApp (the link opens a card), one to a number with no WhatsApp (to see how WATI reports a failure).
+3. Templates answered: read them back from WATI (category, status, names of the variables, the button's link), choose the one to use and compare with what the code sends. Then, on the owner's word, two real test sends: one to his own WhatsApp (the link opens a card), one to a number with no WhatsApp (to see how WATI reports a failure).
 4. Change 3 built on what those sends showed; review; deploy on the owner's word.
 5. Owner runs the read-only check, turns the switch on in `/admin/giftcards/shop`, and buys one card with WhatsApp delivery to see it end to end.
 
 ## Limits (known, accepted for now)
 
-- If Meta files the message as Marketing: it costs more per message, Meta does not deliver marketing messages to United States numbers (+1), and it may hold back a message from a person who already got many business messages. Change 3 is what covers these cases: the buyer is told and can forward the card.
+- If Meta files both messages as Marketing: it costs more per message, Meta does not deliver marketing messages to United States numbers (+1), and it may hold back a message from a person who already got many business messages. Change 3 is what covers these cases: the buyer is told and can forward the card.
 - The message is Spanish only.
 - The message comes from the spa's main WhatsApp number to someone who may never have written to the spa. Volume is a few a day.
 
