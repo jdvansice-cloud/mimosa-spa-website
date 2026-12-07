@@ -19,90 +19,16 @@
 //  · Barcode modules are exact printer-dot multiples; `scaleContent:
 //    false` + `density: 203` + nearest-neighbor keep them that way. Any
 //    scaling anywhere is the #1 cause of unscannable barcodes.
-import {
-  LabelCard,
-  LabelPrinterProfile,
-  PRINTER_PROFILES,
-  D520_PROFILE,
-} from '@/components/admin/giftcards/labels/types'
+import { LabelCard, LabelPrinterProfile } from '@/components/admin/giftcards/labels/types'
 import { renderLabelCanvas } from '@/components/admin/giftcards/labels/renderLabelCanvas'
 import { renderTestCanvas } from '@/components/admin/giftcards/labels/renderTestLabel'
 import { Qz, QzError, connect, getQz } from '@/lib/qz/client'
+import { resolvePrinter, savePrinter } from '@/lib/qz/labelPrinter'
 
 export { QzError, listPrinters } from '@/lib/qz/client'
+export { getSavedPrinter, savePrinter } from '@/lib/qz/labelPrinter'
 
 const DPI = 203
-
-// v2: bumped when the D520 replaced the Star as primary so a stale saved
-// Star choice doesn't shadow the new resolution order.
-const PRINTER_STORAGE_KEY = 'giftcard-qz-printer-v2'
-
-// ---------------------------------------------------------------------------
-// Printer resolution
-// ---------------------------------------------------------------------------
-
-export function getSavedPrinter(): string | null {
-  try {
-    return localStorage.getItem(PRINTER_STORAGE_KEY)
-  } catch {
-    return null
-  }
-}
-
-export function savePrinter(name: string): void {
-  try {
-    localStorage.setItem(PRINTER_STORAGE_KEY, name)
-  } catch {
-    // localStorage unavailable — the printer just won't be remembered
-  }
-}
-
-/** Geometry profile for a printer name (D520 assumed for unknown names). */
-function profileFor(name: string): LabelPrinterProfile {
-  return (
-    PRINTER_PROFILES.find((p) => name.toUpperCase().includes(p.hint.toUpperCase())) ??
-    D520_PROFILE
-  )
-}
-
-/** Saved choice first, then profile hints, then OS default, else picker. */
-async function resolvePrinter(qz: Qz): Promise<{ name: string; profile: LabelPrinterProfile }> {
-  const saved = getSavedPrinter()
-  if (saved) {
-    try {
-      const name = (await qz.printers.find(saved)) as string
-      return { name, profile: profileFor(name) }
-    } catch {
-      // saved printer gone — fall through to search
-    }
-  }
-  for (const profile of PRINTER_PROFILES) {
-    try {
-      const name = (await qz.printers.find(profile.hint)) as string
-      return { name, profile }
-    } catch {
-      // not connected — try the next known printer
-    }
-  }
-  try {
-    const def = (await qz.printers.getDefault()) as string
-    if (def) return { name: def, profile: profileFor(def) }
-  } catch {
-    // no OS default either
-  }
-  let all: string[] = []
-  try {
-    const found = await qz.printers.find()
-    all = Array.isArray(found) ? found : [found]
-  } catch {
-    // even enumeration failed — report with an empty list
-  }
-  throw new QzError(
-    'printer',
-    'No se encontró la impresora de etiquetas (D520 / TSP143). Selecciona la impresora.',
-    all
-  )
-}
 
 // ---------------------------------------------------------------------------
 // Job submission
