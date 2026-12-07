@@ -7,7 +7,7 @@ vi.mock('@supabase/supabase-js', () => ({ createClient: () => db }))
 
 import { aggregateSales, buildLocationSplit, fetchOnlineDaily, getKpis, type ItemRow, type Supabase } from './queries'
 
-const use = (tables: Record<string, FakeTable>) => {
+const withDb = (tables: Record<string, FakeTable>) => {
   db = fakeSupabase(tables)
   return db
 }
@@ -69,7 +69,7 @@ describe('buildLocationSplit', () => {
 })
 
 describe('fetchOnlineDaily', () => {
-  const asClient = (tables: Record<string, FakeTable>) => use(tables) as unknown as Supabase
+  const asClient = (tables: Record<string, FakeTable>) => withDb(tables) as unknown as Supabase
 
   it('gives the rows of the dates asked for', async () => {
     const rows = await fetchOnlineDaily(asClient(onlineFixture()), '2026-12-01', DAY)
@@ -90,7 +90,7 @@ describe('fetchOnlineDaily', () => {
 
 describe('getKpis', () => {
   it('"Todas" counts the money paid online: total, mix, last year, the months and an Online line', async () => {
-    use(onlineFixture())
+    withDb(onlineFixture())
     const k = await getKpis('mtd', 'all')
 
     expect(k.asOf).toBe(DAY)
@@ -110,13 +110,13 @@ describe('getKpis', () => {
   })
 
   it('no spa gets the online money in its budget progress', async () => {
-    use(onlineFixture())
+    withDb(onlineFixture())
     const k = await getKpis('ytd', 'all')
     expect(k.budget?.perLocation?.map(p => [p.locationId, p.netYtd])).toEqual([[1, 130], [2, 60]])
   })
 
   it('the hourly chart of a day counts it too', async () => {
-    use(onlineFixture())
+    withDb(onlineFixture())
     const k = await getKpis('today', 'all')
     expect(k.sales.series.unit).toBe('hour')
     expect(k.sales.series.current[k.sales.series.labels.indexOf('15:00')]).toBe(134.53)
@@ -124,7 +124,7 @@ describe('getKpis', () => {
   })
 
   it('San Francisco, where Mindbody files the online sales, shows none of it', async () => {
-    const fake = use(onlineFixture())
+    const fake = withDb(onlineFixture())
     const k = await getKpis('mtd', 2)
 
     expect(k.sales.net).toBe(60)
@@ -136,14 +136,14 @@ describe('getKpis', () => {
   })
 
   it('Costa del Este is as before', async () => {
-    use(onlineFixture())
+    withDb(onlineFixture())
     const k = await getKpis('mtd', 1)
     expect(k.sales.net).toBe(130)
     expect(k.sales.lyNet).toBe(80)
   })
 
   it('until the view exists, "Todas" is the sum of the spas, with no error', async () => {
-    use(onlineFixture({ onlineView: false }))
+    withDb(onlineFixture({ onlineView: false }))
     const k = await getKpis('mtd', 'all')
 
     expect(k.sales.net).toBe(190)
@@ -157,7 +157,7 @@ describe('getKpis', () => {
   })
 
   it('the gift card usage view does not read the online money', async () => {
-    const fake = use(onlineFixture())
+    const fake = withDb(onlineFixture())
     const k = await getKpis('mtd', 'all', true)
     expect(k.sales.net).toBe(0)
     expect(fake.reads).not.toContain('kpi_daily_sales_online')
