@@ -2,6 +2,17 @@
 
 Owner request, 2026-12-07: "lets move forward with the wati integration so we can have whatsapp as a delivery method for the gift cards".
 
+## Where it stands (2026-12-07, end of day)
+
+What follows this section is the design as approved in the morning. This is what came of it:
+
+- **One template, not two.** The owner created the clearer text under the name `giftcard_entrega_b`; Meta approved it as Utility, Spanish. The first one (`giftcard_entrega`, WATI's neutral text) was deleted in WATI. The code sends `giftcard_entrega_b`. Read back from WATI: values `nombre`, `remitente`, `tarjeta`; button `Ver Gift Card` to `https://www.mimosaretreat.com/gift/{{tarjeta}}`.
+- **Two real test sends, on the owner's word.** To his WhatsApp: arrived, the button opens the card. To a landline: WATI accepted the send, answered that the number is not on WhatsApp, and later held the message as failed.
+- **How a failure is learned (change 3):** from the send's own answer (a refusal, or "not a WhatsApp number"), and afterwards by asking WATI for the number's recent messages from the existing cron (every run in the first hour, then hourly, for two days). No webhook. Only an explicit failure from WATI counts; "not found" or no answer changes nothing.
+- **Added on the way:** a number that cannot get a message (landline, 6000-0000, too few digits) is refused at checkout, before the charge. The admin list shows waiting, sent, delivered or not delivered. Staff's existing "Reenviar" tries the WhatsApp again. Two new columns on `gc_orders` (`supabase/migrations/20261207_gc_whatsapp_delivery.sql`).
+- **Plans:** `docs/superpowers/plans/2026-12-07-giftcard-whatsapp-delivery.md` (changes 1, 2, 4, 5) and `docs/superpowers/plans/2026-12-07-giftcard-whatsapp-failed-delivery.md` (change 3).
+- **Before the switch:** the code deployed, the migration run, the read-only check run, then the switch, then one real purchase. The steps are in `docs/WATI_PLANTILLAS.md`, Plantilla 3.
+
 ## What it is for
 
 A buyer in the online shop can have the spa send the gift card to the recipient's WhatsApp, on the day they choose, instead of by email. Today the buyer can only forward it by hand with the "Enviar por WhatsApp" button in their receipt.
@@ -82,7 +93,7 @@ The buyer's personal note is not in the message (free text from a buyer does not
 
 - An English template.
 - Sending the card by WhatsApp and by email together (the buyer picks one).
-- A resend button for staff (the buyer's forward button covers it).
+- A new resend button for staff. (As built, the "Reenviar" that the admin list already had tries the WhatsApp again; the buyer's forward button covers the rest.)
 
 ## Left to the builder
 

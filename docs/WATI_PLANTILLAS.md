@@ -181,29 +181,32 @@ Cuando se crea una cita en Mindbody, el sistema genera un **AppointmentId** úni
 
 ---
 
-## Plantilla 3: `giftcard_entrega` (entrega de Gift Card por WhatsApp)
+## Plantilla 3: `giftcard_entrega_b` (entrega de Gift Card por WhatsApp)
 
 Es el mensaje que recibe la persona a quien le regalan una Gift Card comprada
 en la tienda online, cuando quien compra elige "Por WhatsApp". Sirve para todas
 las tarjetas (de monto y de tratamientos): **no dice el monto**; se ve al abrir
 la tarjeta.
 
-Se envían a aprobación **dos plantillas el mismo día**, con las mismas tres
-variables. Meta decide la categoría (no WATI ni nosotros). Se usa la primera si
-Meta la deja como `UTILITY`; si la pasa a `MARKETING`, se usa la segunda. La que
-no se use se borra. El sitio envía con el nombre escrito en
-`src/lib/giftshop/whatsappMessage.ts` (`GIFT_WHATSAPP_TEMPLATE`).
+**Estado (7 dic 2026):** creada en WATI y aprobada por Meta como `UTILITY`, en
+español. Se leyó de vuelta desde WATI y coincide con lo que envía el sitio. Es
+la única plantilla de Gift Cards: la primera (`giftcard_entrega`, con el texto
+neutro que sugirió WATI) se borró en WATI. El sitio envía con el nombre escrito
+en `src/lib/giftshop/whatsappMessage.ts` (`GIFT_WHATSAPP_TEMPLATE`); si algún
+día se crea otra plantilla, el nombre se cambia ahí.
 
-### Configuración (igual para las dos)
+### Configuración
 
 | Campo | Valor |
 |-------|-------|
+| **Template Name** | `giftcard_entrega_b` |
 | **Category** | `UTILITY` |
 | **Language** | `Spanish (es)` |
 | **Botón** | Call to Action → Visit Website → **Dynamic** |
+| **Texto del botón** | `Ver Gift Card` |
 | **URL del botón** | `https://www.mimosaretreat.com/gift/{{tarjeta}}` |
 
-### 3a. `giftcard_entrega` (preferida: dice claramente qué se envió)
+### Mensaje
 
 ```
 Hola {{nombre}},
@@ -212,20 +215,6 @@ Hola {{nombre}},
 
 Consulta los detalles de tu Gift Card a continuación.
 ```
-
-Texto del botón: `Ver Gift Card`
-
-### 3b. `giftcard_entrega_b` (texto sugerido por WATI)
-
-```
-Hola {{nombre}},
-
-{{remitente}} te ha enviado una notificación de entrega de un regalo de Mimosa Spa Retreat.
-
-Consulta los detalles del regalo a continuación.
-```
-
-Texto del botón: `Ver detalles`
 
 ### Variables
 
@@ -236,9 +225,11 @@ Texto del botón: `Ver detalles`
 | `{{tarjeta}}` | Final del enlace de la tarjeta (solo en el botón) | abc123 |
 
 Los nombres los escribe quien compra. El sitio los envía en una sola línea, con
-60 caracteres como máximo, y si alguien escribe una dirección web en lugar de un
-nombre, la envía de forma que WhatsApp no la convierta en enlace. El mensaje
-personal de quien compra **no** va en el WhatsApp; se ve en la tarjeta.
+60 caracteres como máximo. Si alguien escribe una dirección web o un número de
+teléfono en lugar de un nombre, el sitio lo envía de forma que WhatsApp no lo
+convierta en enlace, y quita los signos que WhatsApp usa para negrita o cursiva.
+El mensaje personal de quien compra **no** va en el WhatsApp; se ve en la
+tarjeta.
 
 ### Sin emoji ni invitación a reservar
 
@@ -247,12 +238,48 @@ cita" hace más probable que Meta lo clasifique como `MARKETING` (cuesta más po
 mensaje, no se entrega a números de Estados Unidos (+1) y Meta puede retenerlo si
 la persona ya recibió muchos mensajes de empresas).
 
+### Pruebas hechas (7 dic 2026)
+
+Dos envíos reales, pedidos por el dueño:
+
+- A un WhatsApp real: llegó, y el botón abre la Gift Card.
+- A un teléfono fijo (sin WhatsApp): WATI aceptó el envío, pero respondió que el
+  número no tiene WhatsApp, y después dejó el mensaje como `FAILED`.
+
+Por eso el sitio cuenta un mensaje como enviado solo cuando WATI responde que el
+número tiene WhatsApp, y después le pregunta a WATI si llegó.
+
+### Qué pasa cuando el mensaje no llega
+
+- Un número que no puede recibir mensajes (un fijo, `6000-0000`, pocos dígitos)
+  se rechaza en el checkout, antes de cobrar.
+- Después del envío, el sitio le pregunta a WATI por cada mensaje: cada 10
+  minutos durante la primera hora y luego una vez por hora, hasta 48 horas.
+- Si WATI rechaza el envío, responde que el número no tiene WhatsApp, o reporta
+  que el mensaje no se entregó:
+  - el pedido aparece en `/admin/giftcards/orders` con `💬✗` en rojo y el motivo;
+  - quien compró recibe **un solo correo** ("No pudimos entregar tu Gift Card
+    por WhatsApp") con el enlace de la tarjeta y el botón "Enviar por WhatsApp"
+    para reenviarla por su cuenta;
+  - el sitio no lo reintenta solo. "Reenviar", en esa lista, lo intenta otra vez
+    (y no manda un segundo correo de aviso).
+- Marcas de la columna "Entrega": `💬—` pendiente de enviar, `💬✓` enviado,
+  `💬✓✓` entregado, `💬✗` no entregado.
+- Si WATI no responde o no encuentra el mensaje, no cambia nada: el pedido queda
+  como "enviado".
+
 ### Antes de encender la entrega
 
-1. La plantilla elegida aparece como **Approved** en WATI.
-2. Correr `supabase/checks/gc_whatsapp_waiting.sql` en el SQL editor de Supabase
-   (solo lee). Lo esperado: ninguna fila.
-3. Encender "Entrega por WhatsApp activa" en `/admin/giftcards/shop`.
+1. El código de esta entrega está publicado en el sitio (rama `main`).
+2. Correr `supabase/migrations/20261207_gc_whatsapp_delivery.sql` en el SQL
+   editor de Supabase. Solo agrega dos columnas a `gc_orders`.
+3. Correr `supabase/checks/gc_whatsapp_waiting.sql` (solo lee). Lo esperado:
+   ninguna fila. Si responde `column ... does not exist`, falta el paso 2.
+4. Encender "Entrega por WhatsApp activa" en `/admin/giftcards/shop`.
+5. Comprar una tarjeta real con entrega por WhatsApp y verla llegar. En la lista
+   de pedidos debe pasar de `💬✓` a `💬✓✓` en unos minutos.
+
+Con el interruptor apagado, el sitio funciona igual con o sin la migración.
 
 ---
 
