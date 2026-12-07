@@ -162,4 +162,27 @@ describe('getKpis', () => {
     expect(k.sales.net).toBe(0)
     expect(fake.reads).not.toContain('kpi_daily_sales_online')
   })
+
+  describe('the payment details of each sale', () => {
+    const itemSelects = (fake: ReturnType<typeof fakeSupabase>) =>
+      fake.selects.filter(s => s.table === 'mb_sale_items').map(s => s.columns)
+
+    it('are asked for under "Todas", where the online part is counted', async () => {
+      const fake = withDb(onlineFixture())
+      await getKpis('today', 'all')
+      const asked = itemSelects(fake)
+      expect(asked.length).toBeGreaterThan(0)
+      for (const columns of asked) expect(columns).toContain('payments')
+    })
+
+    it('are not asked for under a spa or in the gift card usage view: those run the query they always ran', async () => {
+      for (const [location, gcMode] of [[1, false], [2, false], ['all', true]] as const) {
+        const fake = withDb(onlineFixture())
+        await getKpis('today', location, gcMode)
+        const asked = itemSelects(fake)
+        expect(asked.length).toBeGreaterThan(0)
+        for (const columns of asked) expect(columns, `${location} ${gcMode}`).not.toContain('payments')
+      }
+    })
+  })
 })

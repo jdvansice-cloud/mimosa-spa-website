@@ -96,4 +96,18 @@ describe('getDayTransactions', () => {
     expect(await getDayTransactions(DAY, 'all', true)).toEqual([])
     expect(fake.reads).not.toContain('kpi_daily_sales_online')
   })
+
+  it('asks for the payment details only under "Todas": a spa and the gift card usage list run the query they always ran', async () => {
+    const saleSelect = async (location: 'all' | 1 | 2, gcMode = false) => {
+      const fake = withDb(onlineFixture())
+      await getDayTransactions(DAY, location, gcMode)
+      return fake.selects.filter(s => s.table === 'mb_sales').map(s => s.columns.split(','))
+    }
+    const before = 'id,sale_datetime,location_id,client_id,payment_types,gc_paid,comp_paid,total_paid'.split(',')
+
+    expect(await saleSelect('all')).toEqual([[...before, 'payments']])
+    expect(await saleSelect(1)).toEqual([before])
+    expect(await saleSelect(2)).toEqual([before])
+    expect(await saleSelect('all', true)).toEqual([before])
+  })
 })
