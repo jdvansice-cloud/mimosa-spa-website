@@ -64,18 +64,28 @@ export function getQz(): Promise<Qz> {
 // setting reconnects instead of quietly printing through the old one.
 let connectedHost: string | null = null
 
+// Whether that socket is encrypted (wss). Always true on this computer over
+// https; for another computer it depends on the certificate set-up below.
+let connectedSecure = false
+
 // A computer that is off, asleep or behind a firewall can leave each port
 // attempt hanging; give up with a clear message instead of a long spinner.
-const REMOTE_CONNECT_TIMEOUT_MS = 10_000
+// The encrypted attempt gets a short share: on a local network it either
+// completes or is refused almost at once.
+const REMOTE_SECURE_TIMEOUT_MS = 3_000
+const REMOTE_PLAIN_TIMEOUT_MS = 7_000
 
 /**
  * Close whatever socket exists without ever waiting on it for long:
  * qz-tray.js never settles disconnect() for a socket that is still connecting.
  */
 function closeQuietly(qz: Qz): Promise<void> {
+  // The wait also lets a cancelled attempt's close event land before a new
+  // connect() starts: qz-tray.js keeps one global socket, and a late event
+  // from the old attempt would otherwise resume its port cycling over it.
   return Promise.race([
     qz.websocket.disconnect().catch(() => undefined),
-    new Promise<void>((resolve) => setTimeout(resolve, 2000)),
+    new Promise<void>((resolve) => setTimeout(resolve, 1000)),
   ])
 }
 
@@ -90,6 +100,7 @@ export async function connect(qz: Qz): Promise<void> {
     try {
       await qz.websocket.connect({ retries: 3, delay: 1 })
       connectedHost = ''
+      connectedSecure = typeof location !== 'undefined' && location.protocol === 'https:'
     } catch {
       throw new QzError(
         'connect',
@@ -99,30 +110,51 @@ export async function connect(qz: Qz): Promise<void> {
     return
   }
 
-  // QZ Tray on another computer (see printHost.ts). `usingSecure: false` is
-  // what QZ documents for an https page since Chrome 147: a plain ws:// socket
-  // to a private address is allowed once the user grants the "local network"
-  // permission, with no certificate to install on this computer.
-  let timer: ReturnType<typeof setTimeout> | undefined
-  try {
-    await Promise.race([
-      qz.websocket.connect({ host, usingSecure: false }),
-      new Promise<never>((_, reject) => {
-        timer = setTimeout(() => reject(new Error('timeout')), REMOTE_CONNECT_TIMEOUT_MS)
-      }),
-    ])
-    connectedHost = host
-  } catch {
-    // Stop qz-tray.js from cycling through the remaining ports in the
-    // background; no need to hold the error back while it winds down.
-    void closeQuietly(qz)
-    throw new QzError(
-      'connect',
-      `No se pudo conectar con la computadora de la impresora (${host}). Revisa que esté encendida, con QZ Tray abierto y en la misma red; y que Chrome tenga permiso para este sitio de conectarse a dispositivos de la red local (icono a la izquierda de la dirección).`
-    )
-  } finally {
-    clearTimeout(timer)
+  // QZ Tray on another computer (see printHost.ts).
+  //
+  // Encrypted first: wss:// works once that computer's QZ certificate has
+  // been regenerated for its address and its root CA installed here (setup
+  // guide, section 7). Without that set-up the attempt is refused at once
+  // and we fall back to plain ws://, which is what QZ documents for an https
+  // page since Chrome 147 (allowed to a private address once the user grants
+  // the "local network" permission, nothing to install).
+  //
+  // Plain ws:// means the label, with the card's serial, crosses the spa's
+  // network unencrypted: anyone able to capture traffic there could read it.
+  // The screen says which of the two is in use.
+  const attempt = async (usingSecure: boolean, ms: number) => {
+    let timer: ReturnType<typeof setTimeout> | undefined
+    try {
+      await Promise.race([
+        qz.websocket.connect({ host, usingSecure }),
+        new Promise<never>((_, reject) => {
+          timer = setTimeout(() => reject(new Error('timeout')), ms)
+        }),
+      ])
+    } catch (e) {
+      // Stop qz-tray.js from cycling through the remaining ports.
+      await closeQuietly(qz)
+      throw e
+    } finally {
+      clearTimeout(timer)
+    }
   }
+
+  try {
+    await attempt(true, REMOTE_SECURE_TIMEOUT_MS)
+    connectedSecure = true
+  } catch {
+    try {
+      await attempt(false, REMOTE_PLAIN_TIMEOUT_MS)
+      connectedSecure = false
+    } catch {
+      throw new QzError(
+        'connect',
+        `No se pudo conectar con la computadora de la impresora (${host}). Revisa que esté encendida, con QZ Tray abierto y en la misma red; y que Chrome tenga permiso para este sitio de conectarse a dispositivos de la red local (icono a la izquierda de la dirección).`
+      )
+    }
+  }
+  connectedHost = host
 }
 
 export async function listPrinters(): Promise<string[]> {
@@ -135,6 +167,8 @@ export async function listPrinters(): Promise<string[]> {
 export interface QzConnectionCheck {
   /** '' = the QZ Tray on this computer. */
   host: string
+  /** false = the label travels to that computer unencrypted. */
+  secure: boolean
   version: string
   printers: string[]
 }
@@ -151,7 +185,7 @@ export async function checkConnection(): Promise<QzConnectionCheck> {
   } catch {
     // connected, but the printer list was refused or empty
   }
-  return { host: connectedHost ?? '', version, printers }
+  return { host: connectedHost ?? '', secure: connectedSecure, version, printers }
 }
 
 export interface ThisComputerAddress {

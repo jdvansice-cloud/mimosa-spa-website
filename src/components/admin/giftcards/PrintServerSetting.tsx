@@ -25,7 +25,7 @@ export function PrintServerSetting({
   const [draft, setDraft] = useState(host)
   const [error, setError] = useState<string | null>(null)
   const [busy, setBusy] = useState<'test' | 'address' | null>(null)
-  const [result, setResult] = useState<{ ok: boolean; text: string } | null>(null)
+  const [result, setResult] = useState<{ ok: boolean; text: string; unencrypted?: boolean } | null>(null)
   const [address, setAddress] = useState<ThisComputerAddress | null>(null)
 
   const apply = (next: string) => {
@@ -55,11 +55,14 @@ export function PrintServerSetting({
       const check = await checkConnection()
       const label = check.printers.find((p) => /D520|TSP143/i.test(p))
       const where = check.host ? `QZ Tray ${check.version} en ${check.host}` : `QZ Tray ${check.version} en esta computadora`
+      // Only another computer can be reached unencrypted; say so when it is.
+      const unencrypted = !!check.host && !check.secure
       setResult(
         label
-          ? { ok: true, text: `Conectado a ${where}. Impresora de etiquetas: ${label}.` }
+          ? { ok: true, unencrypted, text: `Conectado a ${where}. Impresora de etiquetas: ${label}.` }
           : {
               ok: false,
+              unencrypted,
               text: `Conectado a ${where}, pero no aparece la impresora de etiquetas (D520).${
                 check.printers.length ? ` Impresoras que ve: ${check.printers.join(', ')}.` : ''
               }`,
@@ -188,6 +191,14 @@ export function PrintServerSetting({
 
           {result && (
             <p className={result.ok ? 'text-green-700' : 'text-red-600'} role="status">{result.text}</p>
+          )}
+          {result?.unencrypted && (
+            <p className="rounded border border-amber-300 bg-amber-50 p-2 text-amber-800" role="note">
+              <span className="font-semibold">Conexión sin cifrar.</span> La etiqueta, con el serial de la tarjeta, viaja por la red del spa
+              sin cifrar: alguien conectado a esa misma red y con las herramientas para hacerlo podría leerla. Úsalo solo si los
+              clientes no comparten esa red (Wi-Fi de invitados aparte). Para cifrarla hay que instalar un certificado una vez;
+              los pasos están en la guía de instalación, sección 7.
+            </p>
           )}
 
           {address && (
