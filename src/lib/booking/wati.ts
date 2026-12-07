@@ -117,14 +117,13 @@ async function sendTemplate(
   }
 
   try {
+    // The log says which template went and how WATI answered. The number (it
+    // is in the address), the values (a client's name is among them) and the
+    // contact WATI repeats in its answer are written to no log.
+    const startedAt = Date.now()
     console.log(
-      'WATI request:',
-      url,
-      JSON.stringify(
-        options.secret
-          ? { ...body, parameters: parameters.map((p) => ({ name: p.name, value: '[not logged]' })) }
-          : body
-      )
+      `WATI request: POST /api/v1/sendTemplateMessage template=${templateName} ` +
+        `parameters=${parameters.map((p) => p.name).join(', ') || 'none'}`
     )
 
     const response = await fetch(url, {
@@ -150,11 +149,22 @@ async function sendTemplate(
     }
 
     const responseData = await response.json()
+    // WATI's reason for a refusal may repeat the number it was sent.
+    const withoutNumber = (text: unknown) =>
+      typeof text === 'string' ? (formattedPhone ? text.split(formattedPhone).join('[not logged]') : text) : undefined
     console.log(
-      'WATI response:',
-      options.secret
-        ? JSON.stringify({ result: responseData?.result, template_name: templateName })
-        : JSON.stringify(responseData)
+      `WATI response: ${response.status} in ${Date.now() - startedAt} ms ` +
+        JSON.stringify(
+          options.secret
+            ? { result: responseData?.result, template_name: templateName }
+            : {
+                result: responseData?.result,
+                template_name: templateName,
+                validWhatsAppNumber: responseData?.validWhatsAppNumber,
+                info: withoutNumber(responseData?.info),
+                message: withoutNumber(responseData?.message),
+              }
+        )
     )
     return responseData
   } catch (error) {

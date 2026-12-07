@@ -36,7 +36,14 @@ export async function POST(request: NextRequest) {
     const body = await request.json()
     const { phone, clientName, clientId, email, redirectUrl } = body
 
-    console.log('WhatsApp verification request:', { phone, clientName, clientId, email })
+    // The log names the client by their Mindbody id and says which parts
+    // came, not what they hold (a phone, a name, an email).
+    console.log('WhatsApp verification request:', {
+      clientId,
+      hasPhone: !!phone,
+      hasClientName: !!clientName,
+      hasEmail: !!email,
+    })
 
     if (!phone || !clientName || !clientId) {
       return NextResponse.json(

@@ -131,10 +131,10 @@ export async function POST(request: NextRequest) {
     // Auto-reactivate inactive clients — Mindbody rejects bookings for inactive records
     // even when the GET lookup succeeds. Reactivating restores full booking capability.
     if (mindbodyClient.Active === false) {
+      // The log names a client by their Mindbody ids, never by email or name.
       console.warn('Client is inactive in Mindbody, attempting reactivation:', {
         Id: mindbodyClient.Id,
         UniqueId: mindbodyClient.UniqueId,
-        Email: mindbodyClient.Email,
       })
       try {
         await updateClient({ Id: mindbodyClient.Id, Active: true })
@@ -155,15 +155,11 @@ export async function POST(request: NextRequest) {
       console.warn('BOOKING WARNING: Mindbody client has no name:', {
         Id: mindbodyClient.Id,
         UniqueId: mindbodyClient.UniqueId,
-        Email: mindbodyClient.Email
       })
     } else {
       console.log('Mindbody client verified:', {
         Id: mindbodyClient.Id,
         Active: mindbodyClient.Active,
-        FirstName: mindbodyClient.FirstName,
-        LastName: mindbodyClient.LastName,
-        Email: mindbodyClient.Email
       })
     }
 
