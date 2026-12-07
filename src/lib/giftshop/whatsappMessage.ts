@@ -10,6 +10,24 @@
  */
 export const GIFT_WHATSAPP_TEMPLATE = 'giftcard_entrega_b'
 
+/**
+ * How long a gift's send waits for WATI. The order is marked as sent before
+ * the message leaves; a send that waited for ever left it so, with nothing
+ * sent and nobody told, when the server stopped the run.
+ */
+export const GIFT_WHATSAPP_TIMEOUT_MS = 10_000
+
+/**
+ * The reasons that say something about the recipient's number. Any other
+ * reason may be the spa's own (WATI's session ended, Meta paused the template,
+ * WATI did not answer), and then the gifts after it fail the same way.
+ */
+const NUMBER_REASONS = new Set(['not on WhatsApp', 'placeholder phone', 'Message undeliverable', 'not delivered'])
+/** Whether the spa should look at this failure: its reason is not the number, nor the order's missing name. */
+export function isSpaSideWhatsappFailure(reason: string): boolean {
+  return !NUMBER_REASONS.has(reason) && reason !== 'no recipient name'
+}
+
 const NAME_MAX = 60
 
 /**

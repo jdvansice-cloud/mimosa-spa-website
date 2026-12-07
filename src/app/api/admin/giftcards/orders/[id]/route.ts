@@ -14,17 +14,20 @@ type OrderRow = PickupOrderRow & {
 }
 
 // POST /api/admin/giftcards/orders/[id] { action }
-//   resend        → re-run delivery (emails/WhatsApp)
+//   resend        → re-run delivery (emails/WhatsApp); with `channel: 'email'`
+//                   the emails alone (the card page's "Reenviar correo")
 //   retry_mindbody→ post a failed Mindbody sale again (re-runs fulfillment)
 //   mark_paid     → operator verified the payment in the Tilopay portal
 //                   (lost-redirect case); requires typing the tpt id
 // The desk of the branch these sales are recorded at may do the first two;
 // mark_paid stays with administration (lib/giftcards/onlineSalesAccess.ts).
 // `resend` is also open to any gift card staff, from the card page: it sends
-// the card's email again, and its WhatsApp when the order asked for one and
-// that delivery is on. A desk with no access to the online sales, or the shop
-// branch's desk on a card recorded at another branch, does not send a gift
-// that is still waiting for its day. No desk resends a refunded purchase.
+// the card's email again. The page asks for the email alone, so a recipient
+// who has the WhatsApp is not messaged again; the WhatsApp goes again only
+// from the orders list, which asks first. A desk with no access to the online
+// sales, or the shop branch's desk on a card recorded at another branch, does
+// not send a gift that is still waiting for its day. No desk resends a
+// refunded purchase.
 export async function POST(
   request: NextRequest,
   { params }: { params: Promise<{ id: string }> }
@@ -84,6 +87,13 @@ export async function POST(
   }
 
   try {
+    if (action === 'resend' && body.channel === 'email') {
+      // The emails alone: what the order holds about its WhatsApp stays.
+      await supabase.from('gc_orders').update({ email_sent_at: null }).eq('id', id)
+      await deliverOrder(id, { forceReceipt: !order.recipient_email, emailOnly: true })
+      return NextResponse.json({ ok: true })
+    }
+
     if (action === 'resend') {
       // The reason of a failed WhatsApp goes too: the engine tries a WhatsApp
       // once by itself and then leaves the order, and this is how staff have

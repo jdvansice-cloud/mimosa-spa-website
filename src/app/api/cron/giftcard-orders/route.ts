@@ -18,6 +18,10 @@ import { SITE_URL } from '@/lib/nav'
  */
 const ABANDON_PER_RUN = 25
 
+// Its passes wait for other services (Tilopay, Mindbody, and WATI up to ten
+// seconds a message): the run is given the time the other heavy crons have.
+export const maxDuration = 300
+
 // Reconciliation cron for the online gift-card shop:
 // (a) complete stuck paid orders, (b) send due scheduled deliveries,
 // (c) retry failed Mindbody registrations, (d) expire abandoned orders,

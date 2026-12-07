@@ -850,7 +850,7 @@ describe('an issued card that is delivered by WhatsApp', () => {
 
     await deliverOrder('gc1')
 
-    expect(world.whatsapps).toEqual([{ phone: '50766123456', template: 'giftcard_entrega_b', secret: true, parameters: [
+    expect(world.whatsapps).toEqual([{ phone: '50766123456', template: 'giftcard_entrega_b', secret: true, timeoutMs: 10_000, parameters: [
       { name: 'nombre', value: 'Luis' },
       { name: 'remitente', value: 'Ana Pérez' },
       { name: 'tarjeta', value: 'tok-card1' },
@@ -887,8 +887,9 @@ describe('an issued card that is delivered by WhatsApp', () => {
 
     expect(world.whatsapps).toEqual([])
     expect(order()).toMatchObject({ whatsapp_sent_at: null, whatsapp_error: 'Template not found' })
-    // The one email is the notice to the buyer (see "when the message could not be sent").
-    expect(emails()).toEqual(['purchase to ana@example.com'])
+    // The notice to the buyer, and the word to the spa: the reason is not the
+    // number (see "when the message could not be sent").
+    expect(emails()).toEqual(['purchase to ana@example.com', 'purchase to ventas@mimosa.example'])
   })
 
   it('does not count a message as sent when WATI says the number is not on WhatsApp', async () => {
@@ -953,6 +954,19 @@ describe('an issued card that is delivered by WhatsApp', () => {
   // The order is marked before the message leaves. A mark that could not be
   // written means no message: a message sent and not marked would be sent
   // again by every run of the cron, to the same person.
+  // The mark is taken only on an order that keeps no failure. Another run's
+  // attempt can fail between this run reading the order and marking it.
+  it('sends nothing when another run kept a failure after this one read the order', async () => {
+    seedWhatsapp({ delivery_email: true, recipient_email: 'luis@example.com', email_sent_at: null })
+    world.whileSendingEmail = () => { order().whatsapp_error = 'Template not found' }
+
+    await deliverOrder('gc1')
+
+    expect(emails()).toContain('gift to luis@example.com')
+    expect(world.whatsapps).toEqual([])
+    expect(order()).toMatchObject({ whatsapp_sent_at: null, whatsapp_error: 'Template not found' })
+  })
+
   it('sends nothing when the order could not be marked first', async () => {
     seedWhatsapp()
     world.writesTaken = { gc_orders: [false] }
@@ -977,6 +991,44 @@ describe('an issued card that is delivered by WhatsApp', () => {
   describe('when the message could not be sent', () => {
     const NOTICE = 'No pudimos entregar tu Gift Card por WhatsApp'
     const notices = () => world.emails.filter((mail) => mail.subject === NOTICE)
+    const ALERT = 'WhatsApp de Gift Card no enviado (GC261204-A1B2C3): revisar WATI'
+    const alerts = () => world.emails.filter((mail) => mail.subject === ALERT)
+
+    // A reason that is not the recipient's number is the spa's own (WATI's
+    // session ended, Meta paused the template): every gift after it fails
+    // too. The buyer is told, and so is the spa.
+    it('tells the spa too when the reason is not the number', async () => {
+      seedWhatsapp()
+      world.watiRefuses = true
+
+      await deliverOrder('gc1')
+
+      expect(notices()).toHaveLength(1)
+      expect(alerts().map((mail) => mail.to)).toEqual(['ventas@mimosa.example'])
+      expect(alerts()[0].html).toContain('Template not found')
+      expect(alerts()[0].html).not.toContain('tok-card1')
+    })
+
+    it('does not write to the spa when the number is the reason', async () => {
+      seedWhatsapp()
+      world.watiNotOnWhatsapp = true
+
+      await deliverOrder('gc1')
+
+      expect(notices()).toHaveLength(1)
+      expect(alerts()).toEqual([])
+    })
+
+    it('keeps a send WATI never answered as a failure, and tells the buyer and the spa', async () => {
+      seedWhatsapp()
+      world.watiSilent = true
+
+      await deliverOrder('gc1')
+
+      expect(order()).toMatchObject({ whatsapp_sent_at: null, whatsapp_error: 'WATI did not answer' })
+      expect(notices()).toHaveLength(1)
+      expect(alerts()).toHaveLength(1)
+    })
 
     it('tells the buyer, with the card and a way to send it themselves', async () => {
       seedWhatsapp()
@@ -998,7 +1050,8 @@ describe('an issued card that is delivered by WhatsApp', () => {
 
       await deliverOrder('gc1')
 
-      expect(world.emails.map((mail) => mail.subject)).toEqual(["We couldn't deliver your Gift Card by WhatsApp"])
+      expect(world.emails.filter((mail) => mail.to === 'ana@example.com').map((mail) => mail.subject))
+        .toEqual(["We couldn't deliver your Gift Card by WhatsApp"])
     })
 
     it('tells the buyer once, whatever runs after', async () => {
@@ -1051,7 +1104,8 @@ describe('an issued card that is delivered by WhatsApp', () => {
 
       await deliverOrder('gc1')
 
-      expect(world.emails).toEqual([])
+      // Nothing to the buyer (the spa is still told: the reason is not the number).
+      expect(world.emails.filter((mail) => mail.to === 'ana@example.com')).toEqual([])
       expect(order()).toMatchObject({ whatsapp_error: 'Template not found', whatsapp_failure_notified_at: null })
     })
   })

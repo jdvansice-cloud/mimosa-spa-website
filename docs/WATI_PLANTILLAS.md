@@ -253,6 +253,8 @@ número tiene WhatsApp, y después le pregunta a WATI si llegó.
 
 - Un número que no puede recibir mensajes (un fijo, `6000-0000`, pocos dígitos)
   se rechaza en el checkout, antes de cobrar.
+- El sitio espera la respuesta de WATI 10 segundos. Si WATI no responde, el envío
+  cuenta como fallido ("WATI no respondió").
 - Después del envío, el sitio le pregunta a WATI por cada mensaje: cada 10
   minutos durante la primera hora y luego una vez por hora, hasta 48 horas.
 - Si WATI rechaza el envío, responde que el número no tiene WhatsApp, o reporta
@@ -261,12 +263,27 @@ número tiene WhatsApp, y después le pregunta a WATI si llegó.
   - quien compró recibe **un solo correo** ("No pudimos entregar tu Gift Card
     por WhatsApp") con el enlace de la tarjeta y el botón "Enviar por WhatsApp"
     para reenviarla por su cuenta;
-  - el sitio no lo reintenta solo. "Reenviar", en esa lista, lo intenta otra vez
-    (y no manda un segundo correo de aviso).
+  - el sitio no lo reintenta solo.
+- Si el motivo **no es el número** de quien recibe (por ejemplo: la sesión de
+  WATI venció, Meta pausó la plantilla, WATI no respondió), además llega un
+  correo a la dirección de avisos de la tienda: "WhatsApp de Gift Card no enviado
+  (pedido): revisar WATI". En ese caso los demás regalos por WhatsApp también
+  pueden estar fallando.
 - Marcas de la columna "Entrega": `💬—` pendiente de enviar, `💬✓` enviado,
   `💬✓✓` entregado, `💬✗` no entregado.
-- Si WATI no responde o no encuentra el mensaje, no cambia nada: el pedido queda
-  como "enviado".
+- Si WATI no encuentra el mensaje o no contesta la pregunta, no cambia nada: el
+  pedido queda como `💬✓` enviado. Un `💬✓` que al día siguiente no pasó a `💬✓✓`
+  merece una mirada en WATI.
+
+### Los dos botones de reenvío
+
+- **"Reenviar"**, en `/admin/giftcards/orders`: envía todo otra vez, los correos
+  y el WhatsApp. Es la forma de reintentar un WhatsApp que falló. Si el WhatsApp
+  ya se había enviado o entregado, la lista pregunta antes, porque la persona
+  recibiría el mensaje por segunda vez. No manda un segundo correo de aviso a
+  quien compró.
+- **"Reenviar correo"**, en la página de la tarjeta: envía solo los correos.
+  Nunca envía un WhatsApp.
 
 ### Antes de encender la entrega
 
@@ -277,7 +294,8 @@ número tiene WhatsApp, y después le pregunta a WATI si llegó.
    ninguna fila. Si responde `column ... does not exist`, falta el paso 2.
 4. Encender "Entrega por WhatsApp activa" en `/admin/giftcards/shop`.
 5. Comprar una tarjeta real con entrega por WhatsApp y verla llegar. En la lista
-   de pedidos debe pasar de `💬✓` a `💬✓✓` en unos minutos.
+   de pedidos pasa de `💬✓` a `💬✓✓` dentro de unos 10 minutos (hay que volver a
+   cargar la página).
 
 Con el interruptor apagado, el sitio funciona igual con o sin la migración.
 

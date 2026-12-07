@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest'
-import { whatsappState } from './whatsappState'
+import { EMAIL_ONLY_RESEND, resendQuestion, whatsappState } from './whatsappState'
 
 // What the admin list of online gift cards says about a card's WhatsApp.
 const SENT = '2026-12-07T18:03:02.000Z'
@@ -46,6 +46,10 @@ describe('whatsappState', () => {
     expect(reason('not delivered')?.title).toBe('WhatsApp no entregado: WhatsApp no pudo entregarlo')
   })
 
+  it('says in Spanish that WATI did not answer', () => {
+    expect(whatsappState(order({ whatsapp_error: 'WATI did not answer' }))?.title).toBe('WhatsApp no entregado: WATI no respondió')
+  })
+
   it('shows any other reason as WATI wrote it', () => {
     expect(whatsappState(order({ whatsapp_error: 'Template not found' }))?.title).toBe('WhatsApp no entregado: Template not found')
   })
@@ -63,5 +67,37 @@ describe('whatsappState', () => {
 
   it('shows a message that was sent for an order that no longer asks for WhatsApp', () => {
     expect(whatsappState(order({ delivery_whatsapp: false, whatsapp_sent_at: SENT }))).toMatchObject({ mark: '💬✓' })
+  })
+})
+
+// "Reenviar" on the list sends everything again, the WhatsApp included. Before
+// it messages someone who already has the gift, the list asks.
+describe('what the list asks before "Reenviar" messages a recipient again', () => {
+  it('asks nothing when no WhatsApp went', () => {
+    expect(resendQuestion(order())).toBeNull()
+    expect(resendQuestion(order({ whatsapp_error: 'not on WhatsApp' }))).toBeNull()
+    expect(resendQuestion(order({ delivery_whatsapp: false }))).toBeNull()
+    expect(resendQuestion({})).toBeNull()
+  })
+
+  it('asks before a WhatsApp that was sent goes again', () => {
+    const question = resendQuestion(order({ whatsapp_sent_at: SENT }))
+    expect(question).toContain('ya se envió')
+    expect(question).toContain('otra vez')
+  })
+
+  it('says so when the WhatsApp was delivered', () => {
+    expect(resendQuestion(order({ whatsapp_sent_at: SENT, whatsapp_delivered_at: SENT }))).toContain('ya se entregó')
+  })
+
+  // "Reenviar" sends a WhatsApp only on an order that asks for one.
+  it('asks nothing on an order that no longer asks for WhatsApp', () => {
+    expect(resendQuestion(order({ delivery_whatsapp: false, whatsapp_sent_at: SENT }))).toBeNull()
+  })
+})
+
+describe('what the card page\'s "Reenviar correo" asks for', () => {
+  it('is the email alone', () => {
+    expect(EMAIL_ONLY_RESEND).toEqual({ action: 'resend', channel: 'email' })
   })
 })

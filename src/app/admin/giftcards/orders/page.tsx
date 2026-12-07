@@ -6,7 +6,7 @@ import { Loader2, RefreshCw, ShoppingBag } from 'lucide-react'
 import { AdminPage } from '@/components/admin/AdminPage'
 import { AdminTable, CardField, StatusPill, type AdminColumn } from '@/components/admin/AdminTable'
 import { mayDoOnlineSalesAction, type OnlineSalesAccess } from '@/lib/giftcards/onlineSalesAccess'
-import { whatsappState } from '@/lib/giftshop/whatsappState'
+import { resendQuestion, whatsappState } from '@/lib/giftshop/whatsappState'
 
 interface OrderRow {
   id: string
@@ -94,6 +94,13 @@ export default function AdminGcOrdersPage() {
   }, [load])
 
   const act = async (id: string, action: string) => {
+    // "Reenviar" sends the WhatsApp again too: ask before it messages someone
+    // who already has the gift.
+    if (action === 'resend') {
+      const sentBefore = orders.find((o) => o.id === id)
+      const question = sentBefore ? resendQuestion(sentBefore) : null
+      if (question && !confirm(question)) return
+    }
     setBusyId(id)
     setError(null)
     try {

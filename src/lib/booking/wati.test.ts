@@ -137,6 +137,52 @@ describe('sendTemplateMessage and what WATI answers', () => {
     expect(written).toContain('giftcard_entrega_b')
   })
 
+  // A gift card's order is marked before its message leaves. With no time
+  // limit, a WATI that never answered left the order as sent until the
+  // server stopped the run, and nobody was told.
+  it('gives up, and says so, when WATI does not answer within the time the caller gives', async () => {
+    const send = await load()
+    global.fetch = vi.fn((_url: unknown, init?: RequestInit) =>
+      new Promise<Response>((_resolve, reject) => {
+        init?.signal?.addEventListener('abort', () => reject(init.signal!.reason))
+      })
+    ) as unknown as typeof fetch
+
+    expect(await send('50766124546', 'giftcard_entrega_b', [], { timeoutMs: 20 })).toEqual({ result: false, error: 'WATI did not answer' })
+  }, 1500)
+
+  it('sets no time limit for a caller that gives none', async () => {
+    const send = await load()
+    global.fetch = vi.fn(async () => Response.json({ result: true, validWhatsAppNumber: true })) as unknown as typeof fetch
+
+    await send('50766124546', 'confirmacion_cita2', [])
+
+    const init = (global.fetch as unknown as { mock: { calls: unknown[][] } }).mock.calls[0][1] as RequestInit
+    expect(init.signal).toBeUndefined()
+  })
+
+  // WATI's text for an HTTP error may repeat the values it was sent.
+  it('keeps the values of a secret send out of the log and out of the reason when WATI answers with an error', async () => {
+    const send = await load()
+    global.fetch = vi.fn(async () =>
+      new Response('Bad request: tarjeta "tok-secret-1" is not valid', { status: 400 })
+    ) as unknown as typeof fetch
+
+    const answer = await send('50766124546', 'giftcard_entrega_b', [{ name: 'tarjeta', value: 'tok-secret-1' }], { secret: true })
+
+    expect(answer.result).toBe(false)
+    expect(answer.error).toContain('HTTP 400')
+    expect(answer.error).toContain('is not valid')
+    expect(answer.error).not.toContain('tok-secret-1')
+    const written = (['log', 'warn', 'error'] as const)
+      .flatMap((m) => vi.mocked(console[m]).mock.calls)
+      .flat()
+      .map(String)
+      .join('\n')
+    expect(written).not.toContain('tok-secret-1')
+    expect(written).toContain('400')
+  })
+
   it('does not call WATI for a number too short to be complete', async () => {
     const send = await load()
     global.fetch = vi.fn() as unknown as typeof fetch
@@ -197,6 +243,19 @@ describe('getRecentMessages', () => {
     expect(await ask('50760000000')).toEqual({ ok: false, error: 'placeholder phone' })
     expect(global.fetch).not.toHaveBeenCalled()
   })
+
+  // The check asks about many numbers in one run of the cron: one question
+  // WATI never answers must end.
+  it('gives up, and says so, when WATI does not answer in time', async () => {
+    const ask = await load()
+    global.fetch = vi.fn((_url: unknown, init?: RequestInit) =>
+      new Promise<Response>((_resolve, reject) => {
+        init?.signal?.addEventListener('abort', () => reject(init.signal!.reason))
+      })
+    ) as unknown as typeof fetch
+
+    expect(await ask('50766124546', 30, 20)).toEqual({ ok: false, error: 'WATI did not answer' })
+  }, 1500)
 
   it('says so when WATI answers with an error, with something that is not a list, or not at all', async () => {
     const ask = await load()

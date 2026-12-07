@@ -18,6 +18,26 @@ const REASONS: Record<string, string> = {
   'no recipient name': 'falta el nombre de quien recibe',
   'Message undeliverable': 'WhatsApp no pudo entregarlo',
   'not delivered': 'WhatsApp no pudo entregarlo',
+  'WATI did not answer': 'WATI no respondió',
+}
+
+/**
+ * What the card page's "Reenviar correo" asks the resend route for: the email
+ * alone. Any gift card desk may press that button, and it must not message
+ * again, from the spa's number, a recipient who already has the WhatsApp.
+ */
+export const EMAIL_ONLY_RESEND = { action: 'resend', channel: 'email' } as const
+
+/**
+ * What the orders list asks before "Reenviar" on an order whose WhatsApp
+ * already went: that button sends everything again, the WhatsApp included.
+ * Null when pressing it messages nobody a second time (no WhatsApp went, or
+ * the order asks for none).
+ */
+export function resendQuestion(o: WhatsappStateRow): string | null {
+  if (!o.delivery_whatsapp || !o.whatsapp_sent_at) return null
+  const went = o.whatsapp_delivered_at ? 'ya se entregó por WhatsApp' : 'ya se envió por WhatsApp'
+  return `Este regalo ${went}. "Reenviar" le manda el mensaje otra vez a quien lo recibe, además de los correos. ¿Enviarlo de nuevo?`
 }
 
 /**

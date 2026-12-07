@@ -140,7 +140,7 @@ describe('a paid treatment gift card', () => {
       resetWorld(); seedPurchase(); await run(); askForWhatsapp()
       await deliverOrder(cards()[0].id as string)
 
-      expect(world.whatsapps).toEqual([{ phone: '50766123456', template: 'giftcard_entrega_b', secret: true, parameters: [
+      expect(world.whatsapps).toEqual([{ phone: '50766123456', template: 'giftcard_entrega_b', secret: true, timeoutMs: 10_000, parameters: [
         { name: 'nombre', value: 'Luis' },
         { name: 'remitente', value: 'Ana Pérez' },
         { name: 'tarjeta', value: world.tables.gift_cards[0].view_token },
@@ -166,7 +166,7 @@ describe('a paid treatment gift card', () => {
 
       expect(cards()[0]).toMatchObject({ status: 'fulfilled', delivery_whatsapp: true, recipient_phone: '50766123456', whatsapp_error: null })
       expect(cards()[0].whatsapp_sent_at).not.toBeNull()
-      expect(world.whatsapps).toEqual([{ phone: '50766123456', template: 'giftcard_entrega_b', secret: true, parameters: [
+      expect(world.whatsapps).toEqual([{ phone: '50766123456', template: 'giftcard_entrega_b', secret: true, timeoutMs: 10_000, parameters: [
         { name: 'nombre', value: 'Luis' },
         { name: 'remitente', value: 'Ana Pérez' },
         { name: 'tarjeta', value: world.tables.gift_cards[0].view_token },
