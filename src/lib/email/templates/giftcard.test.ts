@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest'
-import { recipientGiftEmail } from './giftcard'
+import { recipientGiftEmail, whatsappNotArrivedEmail } from './giftcard'
 
 const gift = (over: Partial<Parameters<typeof recipientGiftEmail>[0]> = {}) =>
   recipientGiftEmail({
@@ -147,5 +147,67 @@ describe('gift email for a treatment gift card', () => {
     expect(gift({ treatments: null })).toEqual(gift())
     expect(gift({ hideAmount: false })).toEqual(gift())
     expect(gift().html).toContain('$100')
+  })
+})
+
+// To the buyer, when the WhatsApp that carried their gift did not arrive: the
+// card is ready all the same, and they can send it themselves.
+describe('email to the buyer when the WhatsApp did not arrive', () => {
+  const notice = (over: Partial<Parameters<typeof whatsappNotArrivedEmail>[0]> = {}) =>
+    whatsappNotArrivedEmail({
+      locale: 'es',
+      buyerName: 'Ana Pérez',
+      recipientName: 'Luis',
+      recipientPhone: '50766123456',
+      giftUrl: 'https://mimosa.example/gift/tok-card1',
+      forwardUrl: 'https://wa.me/?text=Un%20regalo',
+      ...over,
+    })
+
+  it('says in Spanish what happened, to whom and to which number', () => {
+    const mail = notice()
+    expect(mail.subject).toBe('No pudimos entregar tu Gift Card por WhatsApp')
+    expect(mail.html).toContain('Hola Ana Pérez,')
+    expect(mail.html).toContain('Intentamos enviar por WhatsApp la Gift Card para Luis al +50766123456, y el mensaje no llegó.')
+  })
+
+  it('says it in English for a purchase made in English', () => {
+    const mail = notice({ locale: 'en' })
+    expect(mail.subject).toBe("We couldn't deliver your Gift Card by WhatsApp")
+    expect(mail.html).toContain('Hi Ana Pérez,')
+    expect(mail.html).toContain('We tried to send the Gift Card for Luis by WhatsApp to +50766123456, and the message did not arrive.')
+    expect(mail.html).toContain('Send by WhatsApp')
+    expect(mail.html).toContain('View the Gift Card')
+  })
+
+  it('carries the card and the button to send it by WhatsApp', () => {
+    const mail = notice()
+    expect(mail.html).toContain('href="https://wa.me/?text=Un%20regalo"')
+    expect(mail.html).toContain('Enviar por WhatsApp')
+    expect(mail.html).toContain('href="https://mimosa.example/gift/tok-card1"')
+    expect(mail.html).toContain('Ver la Gift Card')
+  })
+
+  it('names no amount', () => {
+    expect(notice().html).not.toMatch(/\$\s?\d/)
+  })
+
+  it('greets with no name when the buyer left none, and leaves the number out when there is none', () => {
+    const mail = notice({ buyerName: ' ', recipientPhone: null })
+    expect(mail.html).toContain('Hola,')
+    expect(mail.html).toContain('Intentamos enviar por WhatsApp la Gift Card para Luis, y el mensaje no llegó.')
+  })
+
+  // A card with no recipient name is not sent by WhatsApp; its notice names no one.
+  it('names no recipient when the card has none', () => {
+    expect(notice({ recipientName: '  ' }).html).toContain('Intentamos enviar por WhatsApp la Gift Card al +50766123456, y el mensaje no llegó.')
+    expect(notice({ recipientName: '', locale: 'en' }).html).toContain('We tried to send the Gift Card by WhatsApp to +50766123456, and the message did not arrive.')
+  })
+
+  it('writes a name as text, never as markup', () => {
+    const mail = notice({ buyerName: '<b>Ana</b>', recipientName: 'Luis <script>' })
+    expect(mail.html).toContain('&lt;b&gt;Ana&lt;/b&gt;')
+    expect(mail.html).toContain('Luis &lt;script&gt;')
+    expect(mail.html).not.toContain('<script>')
   })
 })

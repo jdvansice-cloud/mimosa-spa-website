@@ -21,6 +21,7 @@ import { stepTimer, type StepTimer } from '@/lib/timing'
 import { readTreatmentsCardId } from '@/lib/giftshop/treatmentOptions'
 import { sendTemplateMessage, isWatiConfigured } from '@/lib/booking/wati'
 import { GIFT_WHATSAPP_TEMPLATE, giftWhatsappParameters, whatsappSendFailure } from '@/lib/giftshop/whatsappMessage'
+import { notifyWhatsappFailure } from '@/lib/giftshop/whatsappDelivery'
 import { SITE_URL } from '@/lib/nav'
 
 // Idempotent fulfillment pipeline for a PAID gc_orders row. Each step
@@ -997,6 +998,9 @@ export async function deliverOrder(
           unmarkError.message
         )
       }
+      // Not silent: the buyer is told, once, and can send the card themselves.
+      // A notice that cannot go now is sent by the cron (it never throws).
+      await notifyWhatsappFailure(supabase, orderId)
     }
   }
 }
