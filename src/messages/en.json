@@ -327,7 +327,7 @@
     "payNote": "Secure payment processed by Tilopay. You will receive your receipt and the digital gift card by email.",
     "errRequired": "Please complete the fields marked with *",
     "errCheckout": "We could not start the payment. Try again or message us on WhatsApp.",
-    "comingSoonTitle": "Coming soon: buy online",
-    "comingSoonBody": "We are polishing the final details of the shop. Meanwhile, buy your gift card via WhatsApp and we will deliver it the same day."
+    "comingSoonTitle": "Online purchase is unavailable for the moment",
+    "comingSoonBody": "We are having a problem with our payment processor and are already working on it. Meanwhile, buy your gift card via WhatsApp and we will deliver it the same day."
   }
 }
