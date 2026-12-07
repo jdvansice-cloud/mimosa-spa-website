@@ -123,3 +123,56 @@ export function recipientGiftEmail(d: GiftEmailData): { subject: string; html: s
     </div>`)
   return { subject, html }
 }
+
+/**
+ * To the BUYER, when the WhatsApp that carried their gift could not be sent or
+ * did not arrive (a number that is not on WhatsApp, a limit of Meta's). The
+ * card is ready all the same: they get its link and the same "Enviar por
+ * WhatsApp" button as on their receipt, to send it themselves. It names no
+ * amount: the card page shows what the card holds.
+ */
+export function whatsappNotArrivedEmail(d: {
+  locale: string
+  buyerName: string | null
+  recipientName: string
+  /** Digits with the country code, as the message was sent; shown with a "+". */
+  recipientPhone: string | null
+  giftUrl: string
+  /** The wa.me link that opens the buyer's own WhatsApp with the card's link written (giftshop/thankYou.ts). */
+  forwardUrl: string
+}): { subject: string; html: string } {
+  const en = d.locale === 'en'
+  const buyer = (d.buyerName ?? '').replace(/\s+/g, ' ').trim()
+  const recipient = esc(d.recipientName.replace(/\s+/g, ' ').trim())
+  const digits = (d.recipientPhone ?? '').replace(/\D/g, '')
+  const number = digits ? `+${digits}` : ''
+  const subject = en
+    ? "We couldn't deliver your Gift Card by WhatsApp"
+    : 'No pudimos entregar tu Gift Card por WhatsApp'
+  const hello = en ? (buyer ? `Hi ${esc(buyer)},` : 'Hi,') : buyer ? `Hola ${esc(buyer)},` : 'Hola,'
+  const what = en
+    ? `We tried to send the Gift Card${recipient ? ` for ${recipient}` : ''} by WhatsApp${number ? ` to ${number}` : ''}, and the message did not arrive.`
+    : `Intentamos enviar por WhatsApp la Gift Card${recipient ? ` para ${recipient}` : ''}${number ? ` al ${number}` : ''}, y el mensaje no llegó.`
+  const ready = en
+    ? 'The Gift Card is ready. You can send it yourself with this button, or copy its link.'
+    : 'La Gift Card está lista. Puedes enviársela tú con este botón, o copiar su enlace.'
+  const help = en
+    ? 'If the number was not the right one, write to us on WhatsApp at +507 6404-9464 and we will help you.'
+    : 'Si el número no era el correcto, escríbenos por WhatsApp al +507 6404-9464 y te ayudamos.'
+  const html = shell(`
+    <div style="padding:32px 28px;text-align:center">
+      <h1 style="font-family:Georgia,serif;font-size:22px;margin:0 0 18px">${esc(subject)}</h1>
+      <p style="color:#5c6157;margin:0 0 12px;text-align:left">${hello}</p>
+      <p style="color:#5c6157;margin:0 0 12px;text-align:left">${what}</p>
+      <p style="color:#5c6157;margin:0 0 24px;text-align:left">${ready}</p>
+      <a href="${d.forwardUrl}" style="display:inline-block;background:${GOLD};color:${DARK};font-weight:bold;text-decoration:none;padding:14px 32px;border-radius:999px;font-size:15px">
+        ${en ? 'Send by WhatsApp' : 'Enviar por WhatsApp'}
+      </a>
+      <p style="margin:16px 0 0">
+        <a href="${d.giftUrl}" style="color:#a3701c;font-weight:bold;font-size:14px">${en ? 'View the Gift Card' : 'Ver la Gift Card'}</a>
+      </p>
+      <p style="font-size:12px;color:#8B8680;margin:14px 0 0;word-break:break-all">${esc(d.giftUrl)}</p>
+      <p style="font-size:12px;color:#8B8680;margin:20px 0 0">${help}</p>
+    </div>`)
+  return { subject, html }
+}

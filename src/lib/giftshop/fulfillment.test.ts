@@ -887,7 +887,8 @@ describe('an issued card that is delivered by WhatsApp', () => {
 
     expect(world.whatsapps).toEqual([])
     expect(order()).toMatchObject({ whatsapp_sent_at: null, whatsapp_error: 'Template not found' })
-    expect(emails()).toEqual([])
+    // The one email is the notice to the buyer (see "when the message could not be sent").
+    expect(emails()).toEqual(['purchase to ana@example.com'])
   })
 
   it('does not count a message as sent when WATI says the number is not on WhatsApp', async () => {
@@ -969,6 +970,90 @@ describe('an issued card that is delivered by WhatsApp', () => {
 
     expect(world.whatsapps).toHaveLength(1)
     expect(order().whatsapp_sent_at).not.toBeNull()
+  })
+
+  // A delivery that fails is not silent: the buyer is told, once, with the
+  // card's link and the button to send it themselves.
+  describe('when the message could not be sent', () => {
+    const NOTICE = 'No pudimos entregar tu Gift Card por WhatsApp'
+    const notices = () => world.emails.filter((mail) => mail.subject === NOTICE)
+
+    it('tells the buyer, with the card and a way to send it themselves', async () => {
+      seedWhatsapp()
+      world.watiNotOnWhatsapp = true
+
+      await deliverOrder('gc1')
+
+      expect(notices()).toHaveLength(1)
+      expect(notices()[0]).toMatchObject({ to: 'ana@example.com', kind: 'purchase' })
+      expect(notices()[0].html).toContain('href="https://mimosa.example/gift/tok-card1"')
+      expect(notices()[0].html).toContain('href="https://wa.me/?text=')
+      expect(notices()[0].html).toContain('para Luis al +50766123456')
+      expect(order().whatsapp_failure_notified_at).not.toBeNull()
+    })
+
+    it('tells the buyer of a purchase made in English in English', async () => {
+      seedWhatsapp({ locale: 'en' })
+      world.watiRefuses = true
+
+      await deliverOrder('gc1')
+
+      expect(world.emails.map((mail) => mail.subject)).toEqual(["We couldn't deliver your Gift Card by WhatsApp"])
+    })
+
+    it('tells the buyer once, whatever runs after', async () => {
+      seedWhatsapp()
+      world.watiRefuses = true
+
+      await deliverOrder('gc1')
+      await deliverOrder('gc1')
+
+      expect(notices()).toHaveLength(1)
+    })
+
+    it('tells no one when the message was sent', async () => {
+      seedWhatsapp()
+
+      await deliverOrder('gc1')
+
+      expect(world.emails).toEqual([])
+      expect(order().whatsapp_failure_notified_at).toBeNull()
+    })
+
+    it('leaves the notice for a later run when the mail service refuses it', async () => {
+      seedWhatsapp()
+      world.watiRefuses = true
+      world.refusedEmailsTo = ['ana@example.com']
+
+      await deliverOrder('gc1')
+
+      expect(order()).toMatchObject({ whatsapp_error: 'Template not found', whatsapp_failure_notified_at: null })
+    })
+
+    it('never fails the delivery over a notice that could not be sent', async () => {
+      seedWhatsapp()
+      world.watiRefuses = true
+      world.throwingEmailsTo = ['ana@example.com']
+
+      await expect(deliverOrder('gc1')).resolves.toBeUndefined()
+
+      expect(order()).toMatchObject({ whatsapp_error: 'Template not found', whatsapp_failure_notified_at: null })
+    })
+
+    // The notice is marked on the order before it goes: a mark the database
+    // did not take means no email, where an email sent and never marked would
+    // go again on every run.
+    it('sends no notice when the order could not be marked first', async () => {
+      seedWhatsapp()
+      world.watiRefuses = true
+      // The mark of the WhatsApp and the reason are taken; the mark of the notice is not.
+      world.writesTaken = { gc_orders: [true, true, false] }
+
+      await deliverOrder('gc1')
+
+      expect(world.emails).toEqual([])
+      expect(order()).toMatchObject({ whatsapp_error: 'Template not found', whatsapp_failure_notified_at: null })
+    })
   })
 })
 
