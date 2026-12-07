@@ -328,6 +328,6 @@
     "errRequired": "Please complete the fields marked with *",
     "errCheckout": "We could not start the payment. Try again or message us on WhatsApp.",
     "comingSoonTitle": "Online purchase is unavailable for the moment",
-    "comingSoonBody": "We are having a problem with our payment processor and are already working on it. Meanwhile, buy your gift card via WhatsApp and we will deliver it the same day."
+    "comingSoonBody": "Buying online is not possible right now. Buy your gift card via WhatsApp and we will deliver it the same day."
   }
 }
