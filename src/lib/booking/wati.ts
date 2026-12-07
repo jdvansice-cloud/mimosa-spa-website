@@ -159,6 +159,34 @@ export async function sendTemplateMessage(
   return sendTemplate(phone, templateName, parameters, options)
 }
 
+// ===========================================
+// READ A NUMBER'S LATEST MESSAGES
+// GET /api/v1/getMessages/PHONE?pageSize=N&pageNumber=1
+// What WATI holds for a number, newest first, each with how it ended
+// (`statusString`: SENT, DELIVERED, READ, FAILED with `failedDetail`). The
+// gift card delivery check reads it (giftshop/whatsappDelivery.ts). The answer
+// is a conversation with a client: nothing of it is written to a log.
+// ===========================================
+
+export async function getRecentMessages(
+  phone: string,
+  pageSize = 30
+): Promise<{ ok: true; items: unknown[] } | { ok: false; error: string }> {
+  if (!WATI_ACCESS_TOKEN) return { ok: false, error: 'WATI not configured' }
+  if (isPlaceholderPhone(phone)) return { ok: false, error: 'placeholder phone' }
+
+  const url = `${WATI_API_URL}/api/v1/getMessages/${formatPhoneForWati(phone)}?pageSize=${pageSize}&pageNumber=1`
+  try {
+    const response = await fetch(url, { headers: { Authorization: `Bearer ${WATI_ACCESS_TOKEN}` } })
+    if (!response.ok) return { ok: false, error: `HTTP ${response.status}` }
+    const data = await response.json()
+    const items = data?.messages?.items
+    return Array.isArray(items) ? { ok: true, items } : { ok: false, error: 'no message list' }
+  } catch (error) {
+    return { ok: false, error: String(error) }
+  }
+}
+
 // Template: "Mimosa {{2}}" — strip the "Mimosa " prefix from location names
 function stripMimosaPrefix(locationName: string): string {
   return locationName.replace(/^Mimosa\s+/i, '').trim() || locationName

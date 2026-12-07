@@ -77,3 +77,61 @@ export function whatsappSendFailure(res: {
   }
   return String(res?.error || res?.info || res?.message || 'send failed').slice(0, 300)
 }
+
+/** How far a message's own time may be from the moment the order was marked as sent. */
+const STAMPED_BEFORE_MS = 2 * 60_000
+const STAMPED_AFTER_MS = 15 * 60_000
+
+export type WhatsappDeliveryOutcome =
+  | { state: 'delivered' }
+  | { state: 'failed'; reason: string }
+  | { state: 'waiting' }
+
+/**
+ * What became of a gift message, read from what WATI holds for the number (the
+ * items of `getMessages`). A message carries no id the send answered with, so
+ * it is found by its template (WATI names it, in quotes, in the event's
+ * description) and its time: the first one stamped after the order was marked
+ * as sent, within fifteen minutes; when none came after, the nearest one
+ * stamped up to two minutes before (the two clocks may differ). Two cards to
+ * the same phone, sent one after the other, each read their own message.
+ *
+ * Only an explicit FAILED is a failure. A message that is not there, a state
+ * this does not know, an answer that is not a list: all of them are
+ * `waiting`, which changes nothing. A buyer is never told that a gift which
+ * arrived did not.
+ */
+export function whatsappDeliveryOutcome(
+  items: unknown,
+  o: { template: string; sentAt: string }
+): WhatsappDeliveryOutcome {
+  const sentAt = Date.parse(o.sentAt)
+  if (!Array.isArray(items) || Number.isNaN(sentAt)) return { state: 'waiting' }
+
+  const named = `"${o.template}"`
+  let found: { item: Record<string, unknown>; after: boolean; gap: number } | null = null
+  for (const entry of items) {
+    if (!entry || typeof entry !== 'object') continue
+    const item = entry as Record<string, unknown>
+    if (item.eventType !== 'broadcastMessage') continue
+    if (typeof item.eventDescription !== 'string' || !item.eventDescription.includes(named)) continue
+    const created = typeof item.created === 'string' ? Date.parse(item.created) : NaN
+    if (Number.isNaN(created)) continue
+    const after = created >= sentAt
+    const gap = Math.abs(created - sentAt)
+    if (gap > (after ? STAMPED_AFTER_MS : STAMPED_BEFORE_MS)) continue
+    // A message that followed the send is preferred to one stamped before it.
+    if (!found || (after && !found.after) || (after === found.after && gap < found.gap)) {
+      found = { item, after, gap }
+    }
+  }
+  if (!found) return { state: 'waiting' }
+
+  const status = String(found.item.statusString ?? '').toUpperCase()
+  if (status === 'FAILED') {
+    const detail = typeof found.item.failedDetail === 'string' ? found.item.failedDetail.trim() : ''
+    return { state: 'failed', reason: (detail || 'not delivered').slice(0, 300) }
+  }
+  if (status === 'DELIVERED' || status === 'READ' || status === 'REPLIED') return { state: 'delivered' }
+  return { state: 'waiting' }
+}
