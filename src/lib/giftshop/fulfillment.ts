@@ -987,11 +987,12 @@ export async function deliverOrder(
       buyerName: order.buyer_name,
       viewToken: card.view_token,
     })
-    // Taken by WATI is not yet sent: a number that is not on WhatsApp is
-    // accepted too, and WATI's reason for a refusal is not in `error`. The
-    // card's link is the card, so the values go to no log (`secret`). WATI is
-    // waited for ten seconds: the order is already marked, and a send that
-    // never ended would leave it so.
+    // Taken by WATI is "sent", not "arrived": a number that is not on WhatsApp
+    // is accepted too, and the cron's delivery check finds that out and tells
+    // the buyer (giftshop/whatsappDelivery.ts). Only a refusal fails here, and
+    // WATI's reason for one is not in `error`. The card's link is the card, so
+    // the values go to no log (`secret`). WATI is waited for ten seconds: the
+    // order is already marked, and a send that never ended would leave it so.
     const failure = parameters
       ? whatsappSendFailure(
           await sendTemplateMessage(order.recipient_phone, GIFT_WHATSAPP_TEMPLATE, parameters, {

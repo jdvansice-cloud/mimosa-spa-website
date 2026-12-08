@@ -76,17 +76,20 @@ describe('giftWhatsappParameters', () => {
   })
 })
 
-// What WATI answers to a send. Seen with two real messages on 7 Dec 2026: a
-// number with WhatsApp gets `result: true, validWhatsAppNumber: true`; a
-// landline gets `result: true` too, with `validWhatsAppNumber: false`, and the
-// message then fails. A refusal carries its reason in `info` or `message`.
+// What WATI answers to a send. A refusal carries its reason in `info` or
+// `message`. A message it takes comes with `validWhatsAppNumber`, and that is
+// not what becomes of the message: on 7 Dec 2026 it was `false` for a landline
+// (the message failed), and on 7 and 8 Dec 2026 it was `false` for two mobiles
+// WATI had never written to, whose gifts arrived while the site told their
+// buyers they had not. What became of a message is asked afterwards
+// (whatsappDeliveryOutcome).
 describe('whatsappSendFailure', () => {
-  it('is nothing when WATI took the message for a number on WhatsApp', () => {
+  it('is nothing when WATI took the message', () => {
     expect(whatsappSendFailure({ result: true, validWhatsAppNumber: true })).toBeNull()
     expect(whatsappSendFailure({ result: true })).toBeNull()
   })
-  it('counts a message WATI took for a number that is not on WhatsApp as not sent', () => {
-    expect(whatsappSendFailure({ result: true, validWhatsAppNumber: false })).toBe('not on WhatsApp')
+  it('is nothing when WATI took the message and doubts the number: the delivery check says what became of it', () => {
+    expect(whatsappSendFailure({ result: true, validWhatsAppNumber: false })).toBeNull()
   })
   it('keeps the reason of a refusal, wherever WATI wrote it', () => {
     expect(whatsappSendFailure({ result: false, info: 'Template not found' })).toBe('Template not found')

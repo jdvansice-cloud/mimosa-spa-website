@@ -16,9 +16,10 @@ const WATI_ACCESS_TOKEN = process.env.WATI_ACCESS_TOKEN || process.env.WATI_API_
 /**
  * What a send answers. `error` is ours (not configured, a refused number, the
  * network, an HTTP error); the rest is WATI's own answer, handed back whole.
- * WATI writes the reason of a refusal in `info` or `message`, and answers
- * `result: true` with `validWhatsAppNumber: false` for a number that is not on
- * WhatsApp (seen with a real send to a landline on 7 Dec 2026).
+ * WATI writes the reason of a refusal in `info` or `message`. With a message
+ * it takes it answers `validWhatsAppNumber`, which does not say what becomes
+ * of the message: `false` was seen for a landline whose message failed (7 Dec
+ * 2026) and for mobiles new to WATI whose messages arrived (7 and 8 Dec 2026).
  */
 export interface WatiResponse {
   result: boolean

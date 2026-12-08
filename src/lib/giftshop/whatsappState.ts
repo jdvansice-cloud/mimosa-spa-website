@@ -13,6 +13,7 @@ export interface WhatsappStateRow {
 
 /** The reasons the site and WATI write, in Spanish; any other is shown as written. */
 const REASONS: Record<string, string> = {
+  // No longer written (WATI's word at the send proved wrong, 8 Dec 2026): kept for the orders that carry it.
   'not on WhatsApp': 'el número no tiene WhatsApp',
   'placeholder phone': 'el número no es válido',
   'no recipient name': 'falta el nombre de quien recibe',

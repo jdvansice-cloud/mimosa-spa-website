@@ -892,14 +892,28 @@ describe('an issued card that is delivered by WhatsApp', () => {
     expect(emails()).toEqual(['purchase to ana@example.com', 'purchase to ventas@mimosa.example'])
   })
 
-  it('does not count a message as sent when WATI says the number is not on WhatsApp', async () => {
+  // WATI's word on the number when it takes a message is not what becomes of
+  // the message: on 7 and 8 Dec 2026 it doubted two mobiles it had never
+  // written to, both gifts arrived, and both buyers had been told they had not.
+  it('counts a message WATI took as sent when WATI doubts the number, and tells the buyer nothing', async () => {
     seedWhatsapp()
-    world.watiNotOnWhatsapp = true
+    world.watiDoubtsNumber = true
 
     await deliverOrder('gc1')
 
     expect(world.whatsapps).toHaveLength(1)
-    expect(order()).toMatchObject({ whatsapp_sent_at: null, whatsapp_error: 'not on WhatsApp' })
+    expect(order().whatsapp_sent_at).not.toBeNull()
+    expect(order().whatsapp_error).toBeNull()
+    expect(emails()).toEqual([])
+  })
+
+  it('does not send to a number no message can go to, and says why', async () => {
+    seedWhatsapp({ recipient_phone: '50760000000' })
+
+    await deliverOrder('gc1')
+
+    expect(world.whatsapps).toEqual([])
+    expect(order()).toMatchObject({ whatsapp_sent_at: null, whatsapp_error: 'placeholder phone' })
   })
 
   it('does not send a card with no recipient name, and says why', async () => {
@@ -1010,8 +1024,7 @@ describe('an issued card that is delivered by WhatsApp', () => {
     })
 
     it('does not write to the spa when the number is the reason', async () => {
-      seedWhatsapp()
-      world.watiNotOnWhatsapp = true
+      seedWhatsapp({ recipient_phone: '50760000000' })
 
       await deliverOrder('gc1')
 
@@ -1032,7 +1045,7 @@ describe('an issued card that is delivered by WhatsApp', () => {
 
     it('tells the buyer, with the card and a way to send it themselves', async () => {
       seedWhatsapp()
-      world.watiNotOnWhatsapp = true
+      world.watiRefuses = true
 
       await deliverOrder('gc1')
 

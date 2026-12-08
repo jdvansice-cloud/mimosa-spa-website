@@ -246,8 +246,17 @@ Dos envíos reales, pedidos por el dueño:
 - A un teléfono fijo (sin WhatsApp): WATI aceptó el envío, pero respondió que el
   número no tiene WhatsApp, y después dejó el mensaje como `FAILED`.
 
-Por eso el sitio cuenta un mensaje como enviado solo cuando WATI responde que el
-número tiene WhatsApp, y después le pregunta a WATI si llegó.
+### Corrección (8 dic 2026)
+
+Con ventas reales se vio que esa respuesta de WATI al enviar ("el número no
+tiene WhatsApp") no es confiable: la dio para dos celulares a los que WATI nunca
+les había escrito, y los dos mensajes **llegaron** (`DELIVERED`). El sitio ya les
+había avisado por correo a quienes compraron que el regalo no se había entregado.
+
+Por eso ahora el sitio cuenta como enviado todo mensaje que WATI acepta, y lo
+único que decide si llegó o falló es lo que WATI reporta después (`DELIVERED` o
+`FAILED`). Un número que de verdad no tiene WhatsApp se le avisa a quien compró
+unos minutos después del envío, no al instante.
 
 ### Qué pasa cuando el mensaje no llega
 
@@ -257,8 +266,7 @@ número tiene WhatsApp, y después le pregunta a WATI si llegó.
   cuenta como fallido ("WATI no respondió").
 - Después del envío, el sitio le pregunta a WATI por cada mensaje: cada 10
   minutos durante la primera hora y luego una vez por hora, hasta 48 horas.
-- Si WATI rechaza el envío, responde que el número no tiene WhatsApp, o reporta
-  que el mensaje no se entregó:
+- Si WATI rechaza el envío, o después reporta que el mensaje no se entregó:
   - el pedido aparece en `/admin/giftcards/orders` con `💬✗` en rojo y el motivo;
   - quien compró recibe **un solo correo** ("No pudimos entregar tu Gift Card
     por WhatsApp") con el enlace de la tarjeta y el botón "Enviar por WhatsApp"
