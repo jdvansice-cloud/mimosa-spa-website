@@ -150,14 +150,63 @@ describe('the actions on a gift card order, for gift card staff locked to a bran
     expect(world.giftCardSaleBranches).toEqual([])
   })
 
-  it('refuses the desk of the other branch, and posts nothing', async () => {
+  // The desk of the other branch looks the online sales up for a customer who
+  // calls, and does nothing to them: not even what the shop branch's desk may.
+  it('refuses the desk of the other branch, says it only looks, and posts nothing', async () => {
     seedShop(failedSale(), [issuedCard()])
     asDeskOf('cde')
+    const before = JSON.stringify(world.tables)
 
     const answer = await act({ action: 'retry_mindbody' })
 
     expect(answer.status).toBe(403)
-    expect(answer.body.error).toMatch(/ventas online/)
+    expect(answer.body.error).toMatch(/solo puede consultar/)
+    expect(world.giftCardSaleBranches).toEqual([])
+    expect(JSON.stringify(world.tables)).toBe(before)
+  })
+
+  it('refuses the desk of the other branch "mark as paid" and an action nobody knows, and leaves the order unpaid', async () => {
+    seedShop(finishedOrder({ status: 'pending', paid_at: null, tilopay_tpt: null }), [])
+    asDeskOf('cde')
+    const before = JSON.stringify(world.tables)
+
+    const paid = await act({ action: 'mark_paid', tpt: '6590904' })
+    const unknown = await act({ action: 'something_new' })
+
+    expect(paid.status).toBe(403)
+    expect(paid.body.error).toMatch(/solo puede consultar/)
+    expect(unknown.status).toBe(403)
+    expect(world.giftCardSaleBranches).toEqual([])
+    expect(JSON.stringify(world.tables)).toBe(before)
+  })
+
+  // "Reenviar" of the list sends everything again, the WhatsApp included.
+  it('refuses the desk of the other branch the "Reenviar" of the list, and messages nobody', async () => {
+    seedShop(
+      finishedOrder({ delivery_whatsapp: true, recipient_phone: '50761234567', whatsapp_sent_at: '2026-12-06T15:00:00.000Z' }),
+      [issuedCard()]
+    )
+    asDeskOf('cde')
+    const before = JSON.stringify(world.tables)
+
+    const answer = await act({ action: 'resend' })
+
+    expect(answer.status).toBe(403)
+    expect(answer.body.error).toMatch(/solo puede consultar/)
+    expect(world.emails).toEqual([])
+    expect(world.whatsapps).toEqual([])
+    expect(JSON.stringify(world.tables)).toBe(before)
+  })
+
+  it('refuses a desk whose branch is not known, and posts nothing', async () => {
+    seedShop(failedSale(), [issuedCard()])
+    asDeskOf('cde')
+    who.ctx = { userId: 'desk-1', email: null, locationConfigId: 'cfg-gone' }
+
+    const answer = await act({ action: 'retry_mindbody' })
+
+    expect(answer.status).toBe(403)
+    expect(answer.body.error).toMatch(/no tiene acceso a las ventas online/)
     expect(world.giftCardSaleBranches).toEqual([])
     expect(order()).toMatchObject({ mindbody_status: 'failed' })
   })
@@ -188,9 +237,10 @@ describe('the actions on a gift card order, for gift card staff locked to a bran
 })
 
 // Any gift card staff may send the email of an online card again from the card
-// page (the "Tarjetas online" screen stays closed to the desks without access).
-// A gift still waiting for its day is not sent early by a desk without access.
-describe('resending the email of an online card, for a desk with no access to the online sales', () => {
+// page ("Reenviar correo", which asks for the email alone). The desk that only
+// looks at the online sales keeps that button and gets nothing else: not the
+// "Reenviar" of the list, and not a gift still waiting for its day.
+describe('resending the email of an online card from the card page, for a desk that does not work on the online sales', () => {
   const asDeskOf = (branch: 'cde' | 'sf') => {
     who.ctx = { userId: 'desk-1', email: null, locationConfigId: `cfg-${branch}` }
     world.tables.gift_card_serial_config = [
@@ -204,7 +254,7 @@ describe('resending the email of an online card, for a desk with no access to th
     seedShop(finishedOrder(), [issuedCard()])
     asDeskOf('cde')
 
-    const answer = await act({ action: 'resend' })
+    const answer = await act(EMAIL_ONLY_RESEND)
 
     expect(answer).toEqual({ status: 200, body: { ok: true } })
     expect(world.emails.some((mail) => mail.to === 'luis@example.com')).toBe(true)
@@ -215,7 +265,7 @@ describe('resending the email of an online card, for a desk with no access to th
     seedShop(finishedOrder({ scheduled_send_at: tomorrow(), email_sent_at: null }), [issuedCard()])
     asDeskOf('cde')
 
-    const answer = await act({ action: 'resend' })
+    const answer = await act(EMAIL_ONLY_RESEND)
 
     expect(answer.status).toBe(409)
     expect(answer.body.error).toMatch(/^Este regalo está programado para el .+\. Todavía no se ha enviado\.$/)
@@ -224,12 +274,27 @@ describe('resending the email of an online card, for a desk with no access to th
     expect(world.emails).toEqual([])
   })
 
+  // A lock that points at no branch: the email alone, as for every desk.
+  it('sends it for a desk whose branch is not known, and only when the email alone is asked for', async () => {
+    seedShop(finishedOrder(), [issuedCard()])
+    asDeskOf('cde')
+    who.ctx = { userId: 'desk-1', email: null, locationConfigId: 'cfg-gone' }
+
+    const everything = await act({ action: 'resend' })
+    expect(everything.status).toBe(403)
+    expect(world.emails).toEqual([])
+
+    const emailAlone = await act(EMAIL_ONLY_RESEND)
+    expect(emailAlone).toEqual({ status: 200, body: { ok: true } })
+    expect(world.emails.some((mail) => mail.to === 'luis@example.com')).toBe(true)
+  })
+
   it('refuses someone who is not signed in as gift card staff, and sends nothing', async () => {
     seedShop(finishedOrder(), [issuedCard()])
     asDeskOf('cde')
     who.ctx = null
 
-    const answer = await act({ action: 'resend' })
+    const answer = await act(EMAIL_ONLY_RESEND)
 
     expect(answer.status).toBe(401)
     expect(world.emails).toEqual([])
@@ -278,7 +343,7 @@ describe('resending the email of an online card, for a desk with no access to th
     asDeskOf('cde')
     world.failedReads = ['gift_card_serial_config']
 
-    const answer = await act({ action: 'resend' })
+    const answer = await act(EMAIL_ONLY_RESEND)
 
     expect(answer.status).toBe(500)
     expect(world.emails).toEqual([])
@@ -358,7 +423,8 @@ describe('resending the email of a refunded purchase', () => {
       asDeskOf(branch)
       const before = { ...order() }
 
-      const answer = await act({ action: 'resend' })
+      // From the card page, the one place both desks can ask from.
+      const answer = await act(EMAIL_ONLY_RESEND)
 
       expect(answer).toEqual({ status: 403, body: { error: 'Con reembolso: consultar a la gerencia' } })
       expect(world.emails).toEqual([])

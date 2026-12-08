@@ -57,12 +57,20 @@ describe('getAdminScope', () => {
     })
   })
 
-  it('does not give them to the desk of the other branch', async () => {
+  // To look only: the screens and their APIs keep that desk from every action.
+  it('gives them to the desk of the other branch too', async () => {
     state.userId = 'desk-cde'
 
     expect(await getAdminScope()).toEqual({
-      isLocationRestricted: true, locationName: 'Costa del Este', isMobileManager: false, onlineSales: false,
+      isLocationRestricted: true, locationName: 'Costa del Este', isMobileManager: false, onlineSales: true,
     })
+  })
+
+  it('does not give them to a desk while the shop names no branch for its sales', async () => {
+    state.userId = 'desk-cde'
+    state.tables.gc_shop_settings = []
+
+    expect((await getAdminScope()).onlineSales).toBe(false)
   })
 
   it('follows the shop setting when the sales are recorded at the other branch', async () => {

@@ -3,13 +3,16 @@ import { getGiftCardAdminContext } from '@/lib/giftcards/auth'
 import { giftshopAdminClient } from '@/lib/giftshop/data'
 import { onlineSalesGate } from '@/lib/giftcards/onlineSalesGate'
 
+// The contact of the buyer and of the recipient is for a desk answering a
+// customer: who bought, who it is for, and where the gift was sent.
 const LIST_COLUMNS =
-  'id, order_number, status, item_name, item_kind, total_cents, buyer_name, buyer_email, recipient_name, mindbody_status, tilopay_method, mindbody_tender, email_sent_at, delivery_whatsapp, whatsapp_sent_at, whatsapp_error, scheduled_send_at, gift_card_id, created_at, paid_at, fulfillment_error, mindbody_error'
+  'id, order_number, status, item_name, item_kind, total_cents, buyer_name, buyer_email, buyer_phone, recipient_name, recipient_email, recipient_phone, mindbody_status, tilopay_method, mindbody_tender, email_sent_at, delivery_whatsapp, whatsapp_sent_at, whatsapp_error, scheduled_send_at, gift_card_id, created_at, paid_at, fulfillment_error, mindbody_error'
 /** What became of a WhatsApp gift: arrived, and whether the buyer was told of a failure (lib/giftshop/whatsappState.ts). */
 const DELIVERY_COLUMNS = 'whatsapp_delivered_at, whatsapp_failure_notified_at'
 
 // GET /api/admin/giftcards/orders — online shop orders list. For a full
-// admin, and for the desk of the branch these sales are recorded at.
+// admin, for the desk of the branch these sales are recorded at and, to look
+// only, for the desk of the other branch (every card, as a full admin sees).
 export async function GET(request: NextRequest) {
   const ctx = await getGiftCardAdminContext()
   if (!ctx) return NextResponse.json({ error: 'Unauthorized' }, { status: 401 })

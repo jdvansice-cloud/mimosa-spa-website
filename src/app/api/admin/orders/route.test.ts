@@ -3,7 +3,8 @@ import { NextRequest } from 'next/server'
 import { fakeSupabase, type FakeTables } from '@/lib/testing/fakeSupabase'
 
 // The list behind "Ventas online": every order paid on the site. For a full
-// admin, and for the desk of the branch those sales are recorded at.
+// admin, for the desk of the branch those sales are recorded at, and, to look
+// only, for the desk of the other branch.
 
 const state = vi.hoisted(() => ({
   ctx: null as { userId: string; email: null; locationConfigId: string | null } | null,
@@ -85,8 +86,21 @@ describe('GET /api/admin/orders', () => {
     expect(answer.body.access).toBe('branch')
   })
 
-  it('refuses the desk of the other branch, and shows it no order', async () => {
+  // Customers call either spa about what they bought on the site.
+  it('lists them for the desk of the other branch, and tells the screen that desk only looks', async () => {
     as('cfg-cde')
+
+    const answer = await list()
+
+    expect(answer.status).toBe(200)
+    expect(answer.body.data.map((o: { order_number: string }) => o.order_number)).toEqual(['MO-0004AB'])
+    expect(answer.body.data[0].items).toHaveLength(1)
+    expect(answer.body.data[0].payments).toHaveLength(1)
+    expect(answer.body.access).toBe('view')
+  })
+
+  it('refuses a desk whose branch is not known, and shows it no order', async () => {
+    as('cfg-gone')
 
     const answer = await list()
 
@@ -125,6 +139,15 @@ describe('GET /api/admin/orders', () => {
 
     it('shows a full admin both', async () => {
       as(null)
+
+      const answer = await list()
+
+      expect(answer.body.data.map((o: { order_number: string }) => o.order_number)).toEqual(['MO-0009ZZ', 'MO-0004AB'])
+    })
+
+    // A customer may call either spa, whichever branch the order was recorded at.
+    it('shows the desk that only looks both', async () => {
+      as('cfg-cde')
 
       const answer = await list()
 

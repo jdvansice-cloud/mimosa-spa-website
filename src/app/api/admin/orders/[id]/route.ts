@@ -60,7 +60,8 @@ function notDone(res: TilopayModificationResult, rejected: string) {
  * The desk of the branch online sales are recorded at may do `retry` and
  * `card_value_checked`. A refund, `pos_refund_done` included, and whatever else
  * moves money or rests on what the Tilopay portal shows stays with administration
- * (lib/giftcards/onlineSalesAccess.ts).
+ * (lib/giftcards/onlineSalesAccess.ts). The desk of the other branch only looks
+ * at the online sales: every action here is refused it.
  */
 export async function POST(
   request: NextRequest,

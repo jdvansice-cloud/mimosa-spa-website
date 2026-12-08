@@ -14,8 +14,9 @@ export function isOnlineSalesPage(pathname: string): boolean {
 /**
  * Issue, the issued list, a card's detail / print / edit pages, the staff
  * manual and "Por entregar" (the cards to be picked up at the desk's spa; its
- * API shows a desk only its own spa), for every branch. The online sales pages only for the branch that
- * manages them (lib/giftcards/onlineSalesAccess.ts).
+ * API shows a desk only its own spa), for every branch. The online sales pages
+ * for the branch that manages them and, to look only, for the other branch
+ * (lib/giftcards/onlineSalesAccess.ts).
  */
 export function locationAdminMayOpen(pathname: string, onlineSales: boolean): boolean {
   return (
@@ -45,7 +46,9 @@ export async function branchDeskMayOpen(
 ): Promise<boolean> {
   if (!isOnlineSalesPage(pathname)) return locationAdminMayOpen(pathname, false)
   try {
-    return (await onlineSalesAccess(serviceClient(), locationConfigId)) === 'branch'
+    // 'view' opens the pages too: their APIs refuse that desk every action.
+    const access = await onlineSalesAccess(serviceClient(), locationConfigId)
+    return access === 'branch' || access === 'view'
   } catch (e) {
     console.error(`admin guard: ${pathname} kept closed,`, e instanceof Error ? e.message : e)
     return false

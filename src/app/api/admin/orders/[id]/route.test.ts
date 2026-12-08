@@ -828,14 +828,34 @@ describe('POST /api/admin/orders/[id] by gift card staff locked to a branch', ()
     }
   )
 
-  it('refuses the desk of the other branch, and issues nothing', async () => {
+  // The desk of the other branch looks the online sales up for a customer who
+  // calls, and does nothing to them: not even what the shop branch's desk may.
+  it.each([
+    'retry', 'capture', 'void', 'refund', 'pos_refund_done', 'hold_released', 'charge_confirmed',
+    'card_value_checked', 'close_uncharged', 'no_charge_confirmed', 'something_new',
+  ])('refuses the desk of the other branch "%s", says it only looks, and leaves everything as it was', async (action) => {
     paidAndUnfinished()
     asDeskOf('cde')
+    const before = JSON.stringify(world.tables)
+
+    const res = await act(action)
+
+    expect(res.status).toBe(403)
+    expect((await res.json()).error).toMatch(/solo puede consultar/)
+    // Nothing asked of Tilopay or Mindbody, no card issued, no row written.
+    expect(world.calls).toEqual([])
+    expect(JSON.stringify(world.tables)).toBe(before)
+  })
+
+  it('refuses a desk whose branch is not known, and issues nothing', async () => {
+    paidAndUnfinished()
+    asDeskOf('cde')
+    who.ctx = { email: 'desk@example.com', locationConfigId: 'cfg-gone' }
 
     const res = await retry()
 
     expect(res.status).toBe(403)
-    expect((await res.json()).error).toMatch(/ventas online/)
+    expect((await res.json()).error).toMatch(/no tiene acceso a las ventas online/)
     expect(world.calls).toEqual([])
     expect(order().status).toBe('captured')
   })

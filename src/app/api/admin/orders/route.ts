@@ -6,7 +6,9 @@ import { adminCardSummary, type AdminCardSummary } from '@/lib/orders/giftCardIt
 import { onlineSalesGate } from '@/lib/giftcards/onlineSalesGate'
 
 // GET /api/admin/orders — unified checkout orders (services + gift cards).
-// For a full admin, and for the desk of the branch online sales are recorded at.
+// For a full admin, for the desk of the branch online sales are recorded at
+// and, to look only, for the desk of the other branch (every order, as a full
+// admin sees).
 export async function GET(request: NextRequest) {
   const ctx = await getGiftCardAdminContext()
   if (!ctx) return NextResponse.json({ error: 'Unauthorized' }, { status: 401 })

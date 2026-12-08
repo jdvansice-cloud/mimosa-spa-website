@@ -3,7 +3,8 @@ import { NextRequest } from 'next/server'
 import { fakeSupabase, type FakeTables } from '@/lib/testing/fakeSupabase'
 
 // The list behind "Tarjetas online": every gift card sold on the site. For a
-// full admin, and for the desk of the branch those sales are recorded at.
+// full admin, for the desk of the branch those sales are recorded at, and, to
+// look only, for the desk of the other branch.
 
 const state = vi.hoisted(() => ({
   ctx: null as { userId: string; email: null; locationConfigId: string | null } | null,
@@ -84,14 +85,38 @@ describe('GET /api/admin/giftcards/orders', () => {
     expect(answer.body.access).toBe('branch')
   })
 
-  it('refuses the desk of the other branch, and shows it no order', async () => {
+  // Customers call either spa about what they bought on the site.
+  it('lists them for the desk of the other branch, and tells the screen that desk only looks', async () => {
     as('cfg-cde')
+
+    const answer = await list()
+
+    expect(answer.status).toBe(200)
+    expect(answer.body.data.map((o: { order_number: string }) => o.order_number)).toEqual(['MO-0005CD-G1', 'MO-0004AB-G1'])
+    expect(answer.body.access).toBe('view')
+  })
+
+  it('refuses a desk whose branch is not known, and shows it no order', async () => {
+    as('cfg-gone')
 
     const answer = await list()
 
     expect(answer.status).toBe(403)
     expect(answer.body.error).toMatch(/ventas online/)
     expect(answer.body.data).toBeUndefined()
+  })
+
+  // What a desk needs to answer a customer: who bought, who it is for, and
+  // where the gift was sent.
+  it('reads the contact of the buyer and of the recipient', async () => {
+    as('cfg-cde')
+
+    await list()
+
+    const asked = state.asked[0].split(',').map((c) => c.trim())
+    expect(asked).toEqual(
+      expect.arrayContaining(['buyer_name', 'buyer_email', 'buyer_phone', 'recipient_name', 'recipient_email', 'recipient_phone'])
+    )
   })
 
   it('shows no order when the access could not be checked', async () => {
@@ -132,6 +157,16 @@ describe('GET /api/admin/giftcards/orders', () => {
       const answer = await list()
 
       expect(answer.body.data).toHaveLength(4)
+    })
+
+    // A customer may call either spa, whichever branch the card was recorded at.
+    it('shows the desk that only looks all of them', async () => {
+      as('cfg-cde')
+
+      const answer = await list()
+
+      expect(answer.body.data.map((o: { order_number: string }) => o.order_number))
+        .toEqual(['MO-0010YY-G1', 'MO-0009ZZ-G1', 'MO-0005CD-G1', 'MO-0004AB-G1'])
     })
   })
 })

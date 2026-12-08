@@ -4,13 +4,18 @@ import { mayDoOnlineSalesAction, onlineSalesScope, type OnlineSalesScope } from 
 
 /**
  * Either the answer to send back, or what the caller may do on these screens:
- * everything, or the work of one branch's desk on the sales recorded there
- * (`locationId`, the Mindbody branch).
+ * everything, the work of one branch's desk on the sales recorded there
+ * (`locationId`, the Mindbody branch), or looking at every sale and nothing
+ * else ('view', the other branch's desk).
+ *
+ * `reason` says why a desk was refused for who it is, not for what it asked:
+ * it has no access to the online sales, or it only looks at them.
  */
 export type OnlineSalesGate =
-  | { refused: NextResponse; access?: undefined; reason?: 'no_online_access' }
+  | { refused: NextResponse; access?: undefined; reason?: 'no_online_access' | 'view_only' }
   | { refused: null; access: 'full' }
   | { refused: null; access: 'branch'; locationId: number }
+  | { refused: null; access: 'view' }
 
 /** The answer for a sale that is another branch's. Nothing was done to it. */
 export const otherBranchSale = () =>
@@ -24,6 +29,9 @@ export const otherBranchSale = () =>
  * Asked before anything is read or done, so a refusal leaves everything as it
  * was. An access that could not be checked is a refusal that says so: it is
  * not taken for a yes (the list would show every order) nor for a no.
+ *
+ * With `act` (an action route), the desk that only looks is refused whatever
+ * the action is. Without it (a list), that desk goes on.
  */
 export async function onlineSalesGate(
   supabase: SupabaseClient,
@@ -46,6 +54,15 @@ export async function onlineSalesGate(
     return {
       refused: NextResponse.json({ error: 'Tu usuario no tiene acceso a las ventas online.' }, { status: 403 }),
       reason: 'no_online_access',
+    }
+  }
+  if (act && scope.access === 'view') {
+    return {
+      refused: NextResponse.json(
+        { error: 'Este usuario solo puede consultar las ventas online. No se hizo ningún cambio: los cambios los hace la gerencia.' },
+        { status: 403 }
+      ),
+      reason: 'view_only',
     }
   }
   if (act && !mayDoOnlineSalesAction(scope.access, act.screen, act.action)) {

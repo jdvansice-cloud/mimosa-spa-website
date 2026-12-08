@@ -21,13 +21,15 @@ type OrderRow = PickupOrderRow & {
 //                   (lost-redirect case); requires typing the tpt id
 // The desk of the branch these sales are recorded at may do the first two;
 // mark_paid stays with administration (lib/giftcards/onlineSalesAccess.ts).
+// The desk of the other branch only looks at the online sales: it is refused
+// all three.
 // `resend` is also open to any gift card staff, from the card page: it sends
 // the card's email again. The page asks for the email alone, so a recipient
 // who has the WhatsApp is not messaged again; the WhatsApp goes again only
-// from the orders list, which asks first. A desk with no access to the online
-// sales, or the shop branch's desk on a card recorded at another branch, does
-// not send a gift that is still waiting for its day. No desk resends a
-// refunded purchase.
+// from the orders list, which asks first. A desk that does not work on the
+// online sales gets the email alone and nothing else here. Such a desk, or the
+// shop branch's desk on a card recorded at another branch, does not send a
+// gift that is still waiting for its day. No desk resends a refunded purchase.
 export async function POST(
   request: NextRequest,
   { params }: { params: Promise<{ id: string }> }
@@ -42,10 +44,14 @@ export async function POST(
   // Every desk may send an online card's email again; the other actions keep
   // the gate. The access is read once, so a failed read is a refusal that says so.
   const gate = await onlineSalesGate(supabase, ctx, { screen: 'card', action })
-  // The one thing a desk with no access to the online sales may do here: send an
-  // email again. Only the gate's own "no online access" reason is let through,
-  // and only for this action; the desk is never treated as a branch or full admin.
-  const deskWithoutAccess = action === 'resend' && gate.refused !== null && gate.reason === 'no_online_access'
+  // The one thing a desk that does not work on the online sales may do here:
+  // send a card's email again, as the card page asks (the email alone, never
+  // the "Reenviar" of the list, which also sends the WhatsApp). Only the gate's
+  // own two reasons are let through, and only for this; the desk is never
+  // treated as a branch or full admin.
+  const deskWithoutAccess =
+    action === 'resend' && body.channel === 'email' &&
+    gate.refused !== null && (gate.reason === 'no_online_access' || gate.reason === 'view_only')
   if (gate.refused && !deskWithoutAccess) return gate.refused
 
   // A desk resending reads the whole row: the refund columns of a shop order

@@ -10,6 +10,7 @@ import {
   needsAttention, posRefundPending, refundQuestion,
 } from '@/lib/orders/paidStatus'
 import type { AdminCardSummary } from '@/lib/orders/giftCardItems'
+import { showsOrderBranch } from '@/lib/giftshop/supportLines'
 
 interface OrderItem {
   item_type: string
@@ -106,9 +107,10 @@ export default function AdminPedidosPage() {
   const [releaseRefused, setReleaseRefused] = useState<string | null>(null)
   const [onlyAttention, setOnlyAttention] = useState(false)
   const [expanded, setExpanded] = useState<string | null>(null)
-  // What this admin may do here: everything, or what the desk of the branch
-  // online sales are recorded at may (lib/giftcards/onlineSalesAccess.ts). The
-  // API refuses the rest either way; this only keeps those buttons off screen.
+  // What this admin may do here: everything, what the desk of the branch
+  // online sales are recorded at may, or nothing but look ('view', the desk of
+  // the other branch: lib/giftcards/onlineSalesAccess.ts). The API refuses the
+  // rest either way; this only keeps those buttons off screen.
   const [access, setAccess] = useState<OnlineSalesAccess>('full')
   const may = (action: string) => mayDoOnlineSalesAction(access, 'order', action)
 
@@ -210,7 +212,7 @@ export default function AdminPedidosPage() {
         {o.order_number}
       </button>
       <p className="text-[11px] text-warm-gray-500">{dt(o.created_at)}</p>
-      <p className="text-[11px] text-warm-gray-500">{siteLabel(o.location_id)}</p>
+      {showsOrderBranch(access, o) && <p className="text-[11px] text-warm-gray-500">{siteLabel(o.location_id)}</p>}
     </>
   )
 
@@ -431,7 +433,7 @@ export default function AdminPedidosPage() {
         <div className="mt-2">{itemsCell(o, true)}</div>
         <dl className="mt-3 space-y-1">
           <CardField label="Cliente">{o.buyer_name ?? o.buyer_email}</CardField>
-          <CardField label="Sucursal">{siteLabel(o.location_id)}</CardField>
+          {showsOrderBranch(access, o) && <CardField label="Sucursal">{siteLabel(o.location_id)}</CardField>}
           <CardField label="Creada">{dt(o.created_at)}</CardField>
           <CardField label="Mindbody">{mindbodyCell(o)}</CardField>
         </dl>
@@ -461,7 +463,8 @@ export default function AdminPedidosPage() {
       }
     >
       <div className="space-y-4">
-        {attentionCount > 0 && !onlyAttention && (
+        {/* A list of work to do: not shown to the desk that only looks. */}
+        {attentionCount > 0 && !onlyAttention && access !== 'view' && (
           <div className="flex items-center gap-2 rounded-lg bg-amber-50 px-4 py-3 text-sm text-amber-800">
             <AlertTriangle className="h-4 w-4 shrink-0" />
             {attentionCount} pedido(s) necesitan atención (proceso incompleto, reembolso por registrar, retención sin liberar o gift card con valor distinto).
@@ -471,6 +474,13 @@ export default function AdminPedidosPage() {
           <p className="rounded-lg bg-beige/60 px-4 py-3 text-sm text-warm-gray-500">
             Estas ventas se registran en tu sucursal. Aquí puedes reintentar un pedido pagado que quedó incompleto y confirmar
             el valor de una tarjeta que ya corregiste en Mindbody. Reembolsos, anulaciones y cierres los hace administración.
+          </p>
+        )}
+        {access === 'view' && (
+          <p className="rounded-lg bg-beige/60 px-4 py-3 text-sm text-warm-gray-500">
+            Pantalla de solo consulta, para responder a un cliente sobre su compra en línea. Desde esta pantalla no se hace
+            ningún cambio en un pedido: cualquier cambio lo hace la gerencia. Un clic en el número del pedido muestra el
+            detalle del pago.
           </p>
         )}
         {actionError && (

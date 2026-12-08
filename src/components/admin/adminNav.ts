@@ -123,7 +123,8 @@ export const LOCATION_ADMIN_ITEMS: NavItem[] = [
 ]
 
 /**
- * Two more for the branch the online shop records its sales at
+ * Two more for the branch the online shop records its sales at, and for the
+ * other branch, whose desk only looks at them
  * (lib/giftcards/onlineSalesAccess.ts): the orders paid on the site, and each
  * gift card sold there. The first only while buying through the bag is on, as
  * in the full menu.
@@ -179,7 +180,7 @@ export function resolveNav(
   { isMobileManager, isLocationRestricted, onlineSales = false, pickupEnabled = false, pickupPending = 0 }: {
     isMobileManager: boolean
     isLocationRestricted: boolean
-    /** Location-restricted staff of the branch that manages the online sales. */
+    /** Location-restricted staff that gets the online sales screens: to work on them, or only to look. */
     onlineSales?: boolean
     /** Pick-up at a spa is on (GET /api/admin/giftcards/pickups `enabled`). */
     pickupEnabled?: boolean
