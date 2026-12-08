@@ -3,10 +3,18 @@ import { NextRequest, NextResponse } from 'next/server'
 import { createClient as createServiceClient } from '@supabase/supabase-js'
 import { sendOtpCode } from '@/lib/booking/wati'
 import { newPhoneCode } from '@/lib/portal/phoneCode'
-import { whatsAppNumber } from '@/lib/portal/phones'
+import { isSendableWhatsAppNumber, whatsAppNumber } from '@/lib/portal/phones'
 
 /** Codes one phone can be sent in an hour. Each code gets five tries (lib/portal/phoneCode.ts). */
 const MAX_CODES_PER_HOUR = 5
+
+// What the visitor reads when no code went out. The sign-in pages show this
+// route's `error` as it comes, so it is written for the visitor: what
+// happened and what to do next, never the sender's own reason.
+const NUMBER_CANNOT_RECEIVE =
+  'Ese número no puede recibir el código por WhatsApp. Revisa que esté completo (un celular de Panamá tiene 8 dígitos) o usa tu correo.'
+const CODE_NOT_SENT =
+  'No pudimos enviar el código por WhatsApp. Intenta de nuevo en unos minutos o usa tu correo.'
 
 function getServiceClient() {
   return createServiceClient(
@@ -38,11 +46,16 @@ export async function POST(request: NextRequest) {
     // The number the code is delivered to, written one way: it is what the
     // code is kept under, counted by and compared with.
     const normalizedPhone = whatsAppNumber(phone)
-    if (normalizedPhone.length < 8) {
-      return NextResponse.json(
-        { error: 'Número de teléfono inválido' },
-        { status: 400 }
-      )
+    // A number the sender would refuse (a digit missing, the 6000-0000 the
+    // desks type for "no phone"): said here, before a code is stored or
+    // counted. It used to reach the sender, and the visitor read its reason
+    // ("placeholder phone") under a 500. The log names the client, not the
+    // number.
+    if (!isSendableWhatsAppNumber(normalizedPhone)) {
+      // The id comes from the page: only its digits go to the log.
+      const client = String(clientId).replace(/\D/g, '').slice(0, 12) || 'unknown'
+      console.warn(`OTP not sent: the phone given for Mindbody client ${client} cannot receive WhatsApp`)
+      return NextResponse.json({ error: NUMBER_CANNOT_RECEIVE }, { status: 400 })
     }
 
     const serviceClient = getServiceClient()
@@ -164,10 +177,8 @@ export async function POST(request: NextRequest) {
         )
       }
 
-      return NextResponse.json(
-        { error: `Error al enviar código por WhatsApp: ${watiError}` },
-        { status: 500 }
-      )
+      // The reason is in the log line above; the visitor is told what to do.
+      return NextResponse.json({ error: CODE_NOT_SENT }, { status: 500 })
     }
 
     return NextResponse.json({ success: true })
