@@ -58,6 +58,8 @@ export interface OrderItemInput {
   gcDeliveryMethod?: 'email' | 'whatsapp' | 'self' | 'pickup'
   /** A 'pickup' card: the spa (gift_card_serial_config id) where it is collected. */
   gcPickupConfigId?: string
+  /** "De parte de": the name the card says it is from. */
+  gcFromName?: string
   gcRecipientPhone?: string
   gcDesignSlug?: string
   /** Catalogue face value; set only when the card is sold at a discount. */

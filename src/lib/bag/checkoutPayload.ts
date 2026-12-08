@@ -16,6 +16,7 @@ export function bagGiftCardsToCheckout(items: BagGiftCard[]) {
     if (g.deliveryMethod === 'whatsapp') set('recipientPhone', g.recipientPhone)
     set('designSlug', g.designSlug)
     set('message', g.message)
+    set('fromName', g.fromName)
     // A pick-up card has no send day.
     if (g.deliveryMethod !== 'pickup') set('deliveryDate', g.deliveryDate)
     return out

@@ -6,6 +6,7 @@ import { checkRateLimit, getClientIdentifier, RATE_LIMIT_AUTH } from '@/lib/book
 import { SITE_URL } from '@/lib/nav'
 import { resolveDelivery } from '@/lib/giftshop/delivery'
 import { pickupBranches } from '@/lib/giftshop/pickupBranches'
+import { cleanSenderName, senderNameAvailable } from '@/lib/giftshop/senderName'
 
 function orderNumber(): string {
   const d = new Date()
@@ -69,6 +70,12 @@ export async function POST(request: NextRequest) {
     return NextResponse.json({ error: 'La entrega por WhatsApp no está disponible todavía.' }, { status: 400 })
   }
 
+  // "De parte de": kept only once the database has its column (the migration is
+  // run by hand). Asked only when a name was sent, so any other order reads and
+  // writes exactly what it did before; until then the name is dropped silently.
+  const sentName = cleanSenderName(body.fromName)
+  const fromName = sentName && (await senderNameAvailable(supabase)) ? sentName : null
+
   // Abuse guard: ≤5 pending orders per buyer in 10 minutes.
   const tenMinAgo = new Date(Date.now() - 10 * 60 * 1000).toISOString()
   const { count } = await supabase
@@ -118,6 +125,7 @@ export async function POST(request: NextRequest) {
       delivery_whatsapp: delivery.deliveryWhatsapp,
       // Only a pick-up card names its spa: the column comes from a hand-run migration.
       ...(delivery.pickupConfigId ? { pickup_config_id: delivery.pickupConfigId } : {}),
+      ...(fromName ? { from_name: fromName } : {}),
       scheduled_send_at: scheduled,
       design_slug: typeof body.design === 'string' ? body.design.slice(0, 40) : 'general',
       locale,

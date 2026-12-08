@@ -21,6 +21,10 @@ const state = vi.hoisted(() => ({
   writesTaken: {} as Record<string, boolean[]>,
   /** The paid-order pipeline stops on a read the database did not answer (it throws, as the real one does). */
   pipelineStops: false,
+  /** The sender-name migration has not been run: gc_orders has no from_name column. */
+  noSenderColumn: false,
+  /** Every column list asked of gc_orders, in order. */
+  gcOrdersSelects: [] as string[],
 }))
 
 vi.mock('@/lib/nav', () => ({ SITE_URL: 'https://mimosa.example' }))
@@ -38,13 +42,16 @@ vi.mock('@/lib/booking/mindbody', () => ({
 }))
 vi.mock('@/lib/orders/pipeline', async () => {
   const { fakeSupabase } = await import('@/lib/testing/fakeSupabase')
+  const { withoutColumns } = await import('@/lib/testing/missingColumn')
   return {
-    ordersAdminClient: () =>
-      fakeSupabase(state.tables, {
+    ordersAdminClient: () => {
+      const client = fakeSupabase(state.tables, {
         defaults: { orders: () => ({ order_number: 'MO-0007AB' }) },
         readFails: (table) => { state.reads.push(table); return state.failReads.includes(table) },
         writeFails: (table) => state.writesTaken[table]?.shift() === false,
-      }),
+      })
+      return state.noSenderColumn ? withoutColumns(client, 'gc_orders', ['from_name'], state.gcOrdersSelects) : client
+    },
     runPaidOrderPipeline: async (orderId: string) => {
       state.paidWithoutCard.push(orderId)
       if (state.pipelineStops) throw new Error(`order ${orderId} could not be read (its items): the database did not answer`)
@@ -120,6 +127,8 @@ beforeEach(() => {
   state.failReads = []
   state.writesTaken = {}
   state.pipelineStops = false
+  state.noSenderColumn = false
+  state.gcOrdersSelects = []
   vi.stubGlobal('fetch', servicesRoute)
 })
 afterEach(() => vi.unstubAllGlobals())
@@ -414,5 +423,63 @@ describe('POST /api/checkout and a gift card picked up at a spa', () => {
     expect(state.reads).not.toContain('gift_card_serial_config')
     expect(state.reads.filter(t => t === 'gc_shop_settings')).toHaveLength(1)
     for (const row of state.tables.order_items) expect(row).not.toHaveProperty('gc_pickup_config_id')
+  })
+})
+
+describe('POST /api/checkout and the sender name ("De parte de")', () => {
+  const catalogue = () => [{ id: 'c1', kind: 'monetary', name_es: 'Gift Card $50', name_en: 'Gift Card $50',
+    amount_cents: 5000, is_active: true, default_design_slug: 'general' }]
+  const buy = (giftCards: Array<Record<string, unknown>>) =>
+    POST(new NextRequest('https://mimosa.example/api/checkout', {
+      method: 'POST',
+      headers: { 'x-forwarded-for': `203.0.113.${++caller}` },
+      body: JSON.stringify({ giftCards, buyerName: 'Ana Pérez', buyerEmail: 'ana@example.com' }),
+    }))
+  const emailCard = { catalogItemId: 'c1', recipientName: 'Eva', recipientEmail: 'eva@example.com', deliveryMethod: 'email' }
+  beforeEach(() => {
+    withTreatmentShop()
+    state.tables.gc_catalog_items = catalogue()
+    state.tables.gc_orders = []
+  })
+
+  it('stores the cleaned name on the line that sent it, when the columns exist', async () => {
+    const res = await buy([{ ...emailCard, fromName: '  Ana   y Luis ' }, emailCard])
+    expect(res.status).toBe(200)
+    const [named, plain] = state.tables.order_items
+    expect(named).toMatchObject({ gc_from_name: 'Ana y Luis', unit_price_cents: 5000 })
+    expect(plain).not.toHaveProperty('gc_from_name')
+  })
+  it('works for a treatment card too, and cuts a name of 200 characters to 80', async () => {
+    const res = await payForTreatmentCard({ fromName: 'x'.repeat(200) })
+    expect(res.status).toBe(200)
+    expect(state.tables.order_items[0].gc_from_name).toBe('x'.repeat(80))
+  })
+  it('asks about the columns once for the whole bag, not once per card', async () => {
+    state.noSenderColumn = true
+    await buy([{ ...emailCard, fromName: 'Ana' }, { ...emailCard, fromName: 'Luis' }, { ...emailCard, fromName: 'Eva' }])
+    expect(state.gcOrdersSelects).toEqual(['from_name'])
+  })
+  // The columns come from a migration the owner runs by hand after this code ships.
+  it('drops a name sent by the browser, and inserts exactly what it did before, while the columns do not exist', async () => {
+    state.noSenderColumn = true
+    const res = await buy([{ ...emailCard, fromName: 'Ana' }, emailCard])
+    expect(res.status).toBe(200)
+    expect(state.cardAsks).toEqual([10000])
+    for (const row of state.tables.order_items) expect(row).not.toHaveProperty('gc_from_name')
+    const unnamed = { ...state.tables.order_items[1] }
+    expect(state.tables.order_items[0]).toEqual({ ...unnamed, id: state.tables.order_items[0].id, sort_order: 0 })
+  })
+  it('does the same for a treatment card', async () => {
+    state.noSenderColumn = true
+    const res = await payForTreatmentCard({ fromName: 'Ana' })
+    expect(res.status).toBe(200)
+    expect(state.tables.order_items[0]).not.toHaveProperty('gc_from_name')
+  })
+  it('a bag that sends no name (or a blank one) asks nothing about the columns', async () => {
+    state.noSenderColumn = true
+    const res = await buy([emailCard, { ...emailCard, fromName: '   ' }, { ...emailCard, fromName: 7 }])
+    expect(res.status).toBe(200)
+    expect(state.gcOrdersSelects).toEqual([])
+    for (const row of state.tables.order_items) expect(row).not.toHaveProperty('gc_from_name')
   })
 })

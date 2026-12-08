@@ -119,6 +119,22 @@ describe('GET /api/giftcards/catalog, with the bag off', () => {
   })
 })
 
+// The shop asks "De parte de" only once its columns exist.
+describe('GET /api/giftcards/catalog and the sender name', () => {
+  const says = async (query = '') =>
+    ((await (await GET(new NextRequest(`https://mimosa.example/api/giftcards/catalog${query}`))).json()) as { senderNameEnabled: boolean }).senderNameEnabled
+
+  it('tells the shop page it may ask for the name, and the Privilege page never', async () => {
+    expect(await says()).toBe(true)
+    expect(await says('?page=privilege')).toBe(false)
+  })
+  it('tells the shop page no while the column cannot be read', async () => {
+    vi.spyOn(console, 'error').mockImplementation(() => {})
+    db.down = ['gc_orders']
+    expect(await says()).toBe(false)
+  })
+})
+
 // The shop offers "Recoger en el spa" only when some spa offers it.
 describe('GET /api/giftcards/catalog and pick-up at a spa', () => {
   const withPickup = () => {

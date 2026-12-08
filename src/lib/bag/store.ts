@@ -65,6 +65,8 @@ export interface BagGiftCard {
   /** Card design chosen on the personalize step. */
   designSlug?: string
   message?: string
+  /** "De parte de": the name the card says it is from (optional). */
+  fromName?: string
   deliveryDate?: string
 }
 

@@ -7,6 +7,7 @@
 //    order into a gc_orders insert (used by the orders pipeline hand-off).
 import { lineDelivery, resolveDelivery, type DeliveryMethod } from '@/lib/giftshop/delivery'
 import { itbmsCentsFor } from '@/lib/giftshop/data'
+import { cleanSenderName } from '@/lib/giftshop/senderName'
 import { formatTreatmentNames } from '@/lib/giftcards/treatments'
 import {
   priceTreatmentCard, treatmentCardName, type TreatmentCardOptions, type TreatmentSelection,
@@ -27,6 +28,8 @@ export interface BagGiftCardInput {
   /** A 'pickup' card: the spa (gift_card_serial_config id) chosen in the bag. Checked again here, never trusted. */
   pickupConfigId?: string
   message?: string
+  /** "De parte de": the name the card says it is from. Dropped by the checkout until the database has its column. */
+  fromName?: string
   /** YYYY-MM-DD */
   deliveryDate?: string
   designSlug?: string
@@ -68,6 +71,8 @@ export interface GiftCardLine {
   /** The spa where a 'pickup' card is collected; null for every other card. */
   pickupConfigId: string | null
   message: string | null
+  /** The cleaned "De parte de" name; null when none was given. */
+  fromName: string | null
   deliveryDate: string | null
   designSlug: string
   treatmentNames: string[] | null
@@ -98,7 +103,7 @@ export const TREATMENT_CARD_INVALID = 'Este regalo no es válido. Vuelve a armar
 export const WHATSAPP_NOT_AVAILABLE = 'La entrega por WhatsApp no está disponible todavía.'
 
 type Recipient = Pick<GiftCardLine,
-  'recipientName' | 'recipientEmail' | 'recipientPhone' | 'deliveryMethod' | 'deliveryEmail' | 'deliveryWhatsapp' | 'pickupConfigId' | 'message' | 'deliveryDate'>
+  'recipientName' | 'recipientEmail' | 'recipientPhone' | 'deliveryMethod' | 'deliveryEmail' | 'deliveryWhatsapp' | 'pickupConfigId' | 'message' | 'fromName' | 'deliveryDate'>
 
 /**
  * Who receives a gift card, how and when: the same rules for every kind of
@@ -130,6 +135,7 @@ function checkRecipient(
 
   // Truncate (like legacy /api/checkout) rather than drop: the buyer has paid for this text.
   const message = trimmed(input.message).slice(0, 300)
+  const fromName = cleanSenderName(input.fromName)
 
   // Date rules apply only when the channel can schedule; otherwise it is dropped silently.
   let deliveryDate: string | null = null
@@ -154,6 +160,7 @@ function checkRecipient(
       deliveryWhatsapp: delivery.deliveryWhatsapp,
       pickupConfigId: delivery.pickupConfigId,
       message: message || null,
+      fromName,
       deliveryDate,
     },
   }
@@ -271,6 +278,7 @@ export function giftCardItemExtras(l: {
   gcPromotionId?: string
   gcPromotionName?: string
   gcPickupConfigId?: string
+  gcFromName?: string
 }): Record<string, unknown> {
   const extras: Record<string, unknown> = {}
   if (l.gcDeliveryMethod) extras.gc_delivery_method = l.gcDeliveryMethod
@@ -283,6 +291,8 @@ export function giftCardItemExtras(l: {
   if (l.gcPromotionName) extras.gc_promotion_name = l.gcPromotionName
   // Only a pick-up card names its spa: until the pick-up migration is run, every other card inserts what it always did.
   if (l.gcPickupConfigId) extras.gc_pickup_config_id = l.gcPickupConfigId
+  // Only a card with a sender name writes it: the column comes from a hand-run migration, and the checkout drops the name until it exists.
+  if (l.gcFromName) extras.gc_from_name = l.gcFromName
   return extras
 }
 
@@ -338,6 +348,8 @@ export function giftCardChildRow(args: {
     gc_promotion_name?: string | null
     // Set only on a pick-up card (migration of the pick-up feature).
     gc_pickup_config_id?: string | null
+    // The "De parte de" name (migration 20261208_gc_from_name); absent before it.
+    gc_from_name?: string | null
   }
   catalog: { kind: 'monetary' | 'experience' } | undefined
   payment: { tilopay_tpt: string | null; tilopay_method: string | null }
@@ -385,6 +397,8 @@ export function giftCardChildRow(args: {
   }
   // Only a pick-up card names its spa, for the same reason: the column comes from a hand-run migration.
   if (item.gc_delivery_method === 'pickup' && item.gc_pickup_config_id) row.pickup_config_id = item.gc_pickup_config_id
+  // Only a card with a sender name writes it, for the same reason.
+  if (item.gc_from_name) row.from_name = item.gc_from_name
   return row
 }
 

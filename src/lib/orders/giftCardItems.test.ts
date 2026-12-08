@@ -304,6 +304,46 @@ describe('adminCardSummary', () => {
   })
 })
 
+describe('a gift card with a sender name ("De parte de")', () => {
+  const card = (o: Partial<BagGiftCardInput> = {}): BagGiftCardInput =>
+    ({ catalogItemId: 'i1', recipientName: 'María', recipientEmail: 'm@x.co', deliveryMethod: 'email', ...o })
+
+  it('cleans the name on a catalogue card and on a treatment card', () => {
+    const r = buildGiftCardLine(card({ fromName: '  Ana \t  y   Luis ' }), item, opts)
+    expect(r.ok && r.line.fromName).toBe('Ana y Luis')
+    const t = buildTreatmentCardLine(
+      { ...card({ fromName: 'x'.repeat(200) }), catalogItemId: undefined, selection: { treatments: [{ id: 101, qty: 2 }, { id: 201, qty: 1 }] }, expectedTotalCents: 23005 },
+      options, { whatsappEnabled: false, todayIso: '2026-12-03' })
+    expect(t.ok && t.line.fromName).toBe('x'.repeat(80))
+  })
+  it('has no name when none was given, or it is blank or not text', () => {
+    for (const fromName of [undefined, '', '   ', 7 as unknown as string]) {
+      const r = buildGiftCardLine(card({ fromName }), item, opts)
+      expect(r.ok && r.line.fromName).toBe(null)
+    }
+  })
+  it('writes the name on the order line only when there is one', () => {
+    expect(giftCardItemExtras({ gcFromName: 'Ana' })).toEqual({ gc_from_name: 'Ana' })
+    expect(giftCardItemExtras({ gcFromName: '' })).not.toHaveProperty('gc_from_name')
+    expect(giftCardItemExtras({})).toEqual({})
+  })
+  it('writes the name on the card row only when there is one', () => {
+    const base = {
+      orderNumber: 'MO-001234', index: 0,
+      order: { buyer_name: 'Juan', buyer_email: 'juan@x.co', buyer_phone: null, locale: 'es', location_id: 2, hasServices: false },
+      item: { gc_catalog_item_id: 'i1', name_es: 'Gift Card $50', total_cents: 5000, tax_cents: 0, gc_recipient_name: 'María',
+        gc_recipient_email: 'm@x.co', gc_recipient_phone: null, gc_delivery_method: 'email', gc_message: 'Hola',
+        gc_delivery_date: null, gc_design_slug: 'general' },
+      catalog: { kind: 'monetary' as const }, payment: { tilopay_tpt: null, tilopay_method: null }, nowIso: '2026-12-05T15:00:00.000Z',
+    }
+    expect(giftCardChildRow({ ...base, item: { ...base.item, gc_from_name: 'Ana' } })).toMatchObject({ from_name: 'Ana' })
+    for (const gc_from_name of [null, '', undefined]) {
+      expect(giftCardChildRow({ ...base, item: { ...base.item, gc_from_name } })).not.toHaveProperty('from_name')
+    }
+    expect(giftCardChildRow(base)).not.toHaveProperty('from_name')
+  })
+})
+
 describe('a gift card picked up at a spa', () => {
   const pickup = { pickupBranches: ['cfg-cde', 'cfg-sfc'] }
   const card = (o: Partial<BagGiftCardInput> = {}): BagGiftCardInput => ({
