@@ -141,14 +141,20 @@ function validityText(validUntil: string | null): string {
 const SIZE = 0.04
 const boxHeight = (lines: number, size = SIZE) => lines * size * LINE_HEIGHT
 
+// Where each ruled line of the certificate image sits, as a fraction of its
+// height. A field's box ends on its line, and pictureFields pushes the text to
+// the bottom of the box, so one line or two, large or shrunk, it rests just
+// above the rule.
+const LINE = { para: 0.331, de: 0.405, tratamientos: 0.512, mensaje: 0.619, pie: 0.694 } as const
+
 function certificateFields(s: PictureSource): PictureField[] {
   return [
-    { key: 'para', x: 0.25, y: 0.29, w: 0.583, h: boxHeight(1, 0.045), maxSize: 0.045, minSize: 0.028, maxLines: 1, align: 'left', text: s.recipientName },
-    { key: 'de', x: 0.25, y: 0.365, w: 0.583, h: boxHeight(1, 0.045), maxSize: 0.045, minSize: 0.028, maxLines: 1, align: 'left', text: s.senderName },
+    { key: 'para', x: 0.25, y: LINE.para - boxHeight(1, 0.045), w: 0.583, h: boxHeight(1, 0.045), maxSize: 0.045, minSize: 0.028, maxLines: 1, align: 'left', text: s.recipientName },
+    { key: 'de', x: 0.25, y: LINE.de - boxHeight(1, 0.045), w: 0.583, h: boxHeight(1, 0.045), maxSize: 0.045, minSize: 0.028, maxLines: 1, align: 'left', text: s.senderName },
     {
       key: 'tratamientos',
       x: 0.3,
-      y: 0.435,
+      y: LINE.tratamientos - boxHeight(2),
       w: 0.533,
       h: boxHeight(2),
       maxSize: SIZE,
@@ -157,9 +163,9 @@ function certificateFields(s: PictureSource): PictureField[] {
       align: 'left',
       text: s.treatmentNames && s.treatmentNames.length > 0 ? formatTreatmentNames(s.treatmentNames) : '',
     },
-    { key: 'mensaje', x: 0.26, y: 0.54, w: 0.573, h: boxHeight(2), maxSize: SIZE, minSize: 0.026, maxLines: 2, italic: true, align: 'left', text: s.message ?? '' },
-    { key: 'codigo', x: 0.25, y: 0.655, w: 0.26, h: boxHeight(1), maxSize: SIZE, minSize: 0.026, maxLines: 1, dim: s.code === null, align: 'left', text: s.code ?? UNPAID_CODE },
-    { key: 'valido', x: 0.64, y: 0.655, w: 0.193, h: boxHeight(1), maxSize: SIZE, minSize: 0.026, maxLines: 1, align: 'left', text: validityText(s.validUntil) },
+    { key: 'mensaje', x: 0.26, y: LINE.mensaje - boxHeight(2), w: 0.573, h: boxHeight(2), maxSize: SIZE, minSize: 0.026, maxLines: 2, italic: true, align: 'left', text: s.message ?? '' },
+    { key: 'codigo', x: 0.25, y: LINE.pie - boxHeight(1), w: 0.26, h: boxHeight(1), maxSize: SIZE, minSize: 0.026, maxLines: 1, dim: s.code === null, align: 'left', text: s.code ?? UNPAID_CODE },
+    { key: 'valido', x: 0.64, y: LINE.pie - boxHeight(1), w: 0.193, h: boxHeight(1), maxSize: SIZE, minSize: 0.026, maxLines: 1, align: 'left', text: validityText(s.validUntil) },
   ]
 }
 
@@ -173,7 +179,12 @@ function giftcardFields(s: PictureSource): PictureField[] {
 export function pictureFields(kind: PictureKind, s: PictureSource): FittedField[] {
   const aspect = PICTURE[kind].width / PICTURE[kind].height
   const fields = kind === 'certificate' ? certificateFields(s) : giftcardFields(s)
-  return fields.map((f) => ({ ...f, ...fitText(f.text, f, aspect) }))
+  return fields.map((f) => {
+    const fitted = fitText(f.text, f, aspect)
+    // Bottom-aligned: the box shrinks to the text it holds and keeps its lower edge.
+    const used = Math.min(f.h, fitted.lines.length * fitted.size * LINE_HEIGHT)
+    return { ...f, ...fitted, y: f.y + f.h - used, h: used }
+  })
 }
 
 /** The gift card's note under the image: values only, the component adds the labels. */
