@@ -1,0 +1,146 @@
+import { describe, expect, it } from 'vitest'
+import { PICTURE, fitText, pictureFields, pictureKind, pictureNote, type PictureSource } from './giftPicture'
+
+const base: PictureSource = {
+  recipientName: 'Ana Pérez',
+  senderName: 'Juan',
+  treatmentNames: ['Masaje relajante 60 min'],
+  amountCents: 10000,
+  printAmount: false,
+  message: 'Feliz cumpleaños',
+  code: 'MO000023',
+  validUntil: '2027-12-06T12:00:00Z',
+}
+
+const aspectOf = (kind: 'certificate' | 'giftcard') => PICTURE[kind].width / PICTURE[kind].height
+const estWidth = (text: string, size: number, aspect: number) => (text.length * 0.46 * size) / aspect
+
+describe('pictureKind', () => {
+  it('is a certificate for treatments without a printed amount', () => {
+    expect(pictureKind({ gift_treatment_names: ['Masaje'], print_amount: false })).toBe('certificate')
+  })
+  it('is a gift card for an experience that prints its amount', () => {
+    expect(pictureKind({ gift_treatment_names: ['Masaje'], print_amount: true })).toBe('giftcard')
+  })
+  it('is a gift card for a monetary card', () => {
+    expect(pictureKind({ gift_treatment_names: null, print_amount: null })).toBe('giftcard')
+    expect(pictureKind({})).toBe('giftcard')
+  })
+})
+
+describe('pictureFields', () => {
+  const keys = (fs: { key: string }[]) => fs.map((f) => f.key)
+
+  it('gives a certificate its six fields in order and never an amount', () => {
+    expect(keys(pictureFields('certificate', base))).toEqual(['para', 'de', 'tratamientos', 'mensaje', 'codigo', 'valido'])
+    expect(keys(pictureFields('certificate', { ...base, printAmount: true }))).not.toContain('monto')
+  })
+
+  it('gives a gift card only the amount, and nothing when it is not printed', () => {
+    expect(keys(pictureFields('giftcard', { ...base, printAmount: true }))).toEqual(['monto'])
+    expect(keys(pictureFields('giftcard', { ...base, printAmount: null }))).toEqual(['monto'])
+    expect(pictureFields('giftcard', { ...base, printAmount: false })).toEqual([])
+  })
+
+  it('formats the amount without cents when whole', () => {
+    const at = (amountCents: number) =>
+      pictureFields('giftcard', { ...base, printAmount: true, amountCents })[0].text
+    expect(at(10000)).toBe('$100')
+    expect(at(8453)).toBe('$84.53')
+  })
+
+  it('shows the code, or a dimmed placeholder while unpaid', () => {
+    const paid = pictureFields('certificate', base).find((f) => f.key === 'codigo')!
+    expect(paid.text).toBe('MO000023')
+    expect(paid.dim).toBeFalsy()
+    const unpaid = pictureFields('certificate', { ...base, code: null }).find((f) => f.key === 'codigo')!
+    expect(unpaid.text).toBe('Se asigna al pagar')
+    expect(unpaid.dim).toBe(true)
+  })
+
+  it('capitalises the validity month and leaves it empty without a date', () => {
+    const f = (validUntil: string | null) =>
+      pictureFields('certificate', { ...base, validUntil }).find((x) => x.key === 'valido')!
+    expect(f('2027-12-06T12:00:00Z').text).toBe('Diciembre de 2027')
+    expect(f(null).text).toBe('')
+  })
+
+  it('writes the treatments with the shared formatter', () => {
+    const t = pictureFields('certificate', base).find((f) => f.key === 'tratamientos')!
+    expect(t.text).toContain('Masaje relajante 60 min')
+  })
+
+  it('keeps every box inside the image', () => {
+    for (const f of [...pictureFields('certificate', base), ...pictureFields('giftcard', { ...base, printAmount: true })]) {
+      expect(f.x + f.w).toBeLessThanOrEqual(1)
+      expect(f.y + f.h).toBeLessThanOrEqual(1)
+    }
+  })
+
+  it('keeps certificate boxes from overlapping', () => {
+    const fs = pictureFields('certificate', base)
+    for (let i = 0; i < fs.length; i++) {
+      for (let j = i + 1; j < fs.length; j++) {
+        const a = fs[i]
+        const b = fs[j]
+        const apart = a.x + a.w <= b.x || b.x + b.w <= a.x || a.y + a.h <= b.y || b.y + b.h <= a.y
+        expect(apart, `${a.key} vs ${b.key}`).toBe(true)
+      }
+    }
+  })
+
+  it('cuts a 400-character sender name to one line with an ellipsis', () => {
+    const long = Array.from({ length: 50 }, () => 'Nombre').join(' ').slice(0, 400)
+    const de = pictureFields('certificate', { ...base, senderName: long }).find((f) => f.key === 'de')!
+    expect(de.lines.length).toBe(1)
+    expect(de.lines[0].endsWith('…')).toBe(true)
+    expect(de.size).toBeCloseTo(de.minSize, 6)
+    expect(estWidth(de.lines[0], de.size, aspectOf('certificate'))).toBeLessThanOrEqual(de.w + 1e-9)
+  })
+
+  it('keeps a 300-character message to two lines', () => {
+    const msg = Array.from({ length: 60 }, () => 'hola').join(' ').slice(0, 300)
+    const m = pictureFields('certificate', { ...base, message: msg }).find((f) => f.key === 'mensaje')!
+    expect(m.lines.length).toBeLessThanOrEqual(2)
+  })
+})
+
+describe('fitText', () => {
+  const box = { w: 0.5, maxSize: 0.05, minSize: 0.03, maxLines: 2 as const }
+
+  it('keeps short text at full size on one line', () => {
+    expect(fitText('Hola', box, 1.78)).toEqual({ size: 0.05, lines: ['Hola'] })
+  })
+
+  it('wraps on spaces before shrinking past the line limit', () => {
+    const r = fitText('uno dos tres cuatro cinco seis siete ocho nueve diez once doce', box, 1.78)
+    expect(r.lines.length).toBeLessThanOrEqual(2)
+    for (const l of r.lines) expect(estWidth(l, r.size, 1.78)).toBeLessThanOrEqual(0.5 + 1e-9)
+  })
+
+  it('splits a single overlong word instead of overflowing', () => {
+    const r = fitText('x'.repeat(500), { ...box, maxLines: 1 }, 1.78)
+    expect(r.lines.length).toBe(1)
+    expect(r.lines[0].endsWith('…')).toBe(true)
+  })
+
+  it('returns no lines for empty text', () => {
+    expect(fitText('   ', box, 1.78).lines).toEqual([])
+  })
+})
+
+describe('pictureNote', () => {
+  it('labels the note lines and drops a missing message or date', () => {
+    const n = pictureNote({ ...base, message: null, validUntil: null, code: null })
+    expect(n.para).toBe('Para: Ana Pérez')
+    expect(n.de).toBe('De: Juan')
+    expect(n.mensaje).toBeNull()
+    expect(n.codigo).toBe('Código: Se asigna al pagar')
+    expect(n.valido).toBeNull()
+  })
+  it('includes the message and validity when present', () => {
+    const n = pictureNote(base)
+    expect(n.mensaje).toBe('Feliz cumpleaños')
+    expect(n.valido).toBe('Válido hasta: Diciembre de 2027')
+  })
+})
