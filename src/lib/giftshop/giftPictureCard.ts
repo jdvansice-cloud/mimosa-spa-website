@@ -34,32 +34,36 @@ export function pictureSourceForCard(card: PictureCard, order: { from_name?: str
 
 /**
  * The picture for the card behind a view link, or null for an unknown or voided
- * card. The sender name comes from the order's from_name column, which a
- * database that has not run its migration yet does not have: then the buyer's
- * name stands in.
+ * card. A read that fails throws: it must not look like "no card", nor show the
+ * buyer where a sender name may exist. The one exception is the order's
+ * from_name column, which a database that has not run its migration yet does
+ * not have: then the buyer's name stands in.
  */
 export async function loadGiftPictureCard(
   client: SupabaseClient,
   token: string
 ): Promise<{ kind: PictureKind; source: PictureSource } | null> {
   if (!token || token.length < 8) return null
-  const { data: card } = await client
+  const { data: card, error: cardError } = await client
     .from('gift_cards')
     .select(
       'id, serial, recipient_name, buyer_name, amount_cents, gift_treatment_names, print_amount, message, mindbody_barcode_id, expires_at, voided_at'
     )
     .eq('view_token', token)
-    .single()
+    .maybeSingle()
+  if (cardError) throw new Error(`the gift card could not be read: ${cardError.message ?? cardError.code}`)
   if (!card || card.voided_at) return null
 
-  const { data: order, error } = await client
+  // A card has one order; the order by only makes the choice defined.
+  const { data: order, error: orderError } = await client
     .from('gc_orders')
     .select('from_name')
     .eq('gift_card_id', card.id)
+    .order('created_at', { ascending: true })
     .limit(1)
     .maybeSingle()
-  // Only a missing column is tolerated; any other failure also falls back to
-  // the buyer's name, since the picture is still right without the sender's.
-  const fromName = error && !isMissingColumn(error) ? null : order
-  return { kind: pictureKind(card), source: pictureSourceForCard(card, fromName ?? null) }
+  if (orderError && !isMissingColumn(orderError)) {
+    throw new Error(`the order of the gift card could not be read: ${orderError.message ?? orderError.code}`)
+  }
+  return { kind: pictureKind(card), source: pictureSourceForCard(card, orderError ? null : order) }
 }
