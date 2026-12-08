@@ -7,7 +7,7 @@
 //    order into a gc_orders insert (used by the orders pipeline hand-off).
 import { lineDelivery, resolveDelivery, type DeliveryMethod } from '@/lib/giftshop/delivery'
 import { itbmsCentsFor } from '@/lib/giftshop/data'
-import { cleanSenderName } from '@/lib/giftshop/senderName'
+import { cleanSenderName, cutCodePoints } from '@/lib/giftshop/senderName'
 import { formatTreatmentNames } from '@/lib/giftcards/treatments'
 import {
   priceTreatmentCard, treatmentCardName, type TreatmentCardOptions, type TreatmentSelection,
@@ -134,7 +134,7 @@ function checkRecipient(
   }
 
   // Truncate (like legacy /api/checkout) rather than drop: the buyer has paid for this text.
-  const message = trimmed(input.message).slice(0, 300)
+  const message = cutCodePoints(trimmed(input.message), 300)
   const fromName = cleanSenderName(input.fromName)
 
   // Date rules apply only when the channel can schedule; otherwise it is dropped silently.

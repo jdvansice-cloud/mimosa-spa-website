@@ -316,6 +316,11 @@ describe('a gift card with a sender name ("De parte de")', () => {
       options, { whatsappEnabled: false, todayIso: '2026-12-03' })
     expect(t.ok && t.line.fromName).toBe('x'.repeat(80))
   })
+  it('cuts a 300-character message on whole characters (an emoji is never split)', () => {
+    const r = buildGiftCardLine(card({ message: 'a'.repeat(299) + '😀😀' }), item, opts)
+    expect(r.ok && r.line.message).toBe('a'.repeat(299) + '😀')
+    expect(r.ok && r.line.message!.isWellFormed()).toBe(true)
+  })
   it('has no name when none was given, or it is blank or not text', () => {
     for (const fromName of [undefined, '', '   ', 7 as unknown as string]) {
       const r = buildGiftCardLine(card({ fromName }), item, opts)
