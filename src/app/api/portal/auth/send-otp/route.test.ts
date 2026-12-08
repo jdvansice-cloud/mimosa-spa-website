@@ -160,4 +160,62 @@ describe('POST /api/portal/auth/send-otp', () => {
     expect(res.status).toBe(500)
     expect(stored().map((row) => row.used)).toEqual([true])
   })
+
+  // The page shows the visitor whatever this route answers.
+  it('tells the visitor that the code was not sent, without the technical reason', async () => {
+    vi.spyOn(console, 'error').mockImplementation(() => {})
+    world.whatsappError = 'template paused'
+
+    const res = await ask()
+
+    expect(await res.json()).toEqual({
+      error: 'No pudimos enviar el código por WhatsApp. Intenta de nuevo en unos minutos o usa tu correo.',
+    })
+  })
+
+  // Seen in the live log in the first week of Dec 2026: an account whose phone
+  // had seven digits asked for its code and was answered, with a 500,
+  // "Error al enviar código por WhatsApp: placeholder phone".
+  describe('for a number no WhatsApp message can be sent to', () => {
+    const SEVEN_DIGITS = '5076612454'
+    const askFor = (phone: string) => ask({ phone, clientId: 501, clientName: 'Ana Pérez' })
+    let warned: ReturnType<typeof vi.spyOn>
+    let errored: ReturnType<typeof vi.spyOn>
+    beforeEach(() => {
+      warned = vi.spyOn(console, 'warn').mockImplementation(() => {})
+      errored = vi.spyOn(console, 'error').mockImplementation(() => {})
+    })
+
+    it.each([
+      ['a Panamanian mobile with a digit missing', SEVEN_DIGITS],
+      ['the number the desks type for a client with no phone', '50760000000'],
+      ['a number of one repeated digit', '50766666666'],
+    ])('tells the visitor in plain words what to do: %s', async (_what, phone) => {
+      const res = await askFor(phone)
+
+      expect(res.status).toBe(400)
+      expect(await res.json()).toEqual({
+        error:
+          'Ese número no puede recibir el código por WhatsApp. Revisa que esté completo (un celular de Panamá tiene 8 dígitos) o usa tu correo.',
+      })
+    })
+
+    it('stores no code and sends nothing, so it uses up none of the codes the phone may ask for', async () => {
+      await askFor(SEVEN_DIGITS)
+
+      expect(stored()).toEqual([])
+      expect(world.whatsapp).toEqual([])
+    })
+
+    // The owner's rule for the server log: a client by their Mindbody id only.
+    it('leaves one line in the log, with the Mindbody id and without the number', async () => {
+      await askFor(SEVEN_DIGITS)
+
+      const lines = [...warned.mock.calls, ...errored.mock.calls].map((call: unknown[]) => call.join(' '))
+      expect(lines).toHaveLength(1)
+      expect(lines[0]).toContain('501')
+      expect(lines[0]).not.toContain(SEVEN_DIGITS)
+      expect(errored).not.toHaveBeenCalled()
+    })
+  })
 })
