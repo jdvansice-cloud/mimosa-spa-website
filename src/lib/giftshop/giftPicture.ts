@@ -56,35 +56,38 @@ export function pictureKind(card: {
   gift_treatment_names?: string[] | null
   print_amount?: boolean | null
 }): PictureKind {
-  return cardFace(card).showNote ? 'certificate' : 'giftcard'
+  // Any card that names treatments is a certificate, whether or not it prints
+  // an amount (the approved spec); only a monetary card is a gift card.
+  return cardFace(card).treatments !== null ? 'certificate' : 'giftcard'
 }
 
 // Average character width as a fraction of the text size. One factor for all
 // text: the estimate only has to be safe, not exact.
 const CHAR_WIDTH = 0.46
 
-/** Greedy wrap on spaces; a word longer than a line is split. */
+/** Greedy wrap on spaces; a word longer than a line is split. Counts code points. */
 function wrap(text: string, maxChars: number): string[] {
   const lines: string[] = []
-  let line = ''
+  let line: string[] = []
+  const flush = () => {
+    if (line.length) lines.push(line.join(''))
+    line = []
+  }
   for (const word of text.split(/\s+/).filter(Boolean)) {
-    let rest = word
+    let rest = Array.from(word)
     while (rest.length > maxChars) {
-      if (line) {
-        lines.push(line)
-        line = ''
-      }
-      lines.push(rest.slice(0, maxChars))
+      flush()
+      lines.push(rest.slice(0, maxChars).join(''))
       rest = rest.slice(maxChars)
     }
-    if (!line) line = rest
-    else if (line.length + 1 + rest.length <= maxChars) line += ` ${rest}`
+    if (!line.length) line = rest
+    else if (line.length + 1 + rest.length <= maxChars) line = [...line, ' ', ...rest]
     else {
-      lines.push(line)
+      flush()
       line = rest
     }
   }
-  if (line) lines.push(line)
+  flush()
   return lines
 }
 
@@ -112,12 +115,14 @@ export function fitText(
     size = next
   }
 
+  // The 8% steps can jump past minSize, so try minSize itself before cutting.
   size = box.minSize
   const maxChars = charsAt(size)
   const lines = wrap(clean, maxChars)
+  if (lines.length <= box.maxLines) return { size, lines }
   const kept = lines.slice(0, box.maxLines - 1)
-  const last = lines.slice(box.maxLines - 1).join(' ')
-  kept.push(`${last.slice(0, maxChars - 1).trimEnd()}…`)
+  const last = Array.from(lines.slice(box.maxLines - 1).join(' '))
+  kept.push(`${last.slice(0, maxChars - 1).join('').trimEnd()}…`)
   return { size, lines: kept }
 }
 
@@ -171,7 +176,7 @@ export function pictureFields(kind: PictureKind, s: PictureSource): FittedField[
   return fields.map((f) => ({ ...f, ...fitText(f.text, f, aspect) }))
 }
 
-/** The gift card's note under the image, which carries what the picture does not. */
+/** The gift card's note under the image: values only, the component adds the labels. */
 export function pictureNote(s: PictureSource): {
   para: string
   de: string
@@ -181,10 +186,10 @@ export function pictureNote(s: PictureSource): {
 } {
   const valido = validityText(s.validUntil)
   return {
-    para: `Para: ${s.recipientName}`,
-    de: `De: ${s.senderName}`,
+    para: s.recipientName,
+    de: s.senderName,
     mensaje: s.message && s.message.trim() ? s.message : null,
-    codigo: `Código: ${s.code ?? UNPAID_CODE}`,
-    valido: valido ? `Válido hasta: ${valido}` : null,
+    codigo: s.code ?? UNPAID_CODE,
+    valido: valido || null,
   }
 }
