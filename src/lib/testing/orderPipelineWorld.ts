@@ -14,6 +14,7 @@
 //   vi.mock('@supabase/supabase-js', async () => (await import('@/lib/testing/orderPipelineWorld')).supabaseModule)
 
 import { fakeSupabase, type FakeOptions, type FakeRow, type FakeTables } from './fakeSupabase'
+import { isSendableWhatsAppNumber } from '@/lib/portal/phones'
 
 export const world = {
   tables: {} as FakeTables,
@@ -73,8 +74,13 @@ export const world = {
   watiConfigured: false,
   /** WATI takes the request and answers "no" (a template Meta has not approved, a wrong name), with its reason in `info` as the real service writes it; nothing is recorded as sent. */
   watiRefuses: false,
-  /** WATI takes the message and says the number is not on WhatsApp (`result: true, validWhatsAppNumber: false`), as it did for a landline on 7 Dec 2026. */
-  watiNotOnWhatsapp: false,
+  /**
+   * WATI takes the message and doubts the number (`result: true,
+   * validWhatsAppNumber: false`). Seen on 7 Dec 2026 for a landline, whose
+   * message then failed, and on 7 and 8 Dec 2026 for two mobiles WATI had
+   * never written to, whose messages arrived.
+   */
+  watiDoubtsNumber: false,
   /** WATI never answers a send: the sender gives up when its time limit ends, and says so. */
   watiSilent: false,
   /** Runs while WATI is being asked for a number's messages (staff press "Reenviar" meanwhile; time passes). */
@@ -146,7 +152,7 @@ export function resetWorld(): void {
   world.cached = {}
   world.watiConfigured = false
   world.watiRefuses = false
-  world.watiNotOnWhatsapp = false
+  world.watiDoubtsNumber = false
   world.watiSilent = false
   world.whileAskingWati = null
   world.whileSendingEmail = null
@@ -277,9 +283,11 @@ export const watiModule = {
     if (!world.watiConfigured) return { result: false, error: 'not configured' }
     if (world.watiSilent) return { result: false, error: 'WATI did not answer' }
     if (world.watiRefuses) return { result: false, info: 'Template not found' }
+    // As the real sender does (lib/booking/wati.ts): nothing leaves for a number no message can go to.
+    if (!isSendableWhatsAppNumber(phone)) return { result: false, error: 'placeholder phone' }
     world.calls.push(`whatsapp:${template} to ${phone}`)
     world.whatsapps.push({ phone, template, parameters, secret: options.secret === true, timeoutMs: options.timeoutMs ?? null })
-    if (world.watiNotOnWhatsapp) return { result: true, validWhatsAppNumber: false }
+    if (world.watiDoubtsNumber) return { result: true, validWhatsAppNumber: false }
     return { result: true, validWhatsAppNumber: true }
   },
   getRecentMessages: async (phone: string) => {

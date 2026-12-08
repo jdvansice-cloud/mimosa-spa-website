@@ -22,6 +22,7 @@ export const GIFT_WHATSAPP_TIMEOUT_MS = 10_000
  * reason may be the spa's own (WATI's session ended, Meta paused the template,
  * WATI did not answer), and then the gifts after it fail the same way.
  */
+// ('not on WhatsApp' is no longer written: it stays for the orders that keep it.)
 const NUMBER_REASONS = new Set(['not on WhatsApp', 'placeholder phone', 'Message undeliverable', 'not delivered'])
 /** Whether the spa should look at this failure: its reason is not the number, nor the order's missing name. */
 export function isSpaSideWhatsappFailure(reason: string): boolean {
@@ -78,21 +79,26 @@ export function giftWhatsappParameters(o: {
 }
 
 /**
- * Why a send did not go out, or null when it did. "Accepted" is not enough:
- * WATI answers `result: true` for a number that is not on WhatsApp and says so
- * in `validWhatsAppNumber` (the message then fails). The reason of a refusal
- * is in `info` or `message`; `error` is the sender's own (lib/booking/wati.ts).
+ * Why a send did not go out, or null when WATI took the message. The reason of
+ * a refusal is in `info` or `message`; `error` is the sender's own
+ * (lib/booking/wati.ts).
+ *
+ * A message WATI took is "sent", whatever `validWhatsAppNumber` says with it.
+ * That flag is not what becomes of the message: on 7 and 8 Dec 2026 it was
+ * `false` for two mobiles WATI had never written to, both gifts arrived, and
+ * the site had already told both buyers they had not. What became of a message
+ * is read from WATI afterwards (whatsappDeliveryOutcome, asked by the cron's
+ * delivery check): only its FAILED is a failure.
  */
 export function whatsappSendFailure(res: {
   result?: unknown
   error?: string | null
   info?: string | null
   message?: string | null
+  /** WATI sends it; it decides nothing here (see above). */
   validWhatsAppNumber?: unknown
 }): string | null {
-  if (res?.result === true || res?.result === 'success') {
-    return res.validWhatsAppNumber === false ? 'not on WhatsApp' : null
-  }
+  if (res?.result === true || res?.result === 'success') return null
   return String(res?.error || res?.info || res?.message || 'send failed').slice(0, 300)
 }
 

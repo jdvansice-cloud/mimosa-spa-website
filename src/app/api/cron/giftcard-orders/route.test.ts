@@ -308,6 +308,42 @@ describe('the gift card cron, on cards delivered by WhatsApp', () => {
       expect(world.whatsapps).toHaveLength(1)
     })
 
+    // WATI's word on the number when it takes a message is not what becomes
+    // of the message (see whatsappSendFailure): the order stays "sent", the
+    // buyer hears nothing, and the check below reads what WATI holds later.
+    it('is delivered, with no word to the buyer, when WATI doubted the number and the message arrived', async () => {
+      seedWhatsapp()
+      world.watiDoubtsNumber = true
+      const first = await runCron()
+      const sentAt = order().whatsapp_sent_at as string
+      expect(first).toMatchObject({ whatsappSent: 1, whatsappFailed: 0, whatsappNotices: 0 })
+      expect(order().whatsapp_error).toBeNull()
+      expect(world.emails).toEqual([])
+
+      vi.setSystemTime(new Date(Date.now() + 5 * 60_000))
+      world.watiMessages[PHONE] = [giftMessage('DELIVERED', 5)]
+      const second = await runCron()
+
+      expect(order()).toMatchObject({ whatsapp_sent_at: sentAt, whatsapp_error: null })
+      expect(order().whatsapp_delivered_at).not.toBeNull()
+      expect(second).toMatchObject({ whatsappDelivered: 1, whatsappFailed: 0, whatsappNotices: 0 })
+      expect(world.emails).toEqual([])
+    })
+
+    it('is told to the buyer as failed, with WATI\'s reason, when WATI doubted the number and the message failed', async () => {
+      seedWhatsapp()
+      world.watiDoubtsNumber = true
+      await runCron()
+
+      vi.setSystemTime(new Date(Date.now() + 5 * 60_000))
+      world.watiMessages[PHONE] = [giftMessage('FAILED', 5, { failedDetail: 'Message undeliverable' })]
+      const second = await runCron()
+
+      expect(order()).toMatchObject({ whatsapp_sent_at: null, whatsapp_error: 'Message undeliverable' })
+      expect(second).toMatchObject({ whatsappFailed: 1, whatsappNotices: 1 })
+      expect(notices().map((mail) => mail.to)).toEqual(['ana@example.com'])
+    })
+
     it('is not sent, and WATI is not asked anything, while the delivery is off', async () => {
       seedWhatsapp({ whatsapp_sent_at: null })
       world.tables.gc_shop_settings[0].whatsapp_delivery_enabled = false
