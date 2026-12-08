@@ -19,6 +19,11 @@ import { formatTreatmentNames } from '@/lib/giftcards/treatments'
 import { usd, usdWhole } from '@/lib/money'
 import GiftPicture from './GiftPicture'
 import { previewSource } from '@/lib/giftshop/previewSource'
+import { cardCaption, shopGridColumns } from '@/lib/giftshop/shopCards'
+
+// How many cards go in a row on a computer; on a phone each card is a row of
+// its own. Whole class names, so the stylesheet keeps them.
+const GRID_COLUMNS = { 2: 'md:grid-cols-2', 3: 'md:grid-cols-3', 4: 'md:grid-cols-4' } as const
 
 interface CatalogItem {
   id: string
@@ -387,40 +392,51 @@ export function GiftShopClient({ locale }: { locale: string }) {
             <h2 className="text-lg font-display font-semibold text-dark mb-4">
               {kind === 'monetary' ? t('monetary') : t('experiences')}
             </h2>
-            <div className="grid grid-cols-2 md:grid-cols-4 gap-3">
+            <div className={`grid grid-cols-1 gap-3 ${GRID_COLUMNS[shopGridColumns(items.length)]}`}>
               {items.map((i) => (
                 <button
                   key={i.id}
+                  type="button"
                   onClick={() => {
                     setJustAdded(false)
                     setItem(i)
                     setStep('details')
                   }}
-                  className="bg-white rounded-xl shadow-card p-4 text-left hover:ring-2 hover:ring-gold transition-all"
+                  className="flex flex-col overflow-hidden rounded-xl bg-white text-left shadow-card transition-all hover:ring-2 hover:ring-gold focus:outline-none focus-visible:ring-2 focus-visible:ring-gold"
                 >
-                  {badge(i) && (
-                    <span className="text-[10px] font-medium bg-gold/15 text-gold-700 rounded-full px-2 py-0.5">
-                      {badge(i)}
+                  <span className="flex items-center justify-between gap-2 px-4 pt-3 pb-2.5">
+                    <span className="text-sm font-semibold text-dark">
+                      {cardCaption(name(i), [i.amount_cents, i.sale_amount_cents ?? i.amount_cents])}
+                    </span>
+                    {badge(i) && (
+                      <span className="shrink-0 rounded-full bg-gold/15 px-2 py-0.5 text-[11px] font-medium text-gold-800">
+                        {badge(i)}
+                      </span>
+                    )}
+                  </span>
+                  {i.sale_amount_cents ? (
+                    // Worth more than it costs: what is paid and what the card is
+                    // worth, side by side at one size, in dollars like the campaign
+                    // artwork ("Compra $100, recibe $120"). Never a percentage.
+                    <span className="grid flex-1 grid-cols-2 border-t border-beige-300">
+                      <span className="px-4 py-3">
+                        <span className="block text-xs text-warm-gray-600">{t('buys')}</span>
+                        <span className="block text-2xl font-bold leading-tight text-dark">{money(i.sale_amount_cents)}</span>
+                      </span>
+                      <span className="bg-gold-100 px-4 py-3">
+                        <span className="block text-xs text-gold-900">{t('gets')}</span>
+                        <span className="block text-2xl font-bold leading-tight text-dark">{money(i.amount_cents)}</span>
+                      </span>
+                    </span>
+                  ) : (
+                    <span className="block flex-1 border-t border-beige-300 px-4 py-3 text-2xl font-bold leading-tight text-dark">
+                      {money(i.amount_cents)}
                     </span>
                   )}
-                  <p className="font-semibold text-dark text-sm mt-1">{name(i)}</p>
-                  {i.sale_amount_cents ? (
-                    // Worth more than it costs: "Compra 100, recibe 120", in dollars
-                    // like the campaign artwork. Never a percentage.
-                    <p className="mt-0.5 flex flex-wrap items-center gap-x-2 gap-y-1">
-                      <span className="text-gold-600 font-bold text-lg leading-none">
-                        <span className="mr-1 text-[11px] font-semibold uppercase tracking-wide text-warm-gray">{t('buys')}</span>
-                        {money(i.sale_amount_cents)}
-                      </span>
-                      <span className="rounded-full bg-rose-100 text-rose-800 text-xs font-semibold px-2.5 py-0.5">
-                        {t('receives', { amount: money(i.amount_cents) })}
-                      </span>
-                    </p>
-                  ) : (
-                    <p className="text-gold-600 font-bold text-lg">{money(i.amount_cents)}</p>
-                  )}
                   {description(i) && (
-                    <p className="text-xs text-warm-gray mt-1 line-clamp-2">{description(i)}</p>
+                    <span className="block border-t border-beige-300 px-4 py-2.5 text-xs text-warm-gray line-clamp-2">
+                      {description(i)}
+                    </span>
                   )}
                 </button>
               ))}
