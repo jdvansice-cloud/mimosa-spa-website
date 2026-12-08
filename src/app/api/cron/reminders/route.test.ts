@@ -2,6 +2,7 @@ import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 import { NextRequest } from 'next/server'
 import { fakeSupabase, type FakeTables } from '@/lib/testing/fakeSupabase'
 import { captureLog } from '@/lib/testing/writtenLog'
+import { isSendableWhatsAppNumber } from '@/lib/portal/phones'
 
 // The reminder of tomorrow's appointment, by WhatsApp or, with no phone, by
 // email. The real route, with the database, the WhatsApp sender, the email
@@ -86,5 +87,53 @@ describe('GET /api/cron/reminders', () => {
     expect(tables.current.bookings[1].reminder_sent).toBe(true)
     expect(written()).toContain('Reminder EMAIL sent for booking booking-without-phone')
     expectNothingPersonal()
+  })
+
+  // The desks type 6000-0000 for a client with no phone, and some numbers are
+  // saved with a digit missing. Neither can receive a WhatsApp: such a client
+  // is a client with no phone. The sender used to be asked anyway, and its
+  // refusal was written to the log as an error at every run of the job.
+  describe('for a client whose number cannot receive WhatsApp', () => {
+    beforeEach(() => {
+      // The sender refuses these numbers, as the real one does.
+      wati.sendBookingReminder.mockImplementation(async (d: { clientPhone: string }) =>
+        isSendableWhatsAppNumber(d.clientPhone) ? { result: true } : { result: false, error: 'placeholder phone' }
+      )
+    })
+
+    it.each([
+      ['the desks\' "no phone" number', '50760000000'],
+      ['a number with a digit missing', '5076612454'],
+    ])('sends the reminder by email for %s, without asking WhatsApp and without an error in the log', async (_what, phone) => {
+      tables.current.bookings = [{ id: 'booking-no-number', ...BOOKING, client_phone: phone }]
+
+      const res = await remind('booking-no-number')
+
+      expect(await res.json()).toEqual({ sent: 0, emailed: 1, failed: 0, cancelled: 0 })
+      expect(wati.sendBookingReminder).not.toHaveBeenCalled()
+      expect(email.sendEmail).toHaveBeenCalledWith(expect.objectContaining({ to: 'mariela.quintero@example.com', kind: 'booking' }))
+      expect(tables.current.bookings[0].reminder_sent).toBe(true)
+      expect(console.error).not.toHaveBeenCalled()
+      expect(written()).not.toContain(phone)
+    })
+
+    it('counts the reminder as not sent when there is no email either, and writes no error', async () => {
+      tables.current.bookings = [{ id: 'booking-no-number', ...BOOKING, client_phone: '50760000000', client_email: null }]
+
+      const res = await remind('booking-no-number')
+
+      expect(await res.json()).toEqual({ sent: 0, emailed: 0, failed: 1, cancelled: 0 })
+      expect(wati.sendBookingReminder).not.toHaveBeenCalled()
+      expect(email.sendEmail).not.toHaveBeenCalled()
+      expect(tables.current.bookings[0].reminder_sent).toBe(false)
+      expect(console.error).not.toHaveBeenCalled()
+    })
+
+    it('still sends the WhatsApp to a complete number', async () => {
+      const res = await remind('booking-with-phone')
+
+      expect(await res.json()).toEqual({ sent: 1, emailed: 0, failed: 0, cancelled: 0 })
+      expect(wati.sendBookingReminder).toHaveBeenCalledTimes(1)
+    })
   })
 })

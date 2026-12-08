@@ -105,7 +105,10 @@ async function sendTemplate(
   }
 
   if (isPlaceholderPhone(phone)) {
-    console.warn(`WATI send blocked: placeholder phone "${phone}" (template: ${templateName})`)
+    // The jobs that send by themselves (reminders, welcomes, the appointment
+    // sync) check the number first and do not come here. What still does is
+    // said without the number: one with a digit missing is a client's own.
+    console.warn(`WATI send not attempted: the number cannot receive WhatsApp (template: ${templateName})`)
     return { result: false, error: 'placeholder phone' }
   }
 
