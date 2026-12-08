@@ -5,9 +5,15 @@ import { GiftBarcode } from '@/components/giftshop/GiftBarcode'
 import { cardFace } from '@/lib/giftshop/cardFace'
 import { TREATMENT_CARD_NOTE } from '@/lib/giftshop/treatmentCard'
 import { conditionsForDatedCard, validityMonthLabel } from '@/lib/giftshop/validity'
+import GiftPicture from '@/components/giftshop/GiftPicture'
+import { pictureKind } from '@/lib/giftshop/giftPicture'
+import { pictureSourceForCard } from '@/lib/giftshop/giftPictureCard'
+import { isMissingColumn } from '@/lib/giftshop/missingColumn'
 
 export const dynamic = 'force-dynamic'
 
+// The title stays the gift card one for every card: a title that follows the
+// kind needs generateMetadata, which would read the card a second time.
 export const metadata = {
   title: 'Tu Gift Card | Mimosa Spa Retreat',
   robots: { index: false, follow: false },
@@ -28,7 +34,7 @@ export default async function GiftViewPage({
   const { data: card } = await supabase
     .from('gift_cards')
     .select(
-      'serial, recipient_name, buyer_name, amount_cents, gift_treatment_names, print_amount, message, mindbody_barcode_id, expires_at, voided_at, redeemed_at'
+      'id, serial, recipient_name, buyer_name, amount_cents, gift_treatment_names, print_amount, message, mindbody_barcode_id, expires_at, voided_at, redeemed_at'
     )
     .eq('view_token', token)
     .single()
@@ -41,7 +47,36 @@ export default async function GiftViewPage({
     .limit(1)
     .single()
 
+  // The sender name lives on the order. This page is where the recipient gets
+  // the code, so a failed read of it never breaks the page: the buyer's name
+  // stands in (the picture route is stricter on purpose).
+  let order: { from_name?: string | null } | null = null
+  try {
+    const { data, error } = await supabase
+      .from('gc_orders')
+      .select('from_name')
+      .eq('gift_card_id', card.id)
+      .order('created_at', { ascending: true })
+      .limit(1)
+      .maybeSingle()
+    if (error) {
+      // A database that has not run the from_name migration is expected, not news.
+      if (!isMissingColumn(error)) console.error('gift page: sender name not read:', error.message ?? error.code)
+    } else {
+      order = data
+    }
+  } catch (e) {
+    console.error('gift page: sender name not read:', e instanceof Error ? e.message : e)
+  }
+
   const face = cardFace(card)
+  const kind = pictureKind(card)
+  const isCertificate = kind === 'certificate'
+  // Spanish gender: "este certificado ... anulado" but "esta gift card ... anulada".
+  const thing = isCertificate ? 'certificado de regalo' : 'gift card'
+  const esta = isCertificate ? 'Este' : 'Esta'
+  const ending = isCertificate ? 'o' : 'a'
+  const thingEn = isCertificate ? 'gift certificate' : 'gift card'
   const code = card.mindbody_barcode_id || card.serial
   // Split like the printed label does: big whole number, small raised $ and
   // cents (renderLabelCanvas.ts uses Lato 700 with the sup at 52%).
@@ -74,50 +109,44 @@ export default async function GiftViewPage({
                     Tarjeta no válida
                   </p>
                   <p className="text-sm text-warm-gray">
-                    Esta gift card fue anulada. Escríbenos por WhatsApp si crees que es
-                    un error. · This gift card was voided.
+                    {esta} {thing} fue anulad{ending}. Escríbenos por WhatsApp si crees que es
+                    un error. · This {thingEn} was voided.
                   </p>
                 </div>
               ) : (
                 <>
-                  <p className="text-sm text-warm-gray mb-1">Un regalo para · A gift for</p>
-                  <p className="text-2xl font-display font-semibold text-dark mb-5">
-                    {card.recipient_name}
+                  <p className="text-sm text-warm-gray mb-3">
+                    {isCertificate
+                      ? 'Tu certificado de regalo · Your gift certificate'
+                      : 'Tu gift card · Your gift card'}
                   </p>
-
-                  <div className="bg-cream border-2 border-gold rounded-2xl p-6 mb-5">
-                    {face.treatments ? (
-                      <>
-                        <p className="text-sm text-warm-gray mb-1">Incluye · Includes</p>
-                        <p className="font-display text-xl text-dark mb-2">{face.treatments}</p>
-                      </>
-                    ) : null}
-                    {face.showAmount && (
-                      <p className="font-body font-bold text-5xl leading-none text-dark flex items-start justify-center gap-0.5">
-                        <span className="text-[52%] leading-none pt-[0.18em]">$</span>
-                        <span className="tabular-nums tracking-tight">{amountWhole}</span>
-                        {amountCents > 0 && (
-                          <span className="text-[52%] leading-none pt-[0.18em] tabular-nums">
-                            {String(amountCents).padStart(2, '0')}
-                          </span>
-                        )}
-                      </p>
-                    )}
-                  </div>
+                  <GiftPicture kind={kind} source={pictureSourceForCard(card, order)} className="mb-3" />
+                  <a
+                    href={`/gift/${token}/imagen?descargar=1`}
+                    className="inline-block text-xs text-warm-gray underline mb-5"
+                  >
+                    Guardar imagen · Save image
+                  </a>
+                  {face.treatments && face.showAmount && (
+                    <p className="font-body font-bold text-5xl leading-none text-dark flex items-start justify-center gap-0.5 mb-5">
+                      <span className="text-[52%] leading-none pt-[0.18em]">$</span>
+                      <span className="tabular-nums tracking-tight">{amountWhole}</span>
+                      {amountCents > 0 && (
+                        <span className="text-[52%] leading-none pt-[0.18em] tabular-nums">
+                          {String(amountCents).padStart(2, '0')}
+                        </span>
+                      )}
+                    </p>
+                  )}
                   {face.showNote && (
                     <p className="text-xs text-warm-gray mb-5">
                       {TREATMENT_CARD_NOTE.es} · {TREATMENT_CARD_NOTE.en}
                     </p>
                   )}
 
-                  {card.message && (
-                    <p className="italic text-dark/70 text-sm mb-1">“{card.message}”</p>
-                  )}
-                  <p className="text-sm text-warm-gray mb-6">— {card.buyer_name}</p>
-
                   {redeemed ? (
                     <p className="text-sm font-medium text-warm-gray bg-beige rounded-xl py-3 mb-4">
-                      Esta gift card ya fue canjeada · Already redeemed
+                      {esta} {thing} ya fue canjead{ending} · Already redeemed
                     </p>
                   ) : (
                     <div className="bg-beige/60 rounded-2xl p-5 mb-4">
