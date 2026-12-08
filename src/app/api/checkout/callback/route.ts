@@ -1,5 +1,6 @@
 import { after, NextRequest, NextResponse } from 'next/server'
 import { verifyTilopayHash } from '@/lib/payments/tilopay'
+import { namesTakenPayment, signedForTilopayRecord } from '@/lib/payments/tilopayReturn'
 import { SITE_URL } from '@/lib/nav'
 import { signOrderNumber as sig } from '@/lib/giftshop/sign'
 import { isImmediateCapture } from '@/lib/orders/giftCardItems'
@@ -91,7 +92,7 @@ export async function GET(request: NextRequest) {
     return NextResponse.redirect(errorUrl('invalid'), 303)
   }
 
-  const valid = verifyTilopayHash({
+  const returned = {
     code: q.get('code'),
     description: q.get('description'),
     auth: q.get('auth'),
@@ -101,39 +102,65 @@ export async function GET(request: NextRequest) {
     OrderHash: q.get('OrderHash'),
     orderNumber: order.order_number,
     amountCents: tp.amount_cents,
-    buyerEmail: order.buyer_email ?? '',
-  })
+  }
+  let valid = verifyTilopayHash({ ...returned, buyerEmail: order.buyer_email ?? '' })
+
+  // This URL is public, so a redirect we cannot verify proves nothing and
+  // changes nothing by itself. But a buyer whose genuine redirect is rejected
+  // has been charged, so a redirect that claims an approval is taken to Tilopay.
+  const waiting = order.status === 'totals_verified' && tp.status === 'pending'
+  if (!valid && q.get('code') === '1') {
+    const services = recoveryServices(request.nextUrl.origin)
+    try {
+      if (waiting) {
+        // Rate-limited per order; the orders cron asks again either way.
+        if (await claimCallbackCheck(supabase, 'orders', order.id, 'totals_verified', services.now())) {
+          const record = await services.consult(order.order_number)
+          // Tilopay signs with the email it holds, which the buyer can change
+          // on its page (payments/tilopayReturn.ts). A signature that
+          // validates with that one is a verified redirect like any other.
+          valid = signedForTilopayRecord(returned, record)
+          if (!valid) {
+            // Not verified: act on Tilopay's own answer instead (finish the
+            // order, or alert staff — see payments/reconcile.ts). The answer
+            // it just gave is the one used.
+            const outcome = await recoverOrderPayment(
+              supabase,
+              order.id,
+              { ...services, consult: async () => record },
+              {
+                hint: {
+                  tpt: q.get('tpt'),
+                  selectedMethod: q.get('selected_method'),
+                  crd: q.get('crd'),
+                  brand: q.get('brand') ?? q.get('card_type'),
+                  lastDigits: q.get('last-digits'),
+                },
+              }
+            )
+            console.error('Checkout callback: Tilopay consulted for', order.order_number, '→', outcome.result)
+          }
+        }
+      } else if (namesTakenPayment(returned, { tpt: tp.tilopay_tpt, auth: tp.tilopay_auth })) {
+        // The same link opened again once the order took its payment: the
+        // signature is checked the same way, so that buyer sees their order
+        // again. Asked only for a link that names the payment on record.
+        valid = signedForTilopayRecord(returned, await services.consult(order.order_number))
+      }
+    } catch (e) {
+      console.error('Checkout callback: payment check failed (the cron retries):', order.order_number, e)
+    }
+    if (valid) {
+      console.log(`checkout callback ${order.order_number}: signed for the email Tilopay holds, not the order's; verified with it`)
+    }
+  }
   if (!valid) {
     console.error('Checkout callback hash mismatch for', order.order_number)
-    // This URL is public, so a redirect we cannot verify proves nothing and
-    // changes nothing by itself. But a buyer whose genuine redirect is rejected
-    // has been charged: when the redirect claims an approval for an order that
-    // is still waiting for its card payment, ask Tilopay directly and act on
-    // ITS answer (finish the order, or alert staff — see payments/reconcile.ts).
-    // Rate-limited per order; the orders cron asks again either way.
-    if (q.get('code') === '1' && order.status === 'totals_verified' && tp.status === 'pending') {
-      const services = recoveryServices(request.nextUrl.origin)
-      try {
-        if (await claimCallbackCheck(supabase, 'orders', order.id, 'totals_verified', services.now())) {
-          const outcome = await recoverOrderPayment(supabase, order.id, services, {
-            hint: {
-              tpt: q.get('tpt'),
-              selectedMethod: q.get('selected_method'),
-              crd: q.get('crd'),
-              brand: q.get('brand') ?? q.get('card_type'),
-              lastDigits: q.get('last-digits'),
-            },
-          })
-          console.error('Checkout callback: Tilopay consulted for', order.order_number, '→', outcome.result)
-        }
-      } catch (e) {
-        console.error('Checkout callback: payment check failed (the cron retries):', order.order_number, e)
-      }
-      // One page whatever Tilopay said: it shows nothing about the order, and
-      // never the signed thank-you link, which only a verified redirect earns.
-      return NextResponse.redirect(errorUrl('verifying'), 303)
-    }
-    return NextResponse.redirect(errorUrl('invalid'), 303)
+    // One page whatever Tilopay said about an order that waits for its
+    // payment: it shows nothing about the order, and never the signed
+    // thank-you link, which only a verified redirect earns.
+    const page = q.get('code') === '1' && waiting ? 'verifying' : 'invalid'
+    return NextResponse.redirect(errorUrl(page), 303)
   }
 
   // Already resolved (refresh / duplicate) → show the outcome.

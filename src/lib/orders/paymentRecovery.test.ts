@@ -30,6 +30,7 @@ const tx = (over: Partial<TilopayTransaction> = {}): TilopayTransaction => ({
   environment: 'Production',
   type: 'Payment',
   date: '2026-12-02 14:31:14',
+  email: 'buyer@example.com',
   ...over,
 })
 

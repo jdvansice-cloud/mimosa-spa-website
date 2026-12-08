@@ -367,6 +367,12 @@ export interface TilopayTransaction {
   /** "Payment" for the charge itself. */
   type: string
   date: string
+  /**
+   * The buyer's email as Tilopay holds it. Not always the one the site sent:
+   * the buyer can change it on Tilopay's payment page, and the return is
+   * signed for this one (see tilopayReturn.ts). Personal data: never logged.
+   */
+  email: string | null
 }
 
 /**
@@ -408,6 +414,8 @@ export function parseTilopayConsult(body: unknown): TilopayTransaction[] {
       environment: text(r.environment),
       type: text(r.type),
       date: text(r.date),
+      // As Tilopay holds it, capitals included: it is what the return is signed for.
+      email: typeof r.email === 'string' && r.email !== '' ? r.email : null,
     }))
 }
 

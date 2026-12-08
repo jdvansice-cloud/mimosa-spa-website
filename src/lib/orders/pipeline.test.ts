@@ -588,7 +588,7 @@ describe('payment recovery, which claims the order before it runs the pipeline',
         transactions: [{
           id: '6590904', orderNumber: 'ABCDEFGHI-MO-0004AB', amountCents: 10000, currency: 'USD', code: '1',
           description: 'Transaccion aprobada', auth: '123456', capture: 'Capture', cardPrefix: null, last4: null,
-          environment: 'Production', type: 'Payment', date: '2026-12-02 14:31:14',
+          environment: 'Production', type: 'Payment', date: '2026-12-02 14:31:14', email: 'buyer@example.com',
         }],
       }),
       notify: async () => true,

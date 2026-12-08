@@ -197,8 +197,19 @@ describe('parseTilopayConsult', () => {
         environment: 'Test',
         type: 'Payment',
         date: '2026-12-02 14:31:14',
+        email: 'buyer@example.com',
       },
     ])
+  })
+
+  // The buyer can change it on Tilopay's page, and Tilopay signs the return
+  // with this one (see tilopayReturn.ts): kept exactly as Tilopay holds it.
+  it('keeps the email as Tilopay holds it, capitals included, and null when it holds none', () => {
+    const [typed, none] = parseTilopayConsult({
+      type: '200', message: 'success', response: [consultRow({ email: 'Buyer@Example.com' }), consultRow({ email: '' })],
+    })
+    expect(typed.email).toBe('Buyer@Example.com')
+    expect(none.email).toBeNull()
   })
 
   it('reads a payment that was started and never completed: no code, no authorization', () => {
