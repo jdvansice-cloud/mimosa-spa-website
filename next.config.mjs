@@ -9,6 +9,11 @@ const nextConfig = {
   turbopack: {
     root: import.meta.dirname,
   },
+  // The gift picture route reads its backgrounds and fonts with fs, which the
+  // file tracer cannot see, so they are named here to ship with the function.
+  outputFileTracingIncludes: {
+    '/gift/\\[token\\]/imagen': ['./public/gift/*', './src/assets/fonts/*'],
+  },
   // Branded short links for social bios (UTM-tagged for the Marketing page)
   async redirects() {
     return [
