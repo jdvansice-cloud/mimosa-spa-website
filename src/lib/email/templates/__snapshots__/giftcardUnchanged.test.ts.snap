@@ -167,7 +167,7 @@ exports[`recipient gift email without a picture > is unchanged: treatments en, n
       <h1 style="font-family:Georgia,serif;font-size:26px;margin:0 0 18px">Gaby Cambefort</h1>
       <div style="background:#FDFAF5;border:2px solid #FCCF08;border-radius:14px;padding:24px;margin-bottom:20px">
         
-        <div style="font-size:13px;color:#8B8680;margin-bottom:4px">Spa treatments</div>
+        <div style="font-size:13px;color:#8B8680;margin-bottom:4px">Gift certificate</div>
         <div style="font-family:Georgia,serif;font-size:20px;color:#a3701c">Relaxing Massage</div>
       </div>
       <p style="font-size:13px;color:#5c6157;margin:-6px 0 20px">This certificate is worth the value of these treatments on the day it was bought. If a price changes or the promotion ends, the difference is paid at the spa.</p>
@@ -186,7 +186,7 @@ exports[`recipient gift email without a picture > is unchanged: treatments en, n
       </div>
     </div>
   </div>",
-  "subject": "Juan David Vansice sent you a Mimosa Spa gift: Spa treatments 🎁",
+  "subject": "Juan David Vansice sent you a Mimosa Spa gift: Gift certificate 🎁",
 }
 `;
 
@@ -205,7 +205,7 @@ exports[`recipient gift email without a picture > is unchanged: treatments es, m
       <h1 style="font-family:Georgia,serif;font-size:26px;margin:0 0 18px">Gaby Cambefort</h1>
       <div style="background:#FDFAF5;border:2px solid #FCCF08;border-radius:14px;padding:24px;margin-bottom:20px">
         
-        <div style="font-size:13px;color:#8B8680;margin-bottom:4px">Tratamientos de spa</div>
+        <div style="font-size:13px;color:#8B8680;margin-bottom:4px">Certificado de regalo</div>
         <div style="font-family:Georgia,serif;font-size:20px;color:#a3701c">Masaje Relajante · Facial</div>
       </div>
       <p style="font-size:13px;color:#5c6157;margin:-6px 0 20px">Este certificado equivale al valor de estos tratamientos el día de la compra. Si un precio cambia o la promoción termina, la diferencia se paga en el spa.</p>
@@ -224,6 +224,6 @@ exports[`recipient gift email without a picture > is unchanged: treatments es, m
       </div>
     </div>
   </div>",
-  "subject": "Juan David Vansice te envió un regalo de Mimosa Spa: Tratamientos de spa 🎁",
+  "subject": "Juan David Vansice te envió un regalo de Mimosa Spa: Certificado de regalo 🎁",
 }
 `;

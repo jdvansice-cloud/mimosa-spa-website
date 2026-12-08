@@ -112,7 +112,7 @@ const treatmentGift = (over: Parameters<typeof gift>[0] = {}) =>
 describe('gift email for a treatment gift certificate', () => {
   it('shows the treatments and the note, and no dollar figure', () => {
     const { subject, html } = treatmentGift()
-    expect(subject).toBe('Juan David Vansice te envió un regalo de Mimosa Spa: Tratamientos de spa 🎁')
+    expect(subject).toBe('Juan David Vansice te envió un regalo de Mimosa Spa: Certificado de regalo 🎁')
     expect(html).toContain('2× Masaje Relajante · Facial Hidratante')
     expect(html).toContain(
       'Este certificado equivale al valor de estos tratamientos el día de la compra. Si un precio cambia o la promoción termina, la diferencia se paga en el spa.'
@@ -122,8 +122,8 @@ describe('gift email for a treatment gift certificate', () => {
   })
   it('uses the generic subject for the new name and for the name stored before the rename, in both languages', () => {
     for (const itemName of ['Certificado de Regalo', 'Gift Certificate', 'Gift Card de tratamientos', 'Treatments gift card']) {
-      expect(treatmentGift({ itemName }).subject).toContain(': Tratamientos de spa 🎁')
-      expect(treatmentGift({ itemName, locale: 'en' }).subject).toContain(': Spa treatments 🎁')
+      expect(treatmentGift({ itemName }).subject).toContain(': Certificado de regalo 🎁')
+      expect(treatmentGift({ itemName, locale: 'en' }).subject).toContain(': Gift certificate 🎁')
     }
   })
   it('names a promotion card after its promotion, in the subject too', () => {
@@ -133,11 +133,11 @@ describe('gift email for a treatment gift certificate', () => {
   })
   it('writes the subject and the note in English for an English order', () => {
     const { subject, html } = treatmentGift({ locale: 'en' })
-    expect(subject).toBe('Juan David Vansice sent you a Mimosa Spa gift: Spa treatments 🎁')
+    expect(subject).toBe('Juan David Vansice sent you a Mimosa Spa gift: Gift certificate 🎁')
     expect(html).toContain('This certificate is worth the value of these treatments on the day it was bought.')
   })
   it('still numbers treatment cards when several reach one person', () => {
-    expect(treatmentGift({ position: { index: 1, total: 2 } }).subject).toContain('Tratamientos de spa (1 de 2) 🎁')
+    expect(treatmentGift({ position: { index: 1, total: 2 } }).subject).toContain('Certificado de regalo (1 de 2) 🎁')
   })
   it('escapes a treatment name', () => {
     expect(treatmentGift({ treatments: ['Masaje <b>Relax</b>'] }).html).toContain('Masaje &lt;b&gt;Relax&lt;/b&gt;')
@@ -215,5 +215,34 @@ describe('email to the buyer when the WhatsApp did not arrive', () => {
     expect(mail.html).toContain('&lt;b&gt;Ana&lt;/b&gt;')
     expect(mail.html).toContain('Luis &lt;script&gt;')
     expect(mail.html).not.toContain('<script>')
+  })
+})
+
+describe('gift email wording for a certificate', () => {
+  const cert = (over: Partial<Parameters<typeof recipientGiftEmail>[0]> = {}) => gift({ certificate: true, ...over })
+
+  it('says certificate on the button and in the closing line, in Spanish', () => {
+    const { html } = cert()
+    expect(html).toContain('Ver mi certificado de regalo')
+    expect(html).toContain('Abre tu certificado de regalo, reserva en línea o por WhatsApp +507 6404-9464, y presenta el código de tu certificado de regalo al pagar en el spa.')
+    expect(html).not.toContain('gift card')
+  })
+  it('says certificate on the button and in the closing line, in English', () => {
+    const { html } = cert({ locale: 'en' })
+    expect(html).toContain('View my gift certificate')
+    expect(html).toContain("Open your certificate to book online or via WhatsApp +507 6404-9464, and show your gift certificate's code when paying at the spa.")
+    expect(html).not.toContain('gift card')
+  })
+  it('says certificates in the several-cards lines only when every card is one', () => {
+    const all = { index: 1, total: 2, allCertificates: true as const }
+    expect(cert({ position: all }).html).toContain('Recibiste 2 certificados de regalo. Este es el 1 de 2;')
+    expect(cert({ locale: 'en', position: all }).html).toContain('You received 2 gift certificates. This is 1 of 2;')
+    expect(cert({ position: { ...all, mixed: true }, recipientName: 'TT' }).html).toContain('A este correo llegaron 2 certificados de regalo. Este es el 1 de 2, para TT;')
+    expect(cert({ locale: 'en', position: { ...all, mixed: true }, recipientName: 'TT' }).html).toContain('This address received 2 gift certificates. This is 1 of 2, for TT;')
+    // Unknown or mixed kinds keep "gift cards".
+    expect(cert({ position: { index: 1, total: 2 } }).html).toContain('Recibiste 2 gift cards.')
+  })
+  it('leaves the email of a card by amount exactly as it was', () => {
+    expect(gift({ certificate: false })).toEqual(gift())
   })
 })

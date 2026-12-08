@@ -58,6 +58,12 @@ interface GiftEmailData {
   pictureUrl?: string | null
   /** What the picture says, for mail apps that do not load images. */
   pictureAlt?: string
+  /**
+   * The gift is a certificate (a card of treatments or of one experience), said
+   * by the caller from the order's kind: the email then says "certificado de
+   * regalo" where it would say "gift card". Absent, the email is as it always was.
+   */
+  certificate?: boolean
 }
 
 export function recipientGiftEmail(d: GiftEmailData): { subject: string; html: string } {
@@ -81,15 +87,21 @@ export function recipientGiftEmail(d: GiftEmailData): { subject: string; html: s
     : `${d.buyerName} te envió un regalo de Mimosa Spa: ${card} 🎁`
   // Cards for different people sharing one address: the address received
   // several, the person named on this card did not.
+  // Several cards say "certificados" only when every one of them is a certificate.
+  const allCerts = !!d.certificate && !!pos?.allCertificates
   const several = !pos
     ? ''
     : pos.mixed
       ? en
-        ? `This address received ${pos.total} gift cards. This is ${pos.index} of ${pos.total}, for ${esc(d.recipientName)}; each one arrives in its own email and has its own code.`
-        : `A este correo llegaron ${pos.total} gift cards. Esta es la ${pos.index} de ${pos.total}, para ${esc(d.recipientName)}; cada una llega en su propio correo y tiene su propio código.`
+        ? `This address received ${pos.total} ${allCerts ? 'gift certificates' : 'gift cards'}. This is ${pos.index} of ${pos.total}, for ${esc(d.recipientName)}; each one arrives in its own email and has its own code.`
+        : allCerts
+          ? `A este correo llegaron ${pos.total} certificados de regalo. Este es el ${pos.index} de ${pos.total}, para ${esc(d.recipientName)}; cada uno llega en su propio correo y tiene su propio código.`
+          : `A este correo llegaron ${pos.total} gift cards. Esta es la ${pos.index} de ${pos.total}, para ${esc(d.recipientName)}; cada una llega en su propio correo y tiene su propio código.`
       : en
-        ? `You received ${pos.total} gift cards. This is ${pos.index} of ${pos.total}; each one arrives in its own email and has its own code.`
-        : `Recibiste ${pos.total} gift cards. Esta es la ${pos.index} de ${pos.total}; cada una llega en su propio correo y tiene su propio código.`
+        ? `You received ${pos.total} ${allCerts ? 'gift certificates' : 'gift cards'}. This is ${pos.index} of ${pos.total}; each one arrives in its own email and has its own code.`
+        : allCerts
+          ? `Recibiste ${pos.total} certificados de regalo. Este es el ${pos.index} de ${pos.total}; cada uno llega en su propio correo y tiene su propio código.`
+          : `Recibiste ${pos.total} gift cards. Esta es la ${pos.index} de ${pos.total}; cada una llega en su propio correo y tiene su propio código.`
   // Inside attributes the quote has to be escaped too, which esc does not do.
   const attr = (s: string) => esc(s).replace(/"/g, '&quot;')
   const picture = d.pictureUrl
@@ -124,13 +136,17 @@ export function recipientGiftEmail(d: GiftEmailData): { subject: string; html: s
           : `<p style="color:#5c6157;margin:0 0 22px">— ${esc(d.buyerName)}</p>`
       }
       <a href="${d.giftUrl}" style="display:inline-block;background:${GOLD};color:${DARK};font-weight:bold;text-decoration:none;padding:14px 32px;border-radius:999px;font-size:15px">
-        ${en ? 'View my gift card' : 'Ver mi gift card'}
+        ${en ? (d.certificate ? 'View my gift certificate' : 'View my gift card') : d.certificate ? 'Ver mi certificado de regalo' : 'Ver mi gift card'}
       </a>
       <p style="font-size:12px;color:#8B8680;margin:20px 0 0">
         ${
           en
-            ? "Open your card to book online or via WhatsApp +507 6404-9464, and show your gift card's code when paying at the spa."
-            : 'Abre tu gift card, reserva en línea o por WhatsApp +507 6404-9464, y presenta el código de tu gift card al pagar en el spa.'
+            ? d.certificate
+              ? "Open your certificate to book online or via WhatsApp +507 6404-9464, and show your gift certificate's code when paying at the spa."
+              : "Open your card to book online or via WhatsApp +507 6404-9464, and show your gift card's code when paying at the spa."
+            : d.certificate
+              ? 'Abre tu certificado de regalo, reserva en línea o por WhatsApp +507 6404-9464, y presenta el código de tu certificado de regalo al pagar en el spa.'
+              : 'Abre tu gift card, reserva en línea o por WhatsApp +507 6404-9464, y presenta el código de tu gift card al pagar en el spa.'
         }
       </p>
     </div>`)

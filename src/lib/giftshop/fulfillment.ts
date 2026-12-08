@@ -907,6 +907,7 @@ export async function deliverOrder(
         // experience orders are certificates, the rest are gift cards.
         pictureUrl: `${giftUrl}/imagen`,
         pictureAlt: recipientPictureAlt(order.locale, order.item_kind, order.recipient_name),
+        certificate: order.item_kind === 'treatments' || order.item_kind === 'experience',
         // "1 de 2" when the same person gets several cards from this purchase.
         position: bagChild ? await recipientPosition(supabase, order.order_number) : null,
       })

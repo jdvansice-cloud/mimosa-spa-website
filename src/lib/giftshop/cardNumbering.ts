@@ -11,6 +11,11 @@ export interface CardPosition {
    * address: "you received 2 gift cards" would then be wrong for each of them.
    */
   mixed?: true
+  /**
+   * Set only when every card counted together is a gift certificate, so the
+   * email may say "certificados"; absent, it keeps saying "gift cards".
+   */
+  allCertificates?: true
 }
 
 /** "Gift card 1 de 2" / "Gift card 1 of 2". */
