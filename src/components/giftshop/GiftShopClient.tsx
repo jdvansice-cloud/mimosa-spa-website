@@ -17,6 +17,8 @@ import { isSendableWhatsAppNumber } from '@/lib/portal/phones'
 import { treatmentCardName, promotionIdFromSearch, shownPickMode, type PickMode, type TreatmentCardOptions } from '@/lib/giftshop/treatmentCard'
 import { formatTreatmentNames } from '@/lib/giftcards/treatments'
 import { usd, usdWhole } from '@/lib/money'
+import GiftPicture from './GiftPicture'
+import { previewSource } from '@/lib/giftshop/previewSource'
 
 interface CatalogItem {
   id: string
@@ -41,6 +43,8 @@ interface CatalogResponse {
   treatmentCards?: boolean
   /** Spas where a physical card can be picked up; empty = no pick-up. */
   pickupBranches?: { id: string; name: string }[]
+  /** Whether the shop asks "De parte de". */
+  senderNameEnabled?: boolean
   items: CatalogItem[]
 }
 
@@ -107,6 +111,7 @@ export function GiftShopClient({ locale }: { locale: string }) {
   const [form, setForm] = useState({
     deliveryMethod: 'email' as DeliveryMethod,
     recipientName: '',
+    fromName: '',
     recipientEmail: '',
     recipientPhone: '',
     message: '',
@@ -117,6 +122,8 @@ export function GiftShopClient({ locale }: { locale: string }) {
     buyerPhone: '',
     website: '', // honeypot
   })
+  // Fixed at first render: the preview's "valid until" is about today.
+  const [now] = useState(() => new Date())
   const [submitting, setSubmitting] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const [fieldErrors, setFieldErrors] = useState<FieldErrors>({})
@@ -197,6 +204,8 @@ export function GiftShopClient({ locale }: { locale: string }) {
   // gift-card-only Tilopay redirect — so a card can ride along with a booking.
   // The form keeps whatever was typed in the other delivery fields, so each
   // contact is saved only for the delivery method that uses it.
+  // "De parte de" leaves the form only when the shop offers it.
+  const fromNameField = catalog?.senderNameEnabled ? { fromName: form.fromName.trim() || undefined } : {}
   const addToBag = () => {
     if (!item && !custom) return
     if (!validateDetails()) return
@@ -217,6 +226,7 @@ export function GiftShopClient({ locale }: { locale: string }) {
         ...contactBagFields(form),
         ...pickupBagFields(form, pickupBranches),
         message: form.message || undefined,
+        ...fromNameField,
       })
       // The Spanish name, the one the server stores, so analytics keeps one name per product.
       track('giftshop_add_to_bag', { locale, meta: { item: treatmentCardName(price, 'es'), delivery: method } })
@@ -227,7 +237,7 @@ export function GiftShopClient({ locale }: { locale: string }) {
       // is pinned first: it was showing only because the link was pending.
       setModeChoice((m) => m ?? mode)
       setInitialPromotionId(null)
-      setForm({ ...form, recipientName: '', recipientEmail: '', recipientPhone: '', message: '', scheduledDate: '' })
+      setForm({ ...form, recipientName: '', fromName: '', recipientEmail: '', recipientPhone: '', message: '', scheduledDate: '' })
       setStep('pick')
       setJustAdded(true)
       openBag()
@@ -246,10 +256,11 @@ export function GiftShopClient({ locale }: { locale: string }) {
       ...pickupBagFields(form, pickupBranches),
       designSlug: item.default_design_slug ?? undefined,
       message: form.message || undefined,
+      ...fromNameField,
     })
     track('giftshop_add_to_bag', { locale, meta: { item: item.name_es, delivery: method } })
     setItem(null)
-    setForm({ ...form, recipientName: '', recipientEmail: '', recipientPhone: '', message: '', scheduledDate: '' })
+    setForm({ ...form, recipientName: '', fromName: '', recipientEmail: '', recipientPhone: '', message: '', scheduledDate: '' })
     setStep('pick')
     setJustAdded(true)
     openBag()
@@ -315,7 +326,7 @@ export function GiftShopClient({ locale }: { locale: string }) {
       const res = await fetch('/api/giftcards/checkout', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ itemId: item.id, locale, ...form }),
+        body: JSON.stringify({ itemId: item.id, locale, ...form, fromName: undefined, ...fromNameField }),
       })
       const data = await res.json().catch(() => null)
       if (!res.ok || !data?.url) {
@@ -509,6 +520,26 @@ export function GiftShopClient({ locale }: { locale: string }) {
       {/* Step 2: details */}
       {step === 'details' && (item || custom) && (
         <div className="bg-white rounded-2xl shadow-card p-6 space-y-5">
+          <div>
+            <p className="mb-2 text-sm font-medium text-dark">{t('previewTitle')}</p>
+            <GiftPicture
+              className="w-full"
+              locale={en ? 'en' : 'es'}
+              kind={custom || item?.kind === 'experience' ? 'certificate' : 'giftcard'}
+              source={previewSource({
+                recipientName: form.recipientName,
+                fromName: catalog?.senderNameEnabled ? form.fromName : '',
+                message: form.message,
+                // An experience names its one treatment, as the server does when it issues the card.
+                treatmentNames: custom ? custom.price.names : item?.kind === 'experience' ? [name(item)] : null,
+                amountCents: custom ? custom.price.totalCents : (item?.amount_cents ?? 0),
+                printAmount: !custom,
+                validityMonths: undefined,
+                now,
+                locale: en ? 'en' : 'es',
+              })}
+            />
+          </div>
           {custom ? (
             <div>
               <p className="font-display font-semibold text-dark">{treatmentCardName(custom.price, en ? 'en' : 'es')}</p>
@@ -537,6 +568,19 @@ export function GiftShopClient({ locale }: { locale: string }) {
               onChange={(e) => setField('recipientName', e.target.value)}
             />
           </Field>
+
+          {catalog?.senderNameEnabled && (
+            <Field id="fromName" label={`${t('labelFromName')} ${t('optional')}`} hint={t('hintFromName')}>
+              <input
+                id="fromName"
+                className={inputCls}
+                maxLength={80}
+                value={form.fromName}
+                autoComplete="off"
+                onChange={(e) => setForm({ ...form, fromName: e.target.value })}
+              />
+            </Field>
+          )}
 
           <fieldset>
             <legend className="text-sm font-medium text-dark mb-2">{t('deliveryTitle')}</legend>
