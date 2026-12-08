@@ -140,3 +140,7 @@ A small pure file holds, for each picture, each field's box (as fractions of the
 - The barcode stays on the page under the picture, not on the picture.
 - A voided card gives no picture; a redeemed one keeps it.
 - No picture by WhatsApp for now.
+
+## Change after release (owner, 8 December 2026)
+
+"If the optional from or message are not filled, they should not appear in the gift certificate." So the certificate's background (`public/gift/certificado-base.png`) no longer carries the rows: each row's label, rule and text are drawn from `giftPicture.ts`, and De and Mensaje are drawn only when filled; the rows that stay close up and sit centred. A certificate with no "De parte de" names nobody (it no longer falls back to the buyer). The gift card's note is unchanged: it still names the buyer when no sender was typed (my call).

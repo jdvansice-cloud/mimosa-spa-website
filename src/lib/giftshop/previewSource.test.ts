@@ -12,6 +12,12 @@ describe('previewSource', () => {
     expect(s.message).toBeNull()
     expect(s.code).toBeNull()
   })
+  it('a certificate shows no sender until one is typed', () => {
+    const cert = { ...base, treatmentNames: ['Masaje'] }
+    expect(previewSource(cert).senderName).toBe('')
+    expect(previewSource(cert).recipientName).toBe('Nombre de quien recibe')
+    expect(previewSource({ ...cert, fromName: ' Luis ' }).senderName).toBe('Luis')
+  })
   it('speaks English', () => {
     const s = previewSource({ ...base, locale: 'en', recipientName: '  ', fromName: '' })
     expect(s.recipientName).toBe("Recipient's name")

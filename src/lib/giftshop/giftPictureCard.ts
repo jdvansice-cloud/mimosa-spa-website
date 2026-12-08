@@ -17,12 +17,17 @@ export interface PictureCard {
 /**
  * What the picture says for a card. The code is the Mindbody barcode when it is
  * registered, else our serial (as the card page does); "from" is the name typed
- * for De parte de when there is one, else the buyer.
+ * for De parte de when there is one; without one a gift card names the buyer
+ * and a certificate names nobody (the owner, 8 December 2026: an empty optional
+ * field does not appear on the certificate).
  */
 export function pictureSourceForCard(card: PictureCard, order: { from_name?: string | null } | null): PictureSource {
+  // A certificate has a De row only when a name was typed for it; the gift
+  // card's note always says who it is from.
+  const typed = order?.from_name?.trim() || ''
   return {
     recipientName: card.recipient_name ?? '',
-    senderName: order?.from_name?.trim() || card.buyer_name || '',
+    senderName: typed || (pictureKind(card) === 'certificate' ? '' : card.buyer_name || ''),
     treatmentNames: card.gift_treatment_names,
     amountCents: card.amount_cents,
     printAmount: card.print_amount,

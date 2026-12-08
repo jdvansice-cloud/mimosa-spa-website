@@ -1,4 +1,12 @@
-import { PICTURE, pictureFields, pictureNote, type PictureKind, type PictureSource } from '@/lib/giftshop/giftPicture'
+import {
+  LABEL_LINE_HEIGHT,
+  PICTURE,
+  RULE_THICKNESS,
+  pictureLayout,
+  pictureNote,
+  type PictureKind,
+  type PictureSource,
+} from '@/lib/giftshop/giftPicture'
 
 // The gift card or certificate as a picture: the background image with each
 // fitted text field laid over it. Positions and sizes come from giftPicture.ts
@@ -9,6 +17,8 @@ import { PICTURE, pictureFields, pictureNote, type PictureKind, type PictureSour
 
 const CREAM = '#FDFAF5'
 const AMOUNT_GREY = '#555555'
+const LABEL_CREAM = '#F1ECE4'
+const RULE_CREAM = 'rgba(253,250,245,.55)'
 const LINE_HEIGHT = 1.15
 
 const LABELS = {
@@ -33,7 +43,7 @@ export default function GiftPicture({
   className?: string
 }) {
   const { src, width, height } = PICTURE[kind]
-  const fields = pictureFields(kind, source)
+  const { fields, labels: rowLabels, rules } = pictureLayout(kind, source)
   const note = kind === 'giftcard' ? pictureNote(source) : null
   const labels = LABELS[locale]
 
@@ -56,6 +66,39 @@ export default function GiftPicture({
           className="absolute inset-0 h-full w-full select-none"
           draggable={false}
         />
+        {rules.map((r, i) => (
+          <div
+            key={`rule-${i}`}
+            style={{
+              position: 'absolute',
+              left: `${r.x * 100}%`,
+              top: `${r.y * 100}%`,
+              width: `${r.w * 100}%`,
+              height: `max(1px, ${RULE_THICKNESS * 100}cqh)`,
+              background: RULE_CREAM,
+            }}
+          />
+        ))}
+        {rowLabels.map((l) => (
+          <div
+            key={`label-${l.text}`}
+            className="font-body"
+            style={{
+              position: 'absolute',
+              left: `${l.x * 100}%`,
+              top: `${l.y * 100}%`,
+              fontSize: `${l.size * 100}cqh`,
+              lineHeight: LABEL_LINE_HEIGHT,
+              fontWeight: 700,
+              letterSpacing: '0.24em',
+              textTransform: 'uppercase',
+              color: LABEL_CREAM,
+              whiteSpace: 'nowrap',
+            }}
+          >
+            {l.text}
+          </div>
+        ))}
         {fields.map((f) =>
           f.lines.map((line, i) => (
             <div

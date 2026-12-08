@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { PICTURE, fitText, pictureFields, pictureKind, pictureNote, type PictureSource } from './giftPicture'
+import { PICTURE, fitText, pictureFields, pictureLayout, pictureKind, pictureNote, type PictureSource } from './giftPicture'
 
 const base: PictureSource = {
   recipientName: 'Ana Pérez',
@@ -183,5 +183,55 @@ describe('certificate text rests on its ruled line', () => {
     expect(shrunk.size).toBeLessThan(short.size)
     expect(shrunk.end).toBeCloseTo(short.end, 6)
     expect(shrunk.tall).toBeCloseTo(shrunk.size * 1.15, 6)
+  })
+})
+
+describe('a certificate only has the rows that are filled', () => {
+  const labels = (s: PictureSource) => pictureLayout('certificate', s).labels.map((l) => l.text)
+  const keys = (s: PictureSource) => pictureLayout('certificate', s).fields.map((f) => f.key)
+  const ys = (s: PictureSource) => pictureLayout('certificate', s).rules.map((r) => r.y)
+
+  it('with everything filled: six labels, six rules, the last on the old bottom line', () => {
+    expect(labels(base)).toEqual(['Para', 'De', 'Tratamientos', 'Mensaje', 'Código', 'Válido hasta'])
+    expect(pictureLayout('certificate', base).rules).toHaveLength(6)
+    expect(Math.max(...ys(base))).toBeCloseTo(0.694, 6)
+    expect(Math.min(...ys(base))).toBeCloseTo(0.331, 6)
+  })
+
+  it('no sender: no De label, text or rule', () => {
+    const s = { ...base, senderName: '  ' }
+    expect(labels(s)).toEqual(['Para', 'Tratamientos', 'Mensaje', 'Código', 'Válido hasta'])
+    expect(keys(s)).not.toContain('de')
+    expect(pictureLayout('certificate', s).rules).toHaveLength(5)
+  })
+
+  it('no message: no Mensaje label, text or rule', () => {
+    for (const message of [null, '', '   ']) {
+      const s = { ...base, message }
+      expect(labels(s)).toEqual(['Para', 'De', 'Tratamientos', 'Código', 'Válido hasta'])
+      expect(keys(s)).not.toContain('mensaje')
+    }
+  })
+
+  it('the rows that stay close up and sit centred where the full set sat', () => {
+    const s = { ...base, senderName: '', message: null }
+    const top = Math.min(...ys(s)) - 0.074 // the first row is 0.074 tall
+    const bottom = Math.max(...ys(s))
+    expect(top - 0.257).toBeCloseTo(0.694 - bottom, 6)
+    expect(bottom - top).toBeCloseTo(0.074 + 0.107 + 0.075, 6)
+  })
+
+  it('each text still ends on its own rule', () => {
+    const l = pictureLayout('certificate', { ...base, senderName: '' })
+    for (const f of l.fields) {
+      expect(l.rules.some((r) => Math.abs(r.y - (f.y + f.h)) < 1e-6 && r.x <= f.x && f.x + f.w <= r.x + r.w + 1e-6)).toBe(true)
+    }
+  })
+
+  it('a gift card has no labels and no rules', () => {
+    const l = pictureLayout('giftcard', { ...base, treatmentNames: null, printAmount: true })
+    expect(l.labels).toEqual([])
+    expect(l.rules).toEqual([])
+    expect(l.fields.map((f) => f.key)).toEqual(['monto'])
   })
 })

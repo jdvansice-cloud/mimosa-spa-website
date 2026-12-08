@@ -43,7 +43,7 @@ export interface FittedField extends PictureField {
 }
 
 export const PICTURE = {
-  certificate: { src: '/gift/certificado.png', width: 1920, height: 1080 },
+  certificate: { src: '/gift/certificado-base.png', width: 1920, height: 1080 },
   giftcard: { src: '/gift/gift-card.jpg', width: 1600, height: 1035 },
 } as const
 
@@ -141,32 +141,86 @@ function validityText(validUntil: string | null): string {
 const SIZE = 0.04
 const boxHeight = (lines: number, size = SIZE) => lines * size * LINE_HEIGHT
 
-// Where each ruled line of the certificate image sits, as a fraction of its
-// height. A field's box ends on its line, and pictureFields pushes the text to
-// the bottom of the box, so one line or two, large or shrunk, it rests just
-// above the rule.
-const LINE = { para: 0.331, de: 0.405, tratamientos: 0.512, mensaje: 0.619, pie: 0.694 } as const
+export interface PictureLabel {
+  text: string
+  /** x and y (the top of the label) are fractions of the image; size is a fraction of its height */
+  x: number
+  y: number
+  size: number
+}
 
-function certificateFields(s: PictureSource): PictureField[] {
-  return [
-    { key: 'para', x: 0.25, y: LINE.para - boxHeight(1, 0.045), w: 0.583, h: boxHeight(1, 0.045), maxSize: 0.045, minSize: 0.028, maxLines: 1, align: 'left', text: s.recipientName },
-    { key: 'de', x: 0.25, y: LINE.de - boxHeight(1, 0.045), w: 0.583, h: boxHeight(1, 0.045), maxSize: 0.045, minSize: 0.028, maxLines: 1, align: 'left', text: s.senderName },
-    {
-      key: 'tratamientos',
-      x: 0.3,
-      y: LINE.tratamientos - boxHeight(2),
-      w: 0.533,
-      h: boxHeight(2),
-      maxSize: SIZE,
-      minSize: 0.026,
-      maxLines: 2,
-      align: 'left',
-      text: s.treatmentNames && s.treatmentNames.length > 0 ? formatTreatmentNames(s.treatmentNames) : '',
-    },
-    { key: 'mensaje', x: 0.26, y: LINE.mensaje - boxHeight(2), w: 0.573, h: boxHeight(2), maxSize: SIZE, minSize: 0.026, maxLines: 2, italic: true, align: 'left', text: s.message ?? '' },
-    { key: 'codigo', x: 0.25, y: LINE.pie - boxHeight(1), w: 0.26, h: boxHeight(1), maxSize: SIZE, minSize: 0.026, maxLines: 1, dim: s.code === null, align: 'left', text: s.code ?? UNPAID_CODE },
-    { key: 'valido', x: 0.64, y: LINE.pie - boxHeight(1), w: 0.193, h: boxHeight(1), maxSize: SIZE, minSize: 0.026, maxLines: 1, align: 'left', text: validityText(s.validUntil) },
+export interface PictureRule {
+  /** a thin horizontal line: x, y and w are fractions of the image */
+  x: number
+  y: number
+  w: number
+}
+
+// The certificate's background carries no rows: each row (its label, its rule
+// and its text) is drawn only when it has something to say, so a certificate
+// with no "De" or no message has no empty line. The rows that stay close up and
+// sit centred in the space the full set takes. Measures come from the design
+// (960 x 540): rows 40 and 58 px tall, labels 10 px, 8 px above the rule.
+const ROWS_TOP = 0.257
+const ROW = 0.074
+const ROW_TALL = 0.107
+const ROW_LAST = 0.075
+const ROWS_FULL = ROW * 2 + ROW_TALL * 2 + ROW_LAST
+const LEFT = 1 / 6
+const RIGHT = 5 / 6
+const GAP = 36 / 960
+const HALF = (RIGHT - LEFT - GAP) / 2
+const LABEL_SIZE = 10 / 540
+export const LABEL_LINE_HEIGHT = 1.2
+const LABEL_LIFT = 8 / 540
+/** The rule is 1 px of the 540 px design. */
+export const RULE_THICKNESS = 1 / 540
+
+type Cell = { label: string; x: number; w: number; field: Omit<PictureField, 'y'> }
+
+function certificateLayout(s: PictureSource): { fields: PictureField[]; labels: PictureLabel[]; rules: PictureRule[] } {
+  const one = (size: number) => ({ h: boxHeight(1, size), maxSize: size, minSize: size === SIZE ? 0.026 : 0.028, maxLines: 1 as const, align: 'left' as const })
+  const two = { h: boxHeight(2), maxSize: SIZE, minSize: 0.026, maxLines: 2 as const, align: 'left' as const }
+  const sender = s.senderName.trim()
+  const message = (s.message ?? '').trim()
+  const full = { x: LEFT, w: RIGHT - LEFT }
+
+  const rows: { h: number; cells: Cell[] }[] = [
+    { h: ROW, cells: [{ label: 'Para', ...full, field: { key: 'para', x: 0.25, w: 0.583, ...one(0.045), text: s.recipientName } }] },
   ]
+  if (sender) rows.push({ h: ROW, cells: [{ label: 'De', ...full, field: { key: 'de', x: 0.25, w: 0.583, ...one(0.045), text: sender } }] })
+  rows.push({
+    h: ROW_TALL,
+    cells: [
+      {
+        label: 'Tratamientos',
+        ...full,
+        field: { key: 'tratamientos', x: 0.3, w: 0.533, ...two, text: s.treatmentNames && s.treatmentNames.length > 0 ? formatTreatmentNames(s.treatmentNames) : '' },
+      },
+    ],
+  })
+  if (message) rows.push({ h: ROW_TALL, cells: [{ label: 'Mensaje', ...full, field: { key: 'mensaje', x: 0.26, w: 0.573, ...two, italic: true, text: message } }] })
+  rows.push({
+    h: ROW_LAST,
+    cells: [
+      { label: 'Código', x: LEFT, w: HALF, field: { key: 'codigo', x: 0.25, w: 0.23, ...one(SIZE), dim: s.code === null, text: s.code ?? UNPAID_CODE } },
+      { label: 'Válido hasta', x: RIGHT - HALF, w: HALF, field: { key: 'valido', x: 0.64, w: 0.193, ...one(SIZE), text: validityText(s.validUntil) } },
+    ],
+  })
+
+  const fields: PictureField[] = []
+  const labels: PictureLabel[] = []
+  const rules: PictureRule[] = []
+  let y = ROWS_TOP + (ROWS_FULL - rows.reduce((sum, r) => sum + r.h, 0)) / 2
+  for (const row of rows) {
+    y += row.h
+    for (const c of row.cells) {
+      rules.push({ x: c.x, y, w: c.w })
+      labels.push({ text: c.label, x: c.x, y: y - LABEL_LIFT - LABEL_SIZE * LABEL_LINE_HEIGHT, size: LABEL_SIZE })
+      fields.push({ ...c.field, y: y - c.field.h })
+    }
+  }
+  return { fields, labels, rules }
 }
 
 function giftcardFields(s: PictureSource): PictureField[] {
@@ -176,15 +230,24 @@ function giftcardFields(s: PictureSource): PictureField[] {
   ]
 }
 
-export function pictureFields(kind: PictureKind, s: PictureSource): FittedField[] {
+/** Everything drawn over the picture: the fitted texts, and for a certificate its labels and rules. */
+export function pictureLayout(
+  kind: PictureKind,
+  s: PictureSource,
+): { fields: FittedField[]; labels: PictureLabel[]; rules: PictureRule[] } {
   const aspect = PICTURE[kind].width / PICTURE[kind].height
-  const fields = kind === 'certificate' ? certificateFields(s) : giftcardFields(s)
-  return fields.map((f) => {
+  const raw = kind === 'certificate' ? certificateLayout(s) : { fields: giftcardFields(s), labels: [], rules: [] }
+  const fields = raw.fields.map((f) => {
     const fitted = fitText(f.text, f, aspect)
     // Bottom-aligned: the box shrinks to the text it holds and keeps its lower edge.
     const used = Math.min(f.h, fitted.lines.length * fitted.size * LINE_HEIGHT)
     return { ...f, ...fitted, y: f.y + f.h - used, h: used }
   })
+  return { fields, labels: raw.labels, rules: raw.rules }
+}
+
+export function pictureFields(kind: PictureKind, s: PictureSource): FittedField[] {
+  return pictureLayout(kind, s).fields
 }
 
 /** The gift card's note under the image: values only, the component adds the labels. */

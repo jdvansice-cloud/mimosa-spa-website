@@ -1,7 +1,14 @@
 import { readFile } from 'node:fs/promises'
 import path from 'node:path'
 import { ImageResponse } from 'next/og'
-import { PICTURE, pictureFields, type PictureKind, type PictureSource } from '@/lib/giftshop/giftPicture'
+import {
+  LABEL_LINE_HEIGHT,
+  PICTURE,
+  RULE_THICKNESS,
+  pictureLayout,
+  type PictureKind,
+  type PictureSource,
+} from '@/lib/giftshop/giftPicture'
 
 // Draws the gift picture as a PNG: the background image with each fitted text
 // field laid over it. Layout comes from giftPicture.ts, the same file the
@@ -10,6 +17,8 @@ import { PICTURE, pictureFields, type PictureKind, type PictureSource } from '@/
 
 const CREAM = '#FDFAF5'
 const AMOUNT_GREY = '#555555'
+const LABEL_CREAM = '#F1ECE4'
+const RULE_CREAM = 'rgba(253,250,245,.55)'
 const LINE_HEIGHT = 1.15
 
 const MIME = { certificate: 'image/png', giftcard: 'image/jpeg' } as const
@@ -38,7 +47,7 @@ export async function giftPictureResponse(
   opts: { download?: boolean } = {}
 ): Promise<Response> {
   const { src, width, height } = PICTURE[kind]
-  const fields = pictureFields(kind, source)
+  const { fields, labels, rules } = pictureLayout(kind, source)
 
   const [background, serif, serifItalic, sans] = await Promise.all([
     once(src, () => readFile(path.join(root(), 'public', src))),
@@ -56,6 +65,41 @@ export async function giftPictureResponse(
       <div style={{ display: 'flex', position: 'relative', width: '100%', height: '100%' }}>
         {/* eslint-disable-next-line @next/next/no-img-element -- drawn by satori, not shown in a page */}
         <img src={backgroundUrl} width={width} height={height} alt="" style={{ position: 'absolute', left: 0, top: 0 }} />
+        {rules.map((r, i) => (
+          <div
+            key={`rule-${i}`}
+            style={{
+              display: 'flex',
+              position: 'absolute',
+              left: r.x * width,
+              top: r.y * height,
+              width: r.w * width,
+              height: Math.max(1, Math.round(RULE_THICKNESS * height)),
+              backgroundColor: RULE_CREAM,
+            }}
+          />
+        ))}
+        {labels.map((l) => (
+          <div
+            key={`label-${l.text}`}
+            style={{
+              display: 'flex',
+              position: 'absolute',
+              left: l.x * width,
+              top: l.y * height,
+              fontFamily: 'Lato',
+              fontWeight: 700,
+              fontSize: l.size * height,
+              lineHeight: LABEL_LINE_HEIGHT,
+              letterSpacing: l.size * height * 0.24,
+              textTransform: 'uppercase',
+              color: LABEL_CREAM,
+              whiteSpace: 'nowrap',
+            }}
+          >
+            {l.text}
+          </div>
+        ))}
         {fields.map((f) => (
           <div
             key={f.key}

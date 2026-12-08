@@ -26,7 +26,8 @@ export function previewSource(args: {
   const ph = PLACEHOLDERS[args.locale]
   return {
     recipientName: args.recipientName.trim() || ph.recipient,
-    senderName: args.fromName.trim() || ph.sender,
+    // A certificate has no De row until a name is typed; the gift card's note shows a placeholder.
+    senderName: args.fromName.trim() || (args.treatmentNames ? '' : ph.sender),
     treatmentNames: args.treatmentNames,
     amountCents: args.amountCents,
     printAmount: args.printAmount ?? true,
