@@ -50,6 +50,14 @@ interface GiftEmailData {
    * never shown, even if the treatments did not come through.
    */
   hideAmount?: boolean
+  /**
+   * The filled-in picture of the card (the gift page's /imagen address, absolute).
+   * When set, the email opens with it, linked to the gift page; without it the
+   * email is exactly what it was before the picture existed.
+   */
+  pictureUrl?: string | null
+  /** What the picture says, for mail apps that do not load images. */
+  pictureAlt?: string
 }
 
 export function recipientGiftEmail(d: GiftEmailData): { subject: string; html: string } {
@@ -82,7 +90,12 @@ export function recipientGiftEmail(d: GiftEmailData): { subject: string; html: s
       : en
         ? `You received ${pos.total} gift cards. This is ${pos.index} of ${pos.total}; each one arrives in its own email and has its own code.`
         : `Recibiste ${pos.total} gift cards. Esta es la ${pos.index} de ${pos.total}; cada una llega en su propio correo y tiene su propio código.`
-  const html = shell(`
+  // Inside attributes the quote has to be escaped too, which esc does not do.
+  const attr = (s: string) => esc(s).replace(/"/g, '&quot;')
+  const picture = d.pictureUrl
+    ? `<a href="${attr(d.giftUrl)}"><img src="${attr(d.pictureUrl)}" alt="${attr(d.pictureAlt ?? '')}" width="488" style="display:block;width:100%;max-width:488px;height:auto;border:0;border-radius:8px" /></a>`
+    : ''
+  const html = shell(`${picture}
     <div style="padding:32px 28px;text-align:center">
       <p style="font-size:14px;color:#8B8680;margin:0 0 6px">${
         en ? 'A gift for' : 'Un regalo para'

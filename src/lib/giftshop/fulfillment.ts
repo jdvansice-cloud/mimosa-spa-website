@@ -168,6 +168,14 @@ export function purchaseLookups(): PurchaseLookups {
   }
 }
 
+/** The picture's alt text in the recipient's email: names the kind and the person. */
+function recipientPictureAlt(locale: string | null, itemKind: string | null, recipient: string): string {
+  const certificate = itemKind === 'treatments' || itemKind === 'experience'
+  return locale === 'en'
+    ? `${certificate ? 'Gift certificate' : 'Gift card'} for ${recipient}`
+    : `${certificate ? 'Certificado de regalo' : 'Gift card'} para ${recipient}`
+}
+
 /**
  * Resolve the tender for the Mindbody registration. The business uses exactly
  * three Tilopay-linked tenders in Mindbody: "Yappy Web", "Visa/MC Web",
@@ -894,6 +902,11 @@ export async function deliverOrder(
         giftUrl,
         treatments: order.item_kind === 'treatments' ? order.treatment_names ?? null : null,
         hideAmount: order.item_kind === 'treatments',
+        // The filled-in picture of the card opens the email (only this one: the
+        // receipts and the WhatsApp message are untouched). Treatment and
+        // experience orders are certificates, the rest are gift cards.
+        pictureUrl: `${giftUrl}/imagen`,
+        pictureAlt: recipientPictureAlt(order.locale, order.item_kind, order.recipient_name),
         // "1 de 2" when the same person gets several cards from this purchase.
         position: bagChild ? await recipientPosition(supabase, order.order_number) : null,
       })
