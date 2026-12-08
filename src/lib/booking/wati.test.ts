@@ -245,6 +245,24 @@ describe('sendTemplateMessage and what WATI answers', () => {
     expect(await send('5073983737', 'giftcard_entrega_b', [])).toMatchObject({ result: false, error: 'placeholder phone' })
     expect(global.fetch).not.toHaveBeenCalled()
   })
+
+  // A number with a digit missing is still most of a client's number: the
+  // line that says a send was refused names the template, not the number.
+  it('says in the log that a send was refused, without the number', async () => {
+    const send = await load()
+    global.fetch = vi.fn() as unknown as typeof fetch
+
+    await send('5073983737', 'giftcard_entrega_b', [])
+
+    const written = (['log', 'warn', 'error'] as const)
+      .flatMap((m) => vi.mocked(console[m]).mock.calls)
+      .flat()
+      .map(String)
+      .join('\n')
+    expect(written).toContain('WATI send not attempted: the number cannot receive WhatsApp (template: giftcard_entrega_b)')
+    expect(written).not.toContain('3983737')
+    expect(console.error).not.toHaveBeenCalled()
+  })
 })
 
 // The delivery check of the gift cards asks WATI what it holds for a number.

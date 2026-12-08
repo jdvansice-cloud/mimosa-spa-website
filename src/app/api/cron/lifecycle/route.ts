@@ -4,6 +4,7 @@ import { getClients, getClientVisits } from '@/lib/booking/mindbody'
 import { sendWelcome, sendFirstVisitThanks, sendBirthday, isWatiConfigured } from '@/lib/booking/wati'
 import { sendEmail, isEmailConfigured } from '@/lib/email/resend'
 import { welcomeEmail, firstVisitEmail, birthdayEmail, REVIEW_URLS } from '@/lib/email/templates/lifecycle'
+import { isSendableWhatsAppNumber } from '@/lib/portal/phones'
 
 // Mindbody stores phones loosely; WATI wants country code + number, no '+'.
 function normalizePhoneForWati(phone: string | null | undefined): string | null {
@@ -20,6 +21,16 @@ const BACKFILL_PAGES_PER_RUN = 5
 const PAGE = 200
 
 interface LedgerChannels { wa: boolean; email: boolean }
+
+// The number a client's WhatsApp goes to, or null. A number no WhatsApp can be
+// sent to (the 6000-0000 the desks type for "no phone", a digit missing, a
+// foreign number without its country code) is no number: the client is
+// written to by email, or not at all. The sender is not asked: it would
+// refuse, and its refusal used to be logged as an error for every such client.
+function whatsAppPhone(written: string | null): string | null {
+  const phone = normalizePhoneForWati(written)
+  return phone && isSendableWhatsAppNumber(phone) ? phone : null
+}
 
 /**
  * GET /api/cron/lifecycle — daily relationship notifications.
@@ -162,7 +173,7 @@ export async function GET(request: NextRequest) {
       if (welcomesSent >= WELCOME_CAP) break
       const clientId = c.id as string
       const name = (c.first_name as string | null)?.trim()
-      const phone = normalizePhoneForWati(c.phone as string | null)
+      const phone = whatsAppPhone(c.phone as string | null)
       const email = (c.email as string | null)?.trim() || null
       if (!name || (!phone && !email)) continue
       if (!(await claimOnce(clientId, 'welcome', 0))) continue
@@ -220,7 +231,7 @@ export async function GET(request: NextRequest) {
       }
 
       const name = (b.client_name as string | null)?.trim()?.split(/\s+/)[0]
-      const phone = normalizePhoneForWati(b.client_phone as string | null)
+      const phone = whatsAppPhone(b.client_phone as string | null)
       const email = (b.client_email as string | null)?.trim() || null
       if (!name || (!phone && !email)) continue
       if (!(await claimOnce(clientId, 'first_visit', 0))) continue
@@ -261,7 +272,7 @@ export async function GET(request: NextRequest) {
       if (birthdaysSent >= BIRTHDAY_CAP) break
       const clientId = c.id as string
       const name = (c.first_name as string | null)?.trim()
-      const phone = normalizePhoneForWati(c.phone as string | null)
+      const phone = whatsAppPhone(c.phone as string | null)
       const email = (c.email as string | null)?.trim() || null
       if (!name || (!phone && !email)) continue
       if (!(await claimOnce(clientId, 'birthday', year))) continue

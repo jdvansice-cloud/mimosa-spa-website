@@ -5,6 +5,7 @@ import { PROGRAM_IDS } from '@/lib/booking/constants'
 import { sendBookingCancellation, sendBookingConfirmation, sendBookingChange, isWatiConfigured } from '@/lib/booking/wati'
 import { sendEmail, isEmailConfigured } from '@/lib/email/resend'
 import { bookingCancellationEmail, bookingConfirmationEmail, bookingChangeEmail } from '@/lib/email/templates/booking'
+import { isSendableWhatsAppNumber } from '@/lib/portal/phones'
 
 // Real /appointment/staffappointments shape (no nested Client/Location/
 // SessionType objects — flat ids only)
@@ -28,6 +29,12 @@ function normalizePhoneForWati(phone: string | null | undefined): string | null 
   if (digits.length >= 10) return digits
   return null
 }
+
+// Whether a notice can go to this phone by WhatsApp. A number none can be
+// sent to (the 6000-0000 the desks type for "no phone", a digit missing) is
+// no phone: the notice goes by email. The sender is not asked: it would
+// refuse, and its refusal used to be logged for every such client.
+const canWhatsApp = (phone: unknown): phone is string => isSendableWhatsAppNumber(phone)
 
 /**
  * GET /api/cron/sync-appointments
@@ -150,7 +157,7 @@ export async function GET(request: NextRequest) {
         : 'https://www.mimosaretreat.com/es/reservar'
 
       let noticeSent = false
-      if (isWatiConfigured() && booking.client_phone && booking.client_name) {
+      if (isWatiConfigured() && canWhatsApp(booking.client_phone) && booking.client_name) {
         const result = await sendBookingCancellation({
           clientName: booking.client_name,
           clientPhone: booking.client_phone,
@@ -168,7 +175,7 @@ export async function GET(request: NextRequest) {
         }
       }
 
-      // Email fallback: no phone in Mindbody, or the WhatsApp send failed
+      // Email fallback: no usable phone in Mindbody, or the WhatsApp send failed
       if (!noticeSent && isEmailConfigured() && booking.client_email) {
         const mail = bookingCancellationEmail({
           clientName: booking.client_name || 'Cliente',
@@ -327,7 +334,7 @@ export async function GET(request: NextRequest) {
       const dateStr = d.toLocaleDateString('es-PA', { timeZone: 'America/Panama', day: 'numeric', month: 'long', year: 'numeric' })
       const timeStr = d.toLocaleTimeString('es-PA', { timeZone: 'America/Panama', hour: 'numeric', minute: '2-digit', hour12: true })
       let confirmed = false
-      if (isWatiConfigured() && phone && clientName) {
+      if (isWatiConfigured() && canWhatsApp(phone) && clientName) {
         const r = await sendBookingConfirmation({
           clientName, clientPhone: phone,
           locationName: locationNames.get(first.LocationId) || 'Mimosa Spa Retreat',
@@ -421,7 +428,7 @@ export async function GET(request: NextRequest) {
         : svcDurations.reduce((sum, n) => sum + n, 0) || 60
 
       let changeSent = false
-      if (isWatiConfigured() && booking.client_phone && booking.client_name) {
+      if (isWatiConfigured() && canWhatsApp(booking.client_phone) && booking.client_name) {
         const r = await sendBookingChange({
           clientName: booking.client_name,
           clientPhone: booking.client_phone,

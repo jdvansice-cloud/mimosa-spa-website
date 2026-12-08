@@ -4,6 +4,7 @@ import { sendBookingReminder } from '@/lib/booking/wati'
 import { getStaffAppointments } from '@/lib/booking/mindbody'
 import { sendEmail, isEmailConfigured } from '@/lib/email/resend'
 import { bookingReminderEmail } from '@/lib/email/templates/booking'
+import { isSendableWhatsAppNumber } from '@/lib/portal/phones'
 
 /**
  * GET /api/cron/reminders
@@ -166,7 +167,10 @@ export async function GET(request: NextRequest) {
       hour: 'numeric', minute: '2-digit', hour12: true,
     })
 
-    if (!booking.client_phone) {
+    // No phone, or one no WhatsApp can be sent to (the 6000-0000 the desks
+    // type for "no phone", a digit missing): the reminder goes by email. The
+    // sender is not asked: it would refuse, and that is no error.
+    if (!isSendableWhatsAppNumber(booking.client_phone)) {
       if (await sendReminderEmail(booking, dateStr, timeStr)) { emailed++ } else { failed++ }
       continue
     }
