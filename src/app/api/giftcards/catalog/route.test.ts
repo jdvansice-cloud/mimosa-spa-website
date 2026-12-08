@@ -133,6 +133,15 @@ describe('GET /api/giftcards/catalog and the sender name', () => {
     db.down = ['gc_orders']
     expect(await says()).toBe(false)
   })
+  it('tells the shop page no while the column does not exist (migration not run)', async () => {
+    db.missingColumns = [['gc_orders', 'from_name']]
+    expect(await says()).toBe(false)
+    expect(await says('?page=privilege')).toBe(false)
+  })
+  it('does not look at the column for the Privilege page', async () => {
+    await says('?page=privilege')
+    expect(db.reads).not.toContain('gc_orders')
+  })
 })
 
 // The shop offers "Recoger en el spa" only when some spa offers it.

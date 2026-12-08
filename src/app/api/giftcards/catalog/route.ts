@@ -1,8 +1,9 @@
 import { NextRequest, NextResponse } from 'next/server'
-import { getActiveCatalog, getShopSettings, itbmsCentsFor } from '@/lib/giftshop/data'
+import { getActiveCatalog, getShopSettings, giftshopAdminClient, itbmsCentsFor } from '@/lib/giftshop/data'
 import { isTilopayConfigured } from '@/lib/payments/tilopay'
 import { treatmentCardsEnabled } from '@/lib/giftshop/treatmentOptions'
 import { soldOnOf, type SoldOn } from '@/lib/giftshop/mindbodyProducts'
+import { senderNameAvailable } from '@/lib/giftshop/senderName'
 import { isCheckoutEnabled } from '@/lib/orders/checkoutEnabled'
 import { FEATURES } from '@/lib/nav'
 
@@ -15,10 +16,12 @@ import { FEATURES } from '@/lib/nav'
 // (off, never set or not read: closed). With the bag off it is not asked.
 export async function GET(request: NextRequest) {
   const page: SoldOn = request.nextUrl.searchParams.get('page') === 'privilege' ? 'privilege' : 'giftcards'
-  const [settings, catalog, paymentOn] = await Promise.all([
+  const [settings, catalog, paymentOn, senderName] = await Promise.all([
     getShopSettings(),
     getActiveCatalog(),
     FEATURES.bag ? isCheckoutEnabled() : true,
+    // Checked here, live, and not with the cached settings (which the cron and card issuing also read). Never throws; false on any failure.
+    page === 'giftcards' ? senderNameAvailable(giftshopAdminClient()) : false,
   ])
   return NextResponse.json({
     shopEnabled: settings.shop_enabled && isTilopayConfigured() && paymentOn,
@@ -28,7 +31,7 @@ export async function GET(request: NextRequest) {
     // The spas where a physical card can be picked up; none on the Privilege page.
     pickupBranches: page === 'giftcards' ? settings.pickupBranches ?? [] : [],
     // Whether the shop can ask "De parte de"; the Privilege page never does.
-    senderNameEnabled: page === 'giftcards' && settings.senderNameEnabled === true,
+    senderNameEnabled: senderName,
     items: catalog
       .filter((i) => soldOnOf(i.sold_on) === page)
       .map((i) => {

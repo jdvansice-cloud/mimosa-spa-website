@@ -259,12 +259,11 @@ describe('an ordinary pass, when the cron could not read which shop orders wait 
 // The cron reads which orders are a day old, looks at each one last time, and
 // abandons them. A list that was not answered is not "no order to look at".
 describe('the last look before day-old shop orders are abandoned, when the cron could not read which orders to look at', () => {
-  // The cron reads lists of shop orders six times: the ones to ask Tilopay
-  // about, the paid ones not finished, the deliveries due, the check that the
-  // sender-name column exists (made with the shop's settings), the failed
-  // Mindbody sales, and the ones to abandon.
+  // The cron reads lists of shop orders five times: the ones to ask Tilopay
+  // about, the paid ones not finished, the deliveries due, the failed Mindbody
+  // sales, and the ones to abandon.
   const theListToAbandonIsNotAnswered = () => {
-    world.listReadsAnswered = { gc_orders: [true, true, true, true, true, false] }
+    world.listReadsAnswered = { gc_orders: [true, true, true, true, false] }
   }
 
   it('abandons nothing when the list of orders to abandon was not answered', async () => {

@@ -7,6 +7,7 @@
 // Test-only: nothing under src/ outside *.test.ts imports this.
 
 import { fakeSupabase, type FakeTables } from './fakeSupabase'
+import { withoutColumns } from './missingColumn'
 
 export const db = {
   tables: {} as FakeTables,
@@ -18,6 +19,8 @@ export const db = {
   blank: false,
   /** Tables the database does not have: a read of one is answered the way PostgREST answers it. */
   missing: [] as string[],
+  /** Columns the database does not have, as [table, column]: a select naming one answers 42703. */
+  missingColumns: [] as Array<[string, string]>,
   /** The table of each read that reached the database, in order. */
   reads: [] as string[],
 }
@@ -29,6 +32,7 @@ export function startDb(tables: FakeTables) {
   db.unreachable = false
   db.blank = false
   db.missing = []
+  db.missingColumns = []
   db.reads = []
 }
 
@@ -69,12 +73,14 @@ export const supabaseModule = {
     if (db.unreachable) throw new TypeError('fetch failed')
     // PostgREST does not answer a read this way; a reader must still not keep it.
     if (db.blank) return { from: () => answering({ data: null, error: null }) }
-    const client = fakeSupabase(db.tables, {
+    const real = fakeSupabase(db.tables, {
       readFails: (table) => {
         db.reads.push(table)
         return db.down === true || (Array.isArray(db.down) && db.down.includes(table))
       },
     })
+    let client = real
+    for (const [table, column] of db.missingColumns) client = withoutColumns(client, table, [column])
     return {
       from: (table: string) =>
         db.missing.includes(table)
