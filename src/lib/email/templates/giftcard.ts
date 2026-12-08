@@ -93,7 +93,7 @@ export function recipientGiftEmail(d: GiftEmailData): { subject: string; html: s
   // Inside attributes the quote has to be escaped too, which esc does not do.
   const attr = (s: string) => esc(s).replace(/"/g, '&quot;')
   const picture = d.pictureUrl
-    ? `<a href="${attr(d.giftUrl)}"><img src="${attr(d.pictureUrl)}" alt="${attr(d.pictureAlt ?? '')}" width="488" style="display:block;width:100%;max-width:488px;height:auto;border:0;border-radius:8px" /></a>`
+    ? `<div style="padding:16px 16px 0;text-align:center"><a href="${attr(d.giftUrl)}"><img src="${attr(d.pictureUrl)}" alt="${attr(d.pictureAlt ?? '')}" width="488" style="display:block;width:100%;max-width:488px;height:auto;border:0;border-radius:8px" /></a></div>`
     : ''
   const html = shell(`${picture}
     <div style="padding:32px 28px;text-align:center">

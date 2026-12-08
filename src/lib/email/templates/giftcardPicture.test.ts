@@ -24,6 +24,11 @@ describe('recipient gift email picture', () => {
     expect(html).toContain('Ver mi gift card')
   })
 
+  it('centres the picture in a padded wrapper so it does not sit against the card edge', () => {
+    const { html } = recipientGiftEmail({ ...base, locale: 'es', pictureUrl: `${base.giftUrl}/imagen`, pictureAlt: 'x' })
+    expect(html).toMatch(/<div style="padding:16px 16px 0;text-align:center"><a href="[^"]+"><img [^>]+\/><\/a><\/div>/)
+  })
+
   it('opens the content with the picture, ahead of the rest', () => {
     const { html } = recipientGiftEmail({ ...base, locale: 'en', pictureUrl: `${base.giftUrl}/imagen`, pictureAlt: 'x' })
     expect(html.indexOf('<img')).toBeLessThan(html.indexOf('A gift for'))
