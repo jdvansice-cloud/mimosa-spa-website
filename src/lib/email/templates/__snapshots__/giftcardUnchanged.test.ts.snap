@@ -1,0 +1,229 @@
+// Vitest Snapshot v1, https://vitest.dev/guide/snapshot.html
+
+exports[`recipient gift email without a picture > is unchanged: amount en, message 1`] = `
+{
+  "html": "
+  <div style="background:#FDFAF5;padding:32px 16px;font-family:Lato,Helvetica,Arial,sans-serif;color:#333333">
+    <div style="max-width:520px;margin:0 auto;background:#ffffff;border-radius:16px;overflow:hidden;border:1px solid #eee5d8">
+      <div style="background:#333333;padding:20px;text-align:center">
+        <span style="font-family:Georgia,'Times New Roman',serif;font-size:24px;color:#FDFAF5;letter-spacing:1px">Mimosa</span>
+        <div style="font-size:10px;letter-spacing:3px;color:#cfc9bd;text-transform:uppercase">Spa Retreat</div>
+      </div>
+      
+    <div style="padding:32px 28px;text-align:center">
+      <p style="font-size:14px;color:#8B8680;margin:0 0 6px">A gift for</p>
+      <h1 style="font-family:Georgia,serif;font-size:26px;margin:0 0 18px">Gaby Cambefort</h1>
+      <div style="background:#FDFAF5;border:2px solid #FCCF08;border-radius:14px;padding:24px;margin-bottom:20px">
+        
+        <div style="font-size:13px;color:#8B8680;margin-bottom:4px">Gift Card $100</div>
+        <div style="font-family:Georgia,serif;font-size:34px;color:#a3701c">$100</div>
+      </div>
+      
+      
+      <p style="font-style:italic;color:#5c6157;margin:0 0 22px">“Happy birthday”<br/><span style="font-style:normal;font-size:13px">— Juan David Vansice</span></p>
+      <a href="https://www.mimosaretreat.com/gift/abc12345" style="display:inline-block;background:#FCCF08;color:#333333;font-weight:bold;text-decoration:none;padding:14px 32px;border-radius:999px;font-size:15px">
+        View my gift card
+      </a>
+      <p style="font-size:12px;color:#8B8680;margin:20px 0 0">
+        Open your card to book online or via WhatsApp +507 6404-9464, and show your gift card's code when paying at the spa.
+      </p>
+    </div>
+      <div style="padding:18px;text-align:center;border-top:1px solid #f1ebe0;font-size:12px;color:#8B8680">
+        Mimosa Spa Retreat · Costa del Este &amp; San Francisco · Ciudad de Panamá<br/>
+        <a href="https://www.mimosaretreat.com" style="color:#a3701c">mimosaretreat.com</a>
+      </div>
+    </div>
+  </div>",
+  "subject": "Juan David Vansice sent you a Mimosa Spa gift: Gift Card $100 🎁",
+}
+`;
+
+exports[`recipient gift email without a picture > is unchanged: amount en, no message 1`] = `
+{
+  "html": "
+  <div style="background:#FDFAF5;padding:32px 16px;font-family:Lato,Helvetica,Arial,sans-serif;color:#333333">
+    <div style="max-width:520px;margin:0 auto;background:#ffffff;border-radius:16px;overflow:hidden;border:1px solid #eee5d8">
+      <div style="background:#333333;padding:20px;text-align:center">
+        <span style="font-family:Georgia,'Times New Roman',serif;font-size:24px;color:#FDFAF5;letter-spacing:1px">Mimosa</span>
+        <div style="font-size:10px;letter-spacing:3px;color:#cfc9bd;text-transform:uppercase">Spa Retreat</div>
+      </div>
+      
+    <div style="padding:32px 28px;text-align:center">
+      <p style="font-size:14px;color:#8B8680;margin:0 0 6px">A gift for</p>
+      <h1 style="font-family:Georgia,serif;font-size:26px;margin:0 0 18px">Gaby Cambefort</h1>
+      <div style="background:#FDFAF5;border:2px solid #FCCF08;border-radius:14px;padding:24px;margin-bottom:20px">
+        
+        <div style="font-size:13px;color:#8B8680;margin-bottom:4px">Gift Card $100</div>
+        <div style="font-family:Georgia,serif;font-size:34px;color:#a3701c">$100</div>
+      </div>
+      
+      
+      <p style="color:#5c6157;margin:0 0 22px">— Juan David Vansice</p>
+      <a href="https://www.mimosaretreat.com/gift/abc12345" style="display:inline-block;background:#FCCF08;color:#333333;font-weight:bold;text-decoration:none;padding:14px 32px;border-radius:999px;font-size:15px">
+        View my gift card
+      </a>
+      <p style="font-size:12px;color:#8B8680;margin:20px 0 0">
+        Open your card to book online or via WhatsApp +507 6404-9464, and show your gift card's code when paying at the spa.
+      </p>
+    </div>
+      <div style="padding:18px;text-align:center;border-top:1px solid #f1ebe0;font-size:12px;color:#8B8680">
+        Mimosa Spa Retreat · Costa del Este &amp; San Francisco · Ciudad de Panamá<br/>
+        <a href="https://www.mimosaretreat.com" style="color:#a3701c">mimosaretreat.com</a>
+      </div>
+    </div>
+  </div>",
+  "subject": "Juan David Vansice sent you a Mimosa Spa gift: Gift Card $100 🎁",
+}
+`;
+
+exports[`recipient gift email without a picture > is unchanged: amount es, message 1`] = `
+{
+  "html": "
+  <div style="background:#FDFAF5;padding:32px 16px;font-family:Lato,Helvetica,Arial,sans-serif;color:#333333">
+    <div style="max-width:520px;margin:0 auto;background:#ffffff;border-radius:16px;overflow:hidden;border:1px solid #eee5d8">
+      <div style="background:#333333;padding:20px;text-align:center">
+        <span style="font-family:Georgia,'Times New Roman',serif;font-size:24px;color:#FDFAF5;letter-spacing:1px">Mimosa</span>
+        <div style="font-size:10px;letter-spacing:3px;color:#cfc9bd;text-transform:uppercase">Spa Retreat</div>
+      </div>
+      
+    <div style="padding:32px 28px;text-align:center">
+      <p style="font-size:14px;color:#8B8680;margin:0 0 6px">Un regalo para</p>
+      <h1 style="font-family:Georgia,serif;font-size:26px;margin:0 0 18px">Gaby Cambefort</h1>
+      <div style="background:#FDFAF5;border:2px solid #FCCF08;border-radius:14px;padding:24px;margin-bottom:20px">
+        
+        <div style="font-size:13px;color:#8B8680;margin-bottom:4px">Gift Card $100</div>
+        <div style="font-family:Georgia,serif;font-size:34px;color:#a3701c">$100</div>
+      </div>
+      
+      
+      <p style="font-style:italic;color:#5c6157;margin:0 0 22px">“Feliz cumpleaños &lt;3”<br/><span style="font-style:normal;font-size:13px">— Juan David Vansice</span></p>
+      <a href="https://www.mimosaretreat.com/gift/abc12345" style="display:inline-block;background:#FCCF08;color:#333333;font-weight:bold;text-decoration:none;padding:14px 32px;border-radius:999px;font-size:15px">
+        Ver mi gift card
+      </a>
+      <p style="font-size:12px;color:#8B8680;margin:20px 0 0">
+        Abre tu gift card, reserva en línea o por WhatsApp +507 6404-9464, y presenta el código de tu gift card al pagar en el spa.
+      </p>
+    </div>
+      <div style="padding:18px;text-align:center;border-top:1px solid #f1ebe0;font-size:12px;color:#8B8680">
+        Mimosa Spa Retreat · Costa del Este &amp; San Francisco · Ciudad de Panamá<br/>
+        <a href="https://www.mimosaretreat.com" style="color:#a3701c">mimosaretreat.com</a>
+      </div>
+    </div>
+  </div>",
+  "subject": "Juan David Vansice te envió un regalo de Mimosa Spa: Gift Card $100 🎁",
+}
+`;
+
+exports[`recipient gift email without a picture > is unchanged: amount es, no message 1`] = `
+{
+  "html": "
+  <div style="background:#FDFAF5;padding:32px 16px;font-family:Lato,Helvetica,Arial,sans-serif;color:#333333">
+    <div style="max-width:520px;margin:0 auto;background:#ffffff;border-radius:16px;overflow:hidden;border:1px solid #eee5d8">
+      <div style="background:#333333;padding:20px;text-align:center">
+        <span style="font-family:Georgia,'Times New Roman',serif;font-size:24px;color:#FDFAF5;letter-spacing:1px">Mimosa</span>
+        <div style="font-size:10px;letter-spacing:3px;color:#cfc9bd;text-transform:uppercase">Spa Retreat</div>
+      </div>
+      
+    <div style="padding:32px 28px;text-align:center">
+      <p style="font-size:14px;color:#8B8680;margin:0 0 6px">Un regalo para</p>
+      <h1 style="font-family:Georgia,serif;font-size:26px;margin:0 0 18px">Gaby Cambefort</h1>
+      <div style="background:#FDFAF5;border:2px solid #FCCF08;border-radius:14px;padding:24px;margin-bottom:20px">
+        
+        <div style="font-size:13px;color:#8B8680;margin-bottom:4px">Gift Card $100</div>
+        <div style="font-family:Georgia,serif;font-size:34px;color:#a3701c">$100</div>
+      </div>
+      
+      
+      <p style="color:#5c6157;margin:0 0 22px">— Juan David Vansice</p>
+      <a href="https://www.mimosaretreat.com/gift/abc12345" style="display:inline-block;background:#FCCF08;color:#333333;font-weight:bold;text-decoration:none;padding:14px 32px;border-radius:999px;font-size:15px">
+        Ver mi gift card
+      </a>
+      <p style="font-size:12px;color:#8B8680;margin:20px 0 0">
+        Abre tu gift card, reserva en línea o por WhatsApp +507 6404-9464, y presenta el código de tu gift card al pagar en el spa.
+      </p>
+    </div>
+      <div style="padding:18px;text-align:center;border-top:1px solid #f1ebe0;font-size:12px;color:#8B8680">
+        Mimosa Spa Retreat · Costa del Este &amp; San Francisco · Ciudad de Panamá<br/>
+        <a href="https://www.mimosaretreat.com" style="color:#a3701c">mimosaretreat.com</a>
+      </div>
+    </div>
+  </div>",
+  "subject": "Juan David Vansice te envió un regalo de Mimosa Spa: Gift Card $100 🎁",
+}
+`;
+
+exports[`recipient gift email without a picture > is unchanged: treatments en, no message 1`] = `
+{
+  "html": "
+  <div style="background:#FDFAF5;padding:32px 16px;font-family:Lato,Helvetica,Arial,sans-serif;color:#333333">
+    <div style="max-width:520px;margin:0 auto;background:#ffffff;border-radius:16px;overflow:hidden;border:1px solid #eee5d8">
+      <div style="background:#333333;padding:20px;text-align:center">
+        <span style="font-family:Georgia,'Times New Roman',serif;font-size:24px;color:#FDFAF5;letter-spacing:1px">Mimosa</span>
+        <div style="font-size:10px;letter-spacing:3px;color:#cfc9bd;text-transform:uppercase">Spa Retreat</div>
+      </div>
+      
+    <div style="padding:32px 28px;text-align:center">
+      <p style="font-size:14px;color:#8B8680;margin:0 0 6px">A gift for</p>
+      <h1 style="font-family:Georgia,serif;font-size:26px;margin:0 0 18px">Gaby Cambefort</h1>
+      <div style="background:#FDFAF5;border:2px solid #FCCF08;border-radius:14px;padding:24px;margin-bottom:20px">
+        
+        <div style="font-size:13px;color:#8B8680;margin-bottom:4px">Spa treatments</div>
+        <div style="font-family:Georgia,serif;font-size:20px;color:#a3701c">Relaxing Massage</div>
+      </div>
+      <p style="font-size:13px;color:#5c6157;margin:-6px 0 20px">This certificate is worth the value of these treatments on the day it was bought. If a price changes or the promotion ends, the difference is paid at the spa.</p>
+      
+      <p style="color:#5c6157;margin:0 0 22px">— Juan David Vansice</p>
+      <a href="https://www.mimosaretreat.com/gift/abc12345" style="display:inline-block;background:#FCCF08;color:#333333;font-weight:bold;text-decoration:none;padding:14px 32px;border-radius:999px;font-size:15px">
+        View my gift card
+      </a>
+      <p style="font-size:12px;color:#8B8680;margin:20px 0 0">
+        Open your card to book online or via WhatsApp +507 6404-9464, and show your gift card's code when paying at the spa.
+      </p>
+    </div>
+      <div style="padding:18px;text-align:center;border-top:1px solid #f1ebe0;font-size:12px;color:#8B8680">
+        Mimosa Spa Retreat · Costa del Este &amp; San Francisco · Ciudad de Panamá<br/>
+        <a href="https://www.mimosaretreat.com" style="color:#a3701c">mimosaretreat.com</a>
+      </div>
+    </div>
+  </div>",
+  "subject": "Juan David Vansice sent you a Mimosa Spa gift: Spa treatments 🎁",
+}
+`;
+
+exports[`recipient gift email without a picture > is unchanged: treatments es, message 1`] = `
+{
+  "html": "
+  <div style="background:#FDFAF5;padding:32px 16px;font-family:Lato,Helvetica,Arial,sans-serif;color:#333333">
+    <div style="max-width:520px;margin:0 auto;background:#ffffff;border-radius:16px;overflow:hidden;border:1px solid #eee5d8">
+      <div style="background:#333333;padding:20px;text-align:center">
+        <span style="font-family:Georgia,'Times New Roman',serif;font-size:24px;color:#FDFAF5;letter-spacing:1px">Mimosa</span>
+        <div style="font-size:10px;letter-spacing:3px;color:#cfc9bd;text-transform:uppercase">Spa Retreat</div>
+      </div>
+      
+    <div style="padding:32px 28px;text-align:center">
+      <p style="font-size:14px;color:#8B8680;margin:0 0 6px">Un regalo para</p>
+      <h1 style="font-family:Georgia,serif;font-size:26px;margin:0 0 18px">Gaby Cambefort</h1>
+      <div style="background:#FDFAF5;border:2px solid #FCCF08;border-radius:14px;padding:24px;margin-bottom:20px">
+        
+        <div style="font-size:13px;color:#8B8680;margin-bottom:4px">Tratamientos de spa</div>
+        <div style="font-family:Georgia,serif;font-size:20px;color:#a3701c">Masaje Relajante · Facial</div>
+      </div>
+      <p style="font-size:13px;color:#5c6157;margin:-6px 0 20px">Este certificado equivale al valor de estos tratamientos el día de la compra. Si un precio cambia o la promoción termina, la diferencia se paga en el spa.</p>
+      
+      <p style="font-style:italic;color:#5c6157;margin:0 0 22px">“Disfruta”<br/><span style="font-style:normal;font-size:13px">— Juan David Vansice</span></p>
+      <a href="https://www.mimosaretreat.com/gift/abc12345" style="display:inline-block;background:#FCCF08;color:#333333;font-weight:bold;text-decoration:none;padding:14px 32px;border-radius:999px;font-size:15px">
+        Ver mi gift card
+      </a>
+      <p style="font-size:12px;color:#8B8680;margin:20px 0 0">
+        Abre tu gift card, reserva en línea o por WhatsApp +507 6404-9464, y presenta el código de tu gift card al pagar en el spa.
+      </p>
+    </div>
+      <div style="padding:18px;text-align:center;border-top:1px solid #f1ebe0;font-size:12px;color:#8B8680">
+        Mimosa Spa Retreat · Costa del Este &amp; San Francisco · Ciudad de Panamá<br/>
+        <a href="https://www.mimosaretreat.com" style="color:#a3701c">mimosaretreat.com</a>
+      </div>
+    </div>
+  </div>",
+  "subject": "Juan David Vansice te envió un regalo de Mimosa Spa: Tratamientos de spa 🎁",
+}
+`;
