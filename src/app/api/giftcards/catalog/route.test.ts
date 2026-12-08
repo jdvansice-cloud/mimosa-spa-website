@@ -170,3 +170,16 @@ describe('GET /api/giftcards/catalog and pick-up at a spa', () => {
     expect(await pickupSays('?page=privilege')).toEqual([])
   })
 })
+
+// The preview's "valid until" goes by the item's own months, as the server does when it issues the card.
+describe('GET /api/giftcards/catalog and the items\' validity', () => {
+  it('carries each item\'s validity in months, null when the catalogue gives none', async () => {
+    db.tables.gc_catalog_items = [
+      { ...card('gift-100', 'giftcards'), validity_months: 6 },
+      { ...card('gift-50', 'giftcards'), validity_months: null },
+      card('gift-25', 'giftcards'),
+    ]
+    const items = (await shopSays()).items as Array<{ id: string; validity_months: number | null }>
+    expect(items.map((i) => [i.id, i.validity_months])).toEqual([['gift-100', 6], ['gift-50', null], ['gift-25', null]])
+  })
+})
