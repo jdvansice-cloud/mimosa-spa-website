@@ -21,11 +21,11 @@ describe('pictureSourceForCard', () => {
     expect(pictureSourceForCard(card({ mindbody_barcode_id: '136652' }), null).code).toBe('136652')
   })
 
-  it('names the order sender over the buyer, and the buyer when there is none', () => {
+  it('names only a typed sender, never the buyer', () => {
     expect(pictureSourceForCard(card(), { from_name: 'Carmen y Carla' }).senderName).toBe('Carmen y Carla')
-    expect(pictureSourceForCard(card(), { from_name: null }).senderName).toBe('Beto')
-    expect(pictureSourceForCard(card(), { from_name: '  ' }).senderName).toBe('Beto')
-    expect(pictureSourceForCard(card(), null).senderName).toBe('Beto')
+    expect(pictureSourceForCard(card(), { from_name: null }).senderName).toBe('')
+    expect(pictureSourceForCard(card(), { from_name: '  ' }).senderName).toBe('')
+    expect(pictureSourceForCard(card(), null).senderName).toBe('')
   })
   it('a certificate names only a typed sender: with none, nobody', () => {
     const cert = card({ gift_treatment_names: ['Masaje'], print_amount: false })
@@ -82,12 +82,12 @@ describe('loadGiftPictureCard', () => {
     expect(r?.source.senderName).toBe('Carmen y Carla')
   })
 
-  it('still answers with the buyer when the from_name column is missing', async () => {
+  it('still answers, with no sender, when the from_name column is missing', async () => {
     const r = await loadGiftPictureCard(
       fakeClient({ card: row(), order: { data: null, error: { code: '42703' } } }),
       'abcdefgh'
     )
-    expect(r?.source.senderName).toBe('Beto')
+    expect(r?.source.senderName).toBe('')
   })
 
   it('makes a certificate of a card that names treatments', async () => {

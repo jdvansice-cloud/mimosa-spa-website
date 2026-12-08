@@ -129,7 +129,7 @@ export default function GiftPicture({
       {note && (
         <dl className="mt-3 space-y-1.5 rounded-xl bg-white p-4 text-sm text-dark shadow-sm">
           <NoteRow label={labels.para} value={note.para} />
-          <NoteRow label={labels.de} value={note.de} />
+          {note.de !== null && <NoteRow label={labels.de} value={note.de} />}
           {note.mensaje !== null && <NoteRow label={labels.mensaje} value={note.mensaje} italic />}
           <NoteRow label={labels.codigo} value={note.codigo} />
           {note.valido !== null && <NoteRow label={labels.valido} value={note.valido} />}

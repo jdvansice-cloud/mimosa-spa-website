@@ -154,6 +154,10 @@ describe('pictureNote', () => {
     expect(n.codigo).toBe('Se asigna al pagar')
     expect(n.valido).toBeNull()
   })
+  it('has no De without a sender', () => {
+    expect(pictureNote({ ...base, senderName: '' }).de).toBeNull()
+    expect(pictureNote({ ...base, senderName: '   ' }).de).toBeNull()
+  })
   it('includes the message and validity when present', () => {
     const n = pictureNote(base)
     expect(n.mensaje).toBe('Feliz cumpleaños')

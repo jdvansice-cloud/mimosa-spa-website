@@ -8,7 +8,7 @@ describe('previewSource', () => {
   it('shows placeholders while the buyer has typed nothing', () => {
     const s = previewSource(base)
     expect(s.recipientName).toBe('Nombre de quien recibe')
-    expect(s.senderName).toBe('Tu nombre')
+    expect(s.senderName).toBe('')
     expect(s.message).toBeNull()
     expect(s.code).toBeNull()
   })
@@ -21,7 +21,7 @@ describe('previewSource', () => {
   it('speaks English', () => {
     const s = previewSource({ ...base, locale: 'en', recipientName: '  ', fromName: '' })
     expect(s.recipientName).toBe("Recipient's name")
-    expect(s.senderName).toBe('Your name')
+    expect(s.senderName).toBe('')
   })
   it('uses what was typed, trimmed', () => {
     const s = previewSource({ ...base, recipientName: ' Ana ', fromName: ' Luis ', message: 'Feliz cumple' })

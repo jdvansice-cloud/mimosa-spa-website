@@ -253,7 +253,8 @@ export function pictureFields(kind: PictureKind, s: PictureSource): FittedField[
 /** The gift card's note under the image: values only, the component adds the labels. */
 export function pictureNote(s: PictureSource): {
   para: string
-  de: string
+  /** null when no sender was typed: the note then has no De row */
+  de: string | null
   mensaje: string | null
   codigo: string
   valido: string | null
@@ -261,7 +262,7 @@ export function pictureNote(s: PictureSource): {
   const valido = validityText(s.validUntil)
   return {
     para: s.recipientName,
-    de: s.senderName,
+    de: s.senderName.trim() || null,
     mensaje: s.message && s.message.trim() ? s.message : null,
     codigo: s.code ?? UNPAID_CODE,
     valido: valido || null,
