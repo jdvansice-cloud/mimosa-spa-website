@@ -498,7 +498,7 @@ export default function AdminGcShopPage() {
                   <p className="text-xs text-red-600 mt-1">No se pudo cargar la lista de tarjetas de Mindbody.</p>
                 )}
                 <p className="text-xs text-warm-gray-500 mt-1">
-                  Es la tarjeta sin valor fijo que recepción usa para esta venta. Mientras esté vacío, &quot;Regala tratamientos&quot; no aparece en la tienda.
+                  Es la tarjeta sin valor fijo que recepción usa para esta venta. Mientras esté vacío, &quot;Certificados de Regalo&quot; no aparece en la tienda.
                 </p>
               </div>
             )}
