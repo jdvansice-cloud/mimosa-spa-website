@@ -11,6 +11,8 @@ import type { TilopayConsultResult } from '@/lib/payments/tilopay'
 const state = vi.hoisted(() => ({
   tables: {} as Record<string, Array<Record<string, unknown>>>,
   hashValid: false,
+  // The email Tilopay signed the return with, when it is not the order's own.
+  signedFor: null as string | null,
   consult: null as unknown,
   consulted: [] as string[],
   emails: [] as Array<{ subject: string; html: string }>,
@@ -41,7 +43,11 @@ vi.mock('next/server', async (original) => ({
 }))
 
 vi.mock('@/lib/nav', () => ({ SITE_URL: 'https://mimosa.example' }))
-vi.mock('@/lib/payments/tilopay', () => ({ verifyTilopayHash: () => state.hashValid }))
+vi.mock('@/lib/payments/tilopay', () => ({
+  // As the real check: a return validates only with the email it was signed for.
+  verifyTilopayHash: (p: { buyerEmail: string }) =>
+    state.hashValid || (state.signedFor !== null && p.buyerEmail === state.signedFor),
+}))
 vi.mock('@/lib/orders/pipeline', async () => {
   const { fakeSupabase: fake } = await import('@/lib/testing/fakeSupabase')
   // The route's one read of `orders` is the look-up by order number (the rest are writes).
@@ -106,7 +112,7 @@ const approvedAtTilopay: TilopayConsultResult = {
   transactions: [{
     id: '6590904', orderNumber: 'ABCDEFGHI-MO-0003FD', amountCents: 100000, currency: 'USD', code: '1',
     description: 'Transaccion aprobada', auth: '123456', capture: 'Capture', cardPrefix: null, last4: null,
-    environment: 'Production', type: 'Payment', date: '2026-12-02 14:31:14',
+    environment: 'Production', type: 'Payment', date: '2026-12-02 14:31:14', email: 'ana@example.com',
   }],
 }
 const nothingAtTilopay: TilopayConsultResult = { ok: true, transactions: [] }
@@ -142,6 +148,7 @@ const afterTheResponse = async () => {
 beforeEach(() => {
   seed()
   state.hashValid = false
+  state.signedFor = null
   state.consult = approvedAtTilopay
   state.consulted = []
   state.emails = []
@@ -224,6 +231,118 @@ describe('GET /api/checkout/callback with a signature that does not validate', (
     seed({}, { status: 'failed' })
     await hit({ code: '1' })
     expect(state.consulted).toEqual([])
+  })
+})
+
+// Seen on 6 and 7 Dec 2026: Tilopay's payment page shows the email the site
+// sent and lets the buyer change it, and the return is then signed for the one
+// Tilopay holds. Four buyers who had paid landed on "we are verifying your
+// payment" instead of the thank-you page (MO-000416, 41A, 41B, 41D).
+describe('GET /api/checkout/callback signed for the email the buyer left on the payment page', () => {
+  const AT_TILOPAY = 'ana.trabajo@example.com'
+  /** Tilopay's record of the same approved payment, with the email it holds for it. */
+  const heldAtTilopay = (email: string): TilopayConsultResult => {
+    if (!approvedAtTilopay.ok) throw new Error('the fixture is an answered consult')
+    return { ok: true, transactions: [{ ...approvedAtTilopay.transactions[0], email }] }
+  }
+  const approved = (over: Record<string, string> = {}) =>
+    hit({ code: '1', auth: '123456', brand: 'Visa', 'last-digits': '4242', ...over })
+  const THANK_YOU = '/es/checkout/gracias?o=MO-0003FD&k='
+  const INVALID = 'https://mimosa.example/es/checkout/error?o=MO-0003FD&reason=invalid'
+  let logged: ReturnType<typeof vi.spyOn>
+
+  beforeEach(() => {
+    state.signedFor = AT_TILOPAY
+    state.consult = heldAtTilopay(AT_TILOPAY)
+    logged = vi.spyOn(console, 'error').mockImplementation(() => {})
+  })
+  afterEach(() => logged.mockRestore())
+
+  it('shows the thank-you page, as for any verified payment', async () => {
+    const res = await approved()
+
+    expect(res.status).toBe(303)
+    expect(location(res)).toContain(THANK_YOU)
+    expect(state.consulted).toEqual(['MO-0003FD'])
+  })
+
+  it('takes the payment from the return and issues the cards after the response', async () => {
+    await approved()
+
+    expect(state.tables.orders[0].status).toBe('captured')
+    expect(state.tables.order_payments[0]).toMatchObject({
+      status: 'captured', tilopay_tpt: '6590904', tilopay_auth: '123456', tilopay_method: '||Visa|4242',
+    })
+    expect(state.pipelineRuns).toEqual([])
+
+    await afterTheResponse()
+    expect(state.pipelineRuns).toEqual(['o1'])
+    expect(state.tables.orders[0].status).toBe('fulfilled')
+  })
+
+  // The notice is for a payment the site could not verify. This one it did.
+  it('sends staff no notice and logs no failed signature', async () => {
+    await approved()
+    await afterTheResponse()
+
+    expect(state.emails).toEqual([])
+    expect(logged.mock.calls.map((c: unknown[]) => c.join(' ')).join('\n')).not.toContain('hash mismatch')
+  })
+
+  it('books and captures an order with a service before it answers, as for any verified payment', async () => {
+    state.tables.order_items = [{ id: 'i1', order_id: 'o1', item_type: 'service', sort_order: 0, total_cents: 100000 }]
+
+    const res = await approved()
+
+    expect(state.pipelineRuns).toEqual(['o1 until charged'])
+    expect(location(res)).toContain(THANK_YOU)
+  })
+
+  it('shows the thank-you page again when the same return is opened again, and issues nothing twice', async () => {
+    await approved()
+    await afterTheResponse()
+
+    const again = await approved()
+    await afterTheResponse()
+
+    expect(location(again)).toContain(THANK_YOU)
+    expect(state.pipelineRuns).toEqual(['o1'])
+  })
+
+  // Only a signature earns the thank-you page: what Tilopay holds is a
+  // candidate for the check, never the proof.
+  it('keeps to the old way for a return signed for neither email: Tilopay decides, the page says "verifying"', async () => {
+    state.signedFor = 'someone.else@example.com'
+
+    const res = await approved()
+
+    expect(location(res)).toBe('https://mimosa.example/es/checkout/error?o=MO-0003FD&reason=verifying')
+    // Asked once: the same answer serves the signature and the order.
+    expect(state.consulted).toEqual(['MO-0003FD'])
+    expect(state.tables.orders[0].status).toBe('fulfilled')
+    expect(state.emails).toHaveLength(1)
+    expect(logged.mock.calls.map((c: unknown[]) => c.join(' ')).join('\n')).toContain('hash mismatch for MO-0003FD')
+  })
+
+  describe('for an order that is already paid', () => {
+    beforeEach(() => {
+      seed({ status: 'fulfilled' }, { status: 'captured', tilopay_tpt: '6590904', tilopay_auth: '123456' })
+    })
+
+    it('does not ask Tilopay for a return that does not name the payment the order took', async () => {
+      const res = await approved({ auth: '000000' })
+
+      expect(state.consulted).toEqual([])
+      expect(location(res)).toBe(INVALID)
+    })
+
+    it('does not show the thank-you page for a return that names the payment and is signed for neither email', async () => {
+      state.signedFor = 'someone.else@example.com'
+
+      const res = await approved()
+
+      expect(location(res)).toBe(INVALID)
+    })
   })
 })
 

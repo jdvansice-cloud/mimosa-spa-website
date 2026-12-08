@@ -1,13 +1,24 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { giftshopAdminClient } from '@/lib/giftshop/data'
 import { verifyTilopayHash } from '@/lib/payments/tilopay'
+import { namesTakenPayment, signedForTilopayRecord } from '@/lib/payments/tilopayReturn'
 import { fulfillOrder } from '@/lib/giftshop/fulfillment'
 import { SITE_URL } from '@/lib/nav'
 import { signOrderNumber as sig } from '@/lib/giftshop/sign'
 import { claimCallbackCheck, recoverGiftCardOrderPayment } from '@/lib/orders/paymentRecovery'
 import { recoveryServices } from '@/lib/orders/paymentRecoveryServices'
 
-type OrderRow = { id: string; order_number: string; status: string; total_cents: number; buyer_email: string; locale: string }
+type OrderRow = {
+  id: string
+  order_number: string
+  status: string
+  total_cents: number
+  buyer_email: string
+  locale: string
+  /** The payment the order took, once it has one. */
+  tilopay_tpt: string | null
+  tilopay_auth: string | null
+}
 
 /** Postgres: "invalid input syntax for type uuid". */
 const NOT_A_UUID = '22P02'
@@ -27,7 +38,7 @@ async function readOrder(
   try {
     const { data, error } = await supabase
       .from('gc_orders')
-      .select('id, order_number, status, total_cents, buyer_email, locale')
+      .select('id, order_number, status, total_cents, buyer_email, locale, tilopay_tpt, tilopay_auth')
       .eq(column, value)
       .maybeSingle()
     // Asked for by something that is not an id at all (a mangled link): the
@@ -92,7 +103,7 @@ export async function GET(request: NextRequest) {
   // Validate the OrderHash before trusting anything, including the "already
   // resolved" shortcut below: its signed thank-you link shows the card link, so
   // an order number alone must never earn it.
-  const valid = verifyTilopayHash({
+  const returned = {
     code: q.get('code'),
     description: q.get('description'),
     auth: q.get('auth'),
@@ -102,35 +113,59 @@ export async function GET(request: NextRequest) {
     OrderHash: q.get('OrderHash'),
     orderNumber: orderRow.order_number,
     amountCents: orderRow.total_cents,
-    buyerEmail: orderRow.buyer_email,
-  })
+  }
+  let valid = verifyTilopayHash({ ...returned, buyerEmail: orderRow.buyer_email })
+
+  // Same rule as /api/checkout/callback: an unverified redirect changes
+  // nothing by itself, but one that claims an approval is taken to Tilopay.
+  const waiting = orderRow.status === 'pending'
+  if (!valid && q.get('code') === '1') {
+    const services = recoveryServices(request.nextUrl.origin)
+    try {
+      if (waiting) {
+        // Rate-limited per order; the gift card cron asks again either way.
+        if (await claimCallbackCheck(supabase, 'gc_orders', orderRow.id, 'pending', services.now())) {
+          const record = await services.consult(orderRow.order_number)
+          // Tilopay signs with the email it holds, which the buyer can change
+          // on its page (payments/tilopayReturn.ts). A signature that
+          // validates with that one is a verified redirect like any other.
+          valid = signedForTilopayRecord(returned, record)
+          if (!valid) {
+            // Not verified: Tilopay's own answer decides, and the answer it
+            // just gave is the one used.
+            const outcome = await recoverGiftCardOrderPayment(
+              supabase,
+              orderRow.id,
+              { ...services, consult: async () => record },
+              {
+                hint: {
+                  tpt: q.get('tpt'),
+                  selectedMethod: q.get('selected_method'),
+                  crd: q.get('crd'),
+                  brand: q.get('brand') ?? q.get('card_type'),
+                  lastDigits: q.get('last-digits'),
+                },
+              }
+            )
+            console.error('Tilopay callback: Tilopay consulted for', orderRow.order_number, '→', outcome.result)
+          }
+        }
+      } else if (namesTakenPayment(returned, { tpt: orderRow.tilopay_tpt, auth: orderRow.tilopay_auth })) {
+        // The same link opened again once the order took its payment. Asked
+        // only for a link that names the payment on record.
+        valid = signedForTilopayRecord(returned, await services.consult(orderRow.order_number))
+      }
+    } catch (e) {
+      console.error('Tilopay callback: payment check failed (the cron retries):', orderRow.order_number, e)
+    }
+    if (valid) {
+      console.log(`Tilopay callback ${orderRow.order_number}: signed for the email Tilopay holds, not the order's; verified with it`)
+    }
+  }
   if (!valid) {
     console.error('Tilopay callback hash mismatch for', orderRow.order_number)
-    // Same rule as /api/checkout/callback: an unverified redirect changes
-    // nothing by itself, but when it claims an approval for an order still
-    // pending, Tilopay is asked directly and its answer decides (rate-limited
-    // per order; the gift card cron asks again either way).
-    if (q.get('code') === '1' && orderRow.status === 'pending') {
-      const services = recoveryServices(request.nextUrl.origin)
-      try {
-        if (await claimCallbackCheck(supabase, 'gc_orders', orderRow.id, 'pending', services.now())) {
-          const outcome = await recoverGiftCardOrderPayment(supabase, orderRow.id, services, {
-            hint: {
-              tpt: q.get('tpt'),
-              selectedMethod: q.get('selected_method'),
-              crd: q.get('crd'),
-              brand: q.get('brand') ?? q.get('card_type'),
-              lastDigits: q.get('last-digits'),
-            },
-          })
-          console.error('Tilopay callback: Tilopay consulted for', orderRow.order_number, '→', outcome.result)
-        }
-      } catch (e) {
-        console.error('Tilopay callback: payment check failed (the cron retries):', orderRow.order_number, e)
-      }
-      return NextResponse.redirect(errorUrl('verifying'), 303)
-    }
-    return NextResponse.redirect(errorUrl('invalid'), 303)
+    const page = q.get('code') === '1' && waiting ? 'verifying' : 'invalid'
+    return NextResponse.redirect(errorUrl(page), 303)
   }
 
   // Already resolved (refresh / duplicate hit) → just show the outcome.

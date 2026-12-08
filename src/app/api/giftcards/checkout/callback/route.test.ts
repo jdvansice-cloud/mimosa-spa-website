@@ -9,6 +9,11 @@ import { fakeSupabase, type FakeTables } from '@/lib/testing/fakeSupabase'
 const state = vi.hoisted(() => ({
   tables: {} as Record<string, Array<Record<string, unknown>>>,
   hashValid: true,
+  // The email Tilopay signed the return with, when it is not the order's own.
+  signedFor: null as string | null,
+  // What Tilopay holds for the order when it is asked.
+  atTilopay: [] as Array<Record<string, unknown>>,
+  notices: [] as string[],
   // Which of the next reads of `gc_orders` the database answers, in order
   // (the read by id, then the look-up by order number). Past the end: answered.
   readsAnswered: [] as boolean[],
@@ -19,7 +24,11 @@ const state = vi.hoisted(() => ({
 }))
 
 vi.mock('@/lib/nav', () => ({ SITE_URL: 'https://mimosa.example' }))
-vi.mock('@/lib/payments/tilopay', () => ({ verifyTilopayHash: () => state.hashValid }))
+vi.mock('@/lib/payments/tilopay', () => ({
+  // As the real check: a return validates only with the email it was signed for.
+  verifyTilopayHash: (p: { buyerEmail: string }) =>
+    state.hashValid || (state.signedFor !== null && p.buyerEmail === state.signedFor),
+}))
 vi.mock('@/lib/giftshop/data', async () => {
   const { fakeSupabase: fake } = await import('@/lib/testing/fakeSupabase')
   const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
@@ -56,12 +65,18 @@ vi.mock('@/lib/orders/paymentRecoveryServices', () => ({
   recoveryServices: () => ({
     consult: async (orderNumber: string) => {
       state.consulted.push(orderNumber)
-      return { ok: true, transactions: [] }
+      return { ok: true, transactions: state.atTilopay }
     },
-    notify: async () => true,
+    notify: async (email: { subject: string }) => {
+      state.notices.push(email.subject)
+      return true
+    },
     sleep: async () => {},
     runPipeline: async () => {},
-    fulfill: async () => {},
+    fulfill: async (id: string) => {
+      state.fulfilled.push(id)
+      state.tables.gc_orders.find((o) => o.id === id)!.status = 'fulfilled'
+    },
     tenderFor: () => 'Visa/MC Web',
     siteUrl: 'https://mimosa.example',
     now: () => new Date('2026-12-04T15:00:00.000Z'),
@@ -101,10 +116,14 @@ beforeEach(() => {
   state.tables = {
     gc_orders: [{
       id: ORDER_ID, order_number: ORDER_NUMBER, status: 'pending', total_cents: 10000,
-      buyer_email: 'ana@example.com', locale: 'es', paid_at: null, tilopay_tpt: null, fulfillment_error: null,
+      buyer_email: 'ana@example.com', locale: 'es', paid_at: null, tilopay_tpt: null, tilopay_auth: null,
+      fulfillment_error: null, updated_at: '2026-12-04T14:50:00.000Z',
     }],
   }
   state.hashValid = true
+  state.signedFor = null
+  state.atTilopay = []
+  state.notices = []
   state.readsAnswered = []
   state.writesTaken = []
   state.fulfilled = []
@@ -252,5 +271,87 @@ describe('GET /api/giftcards/checkout/callback when taking an approved order is 
     // The redirect was verified and approved: the payment is real, and the
     // cron's payment check takes the order from Tilopay's own record.
     expect(location(res)).toContain(THANK_YOU_PAGE)
+  })
+})
+
+// Seen on 6 and 7 Dec 2026 on the bag's return (/api/checkout/callback): the
+// payment page lets the buyer change the email the site sent, and the return is
+// then signed for the one Tilopay holds. The same rule here.
+describe('GET /api/giftcards/checkout/callback signed for the email the buyer left on the payment page', () => {
+  const AT_TILOPAY = 'ana.trabajo@example.com'
+  const heldAtTilopay = (email: string) => [{
+    id: '6590904', orderNumber: `ABCDEFGHI-${ORDER_NUMBER}`, amountCents: 10000, currency: 'USD', code: '1',
+    description: 'Transaccion aprobada', auth: '123456', capture: 'Capture', cardPrefix: null, last4: null,
+    environment: 'Production', type: 'Payment', date: '2026-12-04 09:58:00', email,
+  }]
+
+  beforeEach(() => {
+    state.hashValid = false
+    state.signedFor = AT_TILOPAY
+    state.atTilopay = heldAtTilopay(AT_TILOPAY)
+  })
+
+  it('takes the payment, issues the card and shows the thank-you page, as for any verified payment', async () => {
+    const res = await hit()
+
+    expect(res.status).toBe(303)
+    expect(location(res)).toContain(THANK_YOU_PAGE)
+    expect(order()).toMatchObject({ status: 'fulfilled', tilopay_tpt: '6590904', tilopay_auth: '123456' })
+    expect(state.fulfilled).toEqual([ORDER_ID])
+    expect(state.consulted).toEqual([ORDER_NUMBER])
+  })
+
+  // The notice is for a payment the site could not verify. This one it did.
+  it('sends staff no notice and logs no failed signature', async () => {
+    await hit()
+
+    expect(state.notices).toEqual([])
+    expect(logged(errors)).toEqual([])
+  })
+
+  it('shows the thank-you page again when the same return is opened again, and issues nothing twice', async () => {
+    await hit()
+
+    const again = await hit()
+
+    expect(location(again)).toContain(THANK_YOU_PAGE)
+    expect(state.fulfilled).toEqual([ORDER_ID])
+  })
+
+  // Only a signature earns the thank-you page: what Tilopay holds is a
+  // candidate for the check, never the proof.
+  it('keeps to the old way for a return signed for neither email: Tilopay decides, the page says "verifying"', async () => {
+    state.signedFor = 'someone.else@example.com'
+
+    const res = await hit()
+
+    expect(location(res)).toBe(`https://mimosa.example/es/giftcards/error?o=${ORDER_NUMBER}&reason=verifying`)
+    // Asked once: the same answer serves the signature and the order.
+    expect(state.consulted).toEqual([ORDER_NUMBER])
+    expect(order().status).toBe('fulfilled')
+    expect(state.notices).toHaveLength(1)
+    expect(logged(errors).join('\n')).toContain(`hash mismatch for ${ORDER_NUMBER}`)
+  })
+
+  describe('for an order that is already paid', () => {
+    const INVALID = `https://mimosa.example/es/giftcards/error?o=${ORDER_NUMBER}&reason=invalid`
+    beforeEach(() => {
+      Object.assign(order(), { status: 'fulfilled', tilopay_tpt: '6590904', tilopay_auth: '123456' })
+    })
+
+    it('does not ask Tilopay for a return that does not name the payment the order took', async () => {
+      const res = await hit({ auth: '000000' })
+
+      expect(state.consulted).toEqual([])
+      expect(location(res)).toBe(INVALID)
+    })
+
+    it('does not show the thank-you page for a return that names the payment and is signed for neither email', async () => {
+      state.signedFor = 'someone.else@example.com'
+
+      const res = await hit()
+
+      expect(location(res)).toBe(INVALID)
+    })
   })
 })
