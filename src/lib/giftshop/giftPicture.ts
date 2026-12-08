@@ -1,0 +1,190 @@
+import { cardFace } from '@/lib/giftshop/cardFace'
+import { formatTreatmentNames } from '@/lib/giftcards/treatments'
+import { validityMonthLabel } from '@/lib/giftshop/validity'
+
+// Where each text goes on the gift picture and how long text is fitted. The
+// browser overlay and the server PNG route both read this one file, so the two
+// can never place a word differently. Pure: no React, no Next.
+
+export type PictureKind = 'certificate' | 'giftcard'
+
+export interface PictureSource {
+  recipientName: string
+  senderName: string
+  treatmentNames: string[] | null
+  amountCents: number
+  printAmount: boolean | null
+  message: string | null
+  /** null means the order is not paid yet */
+  code: string | null
+  /** ISO date, or null */
+  validUntil: string | null
+}
+
+export interface PictureField {
+  key: 'para' | 'de' | 'tratamientos' | 'mensaje' | 'codigo' | 'valido' | 'monto'
+  /** x, y, w, h are fractions (0..1) of the image; sizes are fractions of its height */
+  x: number
+  y: number
+  w: number
+  h: number
+  maxSize: number
+  minSize: number
+  maxLines: 1 | 2
+  italic?: boolean
+  dim?: boolean
+  align: 'left' | 'center'
+  text: string
+}
+
+export interface FittedField extends PictureField {
+  size: number
+  lines: string[]
+}
+
+export const PICTURE = {
+  certificate: { src: '/gift/certificado.png', width: 1920, height: 1080 },
+  giftcard: { src: '/gift/gift-card.jpg', width: 1600, height: 1035 },
+} as const
+
+const UNPAID_CODE = 'Se asigna al pagar'
+
+// A line is about 1.15 times the text size tall.
+const LINE_HEIGHT = 1.15
+
+export function pictureKind(card: {
+  gift_treatment_names?: string[] | null
+  print_amount?: boolean | null
+}): PictureKind {
+  return cardFace(card).showNote ? 'certificate' : 'giftcard'
+}
+
+// Average character width as a fraction of the text size. One factor for all
+// text: the estimate only has to be safe, not exact.
+const CHAR_WIDTH = 0.46
+
+/** Greedy wrap on spaces; a word longer than a line is split. */
+function wrap(text: string, maxChars: number): string[] {
+  const lines: string[] = []
+  let line = ''
+  for (const word of text.split(/\s+/).filter(Boolean)) {
+    let rest = word
+    while (rest.length > maxChars) {
+      if (line) {
+        lines.push(line)
+        line = ''
+      }
+      lines.push(rest.slice(0, maxChars))
+      rest = rest.slice(maxChars)
+    }
+    if (!line) line = rest
+    else if (line.length + 1 + rest.length <= maxChars) line += ` ${rest}`
+    else {
+      lines.push(line)
+      line = rest
+    }
+  }
+  if (line) lines.push(line)
+  return lines
+}
+
+/**
+ * Fits text into a box. `aspect` is the image's width / height: sizes are
+ * fractions of the height and box widths fractions of the width, so a
+ * character is CHAR_WIDTH * size / aspect wide as a fraction of the width.
+ * Steps the size down by 8% until it fits, then cuts the last line with "…".
+ */
+export function fitText(
+  text: string,
+  box: { w: number; maxSize: number; minSize: number; maxLines: 1 | 2 },
+  aspect: number,
+): { size: number; lines: string[] } {
+  const clean = text.trim()
+  if (!clean) return { size: box.maxSize, lines: [] }
+  const charsAt = (size: number) => Math.max(1, Math.floor(box.w / ((CHAR_WIDTH * size) / aspect)))
+
+  let size = box.maxSize
+  for (;;) {
+    const lines = wrap(clean, charsAt(size))
+    if (lines.length <= box.maxLines) return { size, lines }
+    const next = size * 0.92
+    if (next < box.minSize) break
+    size = next
+  }
+
+  size = box.minSize
+  const maxChars = charsAt(size)
+  const lines = wrap(clean, maxChars)
+  const kept = lines.slice(0, box.maxLines - 1)
+  const last = lines.slice(box.maxLines - 1).join(' ')
+  kept.push(`${last.slice(0, maxChars - 1).trimEnd()}…`)
+  return { size, lines: kept }
+}
+
+function money(cents: number): string {
+  const v = cents / 100
+  return Number.isInteger(v) ? `$${v}` : `$${v.toFixed(2)}`
+}
+
+function validityText(validUntil: string | null): string {
+  const label = validUntil ? validityMonthLabel(validUntil) : ''
+  return label ? label.charAt(0).toUpperCase() + label.slice(1) : ''
+}
+
+// Starting positions from the approved mock-up; they are tuned by eye against
+// the images. Each box is tall enough for maxLines lines at maxSize.
+const SIZE = 0.04
+const boxHeight = (lines: number, size = SIZE) => lines * size * LINE_HEIGHT
+
+function certificateFields(s: PictureSource): PictureField[] {
+  return [
+    { key: 'para', x: 0.25, y: 0.29, w: 0.583, h: boxHeight(1, 0.045), maxSize: 0.045, minSize: 0.028, maxLines: 1, align: 'left', text: s.recipientName },
+    { key: 'de', x: 0.25, y: 0.365, w: 0.583, h: boxHeight(1, 0.045), maxSize: 0.045, minSize: 0.028, maxLines: 1, align: 'left', text: s.senderName },
+    {
+      key: 'tratamientos',
+      x: 0.3,
+      y: 0.435,
+      w: 0.533,
+      h: boxHeight(2),
+      maxSize: SIZE,
+      minSize: 0.026,
+      maxLines: 2,
+      align: 'left',
+      text: s.treatmentNames && s.treatmentNames.length > 0 ? formatTreatmentNames(s.treatmentNames) : '',
+    },
+    { key: 'mensaje', x: 0.26, y: 0.54, w: 0.573, h: boxHeight(2), maxSize: SIZE, minSize: 0.026, maxLines: 2, italic: true, align: 'left', text: s.message ?? '' },
+    { key: 'codigo', x: 0.25, y: 0.655, w: 0.26, h: boxHeight(1), maxSize: SIZE, minSize: 0.026, maxLines: 1, dim: s.code === null, align: 'left', text: s.code ?? UNPAID_CODE },
+    { key: 'valido', x: 0.64, y: 0.655, w: 0.193, h: boxHeight(1), maxSize: SIZE, minSize: 0.026, maxLines: 1, align: 'left', text: validityText(s.validUntil) },
+  ]
+}
+
+function giftcardFields(s: PictureSource): PictureField[] {
+  if (s.printAmount === false) return []
+  return [
+    { key: 'monto', x: 0.2, y: 0.8, w: 0.6, h: boxHeight(1, 0.07), maxSize: 0.07, minSize: 0.04, maxLines: 1, align: 'center', text: money(s.amountCents) },
+  ]
+}
+
+export function pictureFields(kind: PictureKind, s: PictureSource): FittedField[] {
+  const aspect = PICTURE[kind].width / PICTURE[kind].height
+  const fields = kind === 'certificate' ? certificateFields(s) : giftcardFields(s)
+  return fields.map((f) => ({ ...f, ...fitText(f.text, f, aspect) }))
+}
+
+/** The gift card's note under the image, which carries what the picture does not. */
+export function pictureNote(s: PictureSource): {
+  para: string
+  de: string
+  mensaje: string | null
+  codigo: string
+  valido: string | null
+} {
+  const valido = validityText(s.validUntil)
+  return {
+    para: `Para: ${s.recipientName}`,
+    de: `De: ${s.senderName}`,
+    mensaje: s.message && s.message.trim() ? s.message : null,
+    codigo: `Código: ${s.code ?? UNPAID_CODE}`,
+    valido: valido ? `Válido hasta: ${valido}` : null,
+  }
+}
