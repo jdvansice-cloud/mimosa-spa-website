@@ -20,6 +20,12 @@ describe('bagGiftCardsToCheckout', () => {
     expect(o).not.toHaveProperty('recipientPhone')
     expect(o).toMatchObject({ deliveryMethod: 'self', catalogItemId: 'c1' })
   })
+  it('sends the sender name when there is one, and omits a blank one', () => {
+    const g: BagGiftCard = { ...base, deliveryMethod: 'email', recipientEmail: 'a@b.co', fromName: 'Ana y Luis' }
+    expect(bagGiftCardsToCheckout([g])[0]).toMatchObject({ fromName: 'Ana y Luis' })
+    expect(bagGiftCardsToCheckout([{ ...g, fromName: '' }])[0]).not.toHaveProperty('fromName')
+    expect(bagGiftCardsToCheckout([{ ...g, fromName: undefined }])[0]).not.toHaveProperty('fromName')
+  })
   it('sends a treatment card as its selection and the total the bag showed', () => {
     const [out] = bagGiftCardsToCheckout([{ key: 'k', name: 'Gift Card de tratamientos', amountCents: 23005, itbmsCents: 1505,
       selection: { treatments: [{ id: 101, qty: 2 }, { id: 201, qty: 1 }] },

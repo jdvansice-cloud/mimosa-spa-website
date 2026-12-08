@@ -17,6 +17,7 @@ import {
 import { loadTreatmentCardOptions, panamaToday, readTreatmentsCardId } from '@/lib/giftshop/treatmentOptions'
 import type { TreatmentCardOptions } from '@/lib/giftshop/treatmentCard'
 import { pickupBranches } from '@/lib/giftshop/pickupBranches'
+import { cleanSenderName, senderNameAvailable } from '@/lib/giftshop/senderName'
 
 /**
  * POST /api/checkout — create a unified order (services + gift cards) and
@@ -59,6 +60,7 @@ function giftCardLineItem(line: GiftCardLine): OrderItemInput {
     gcDesignSlug: line.designSlug,
     gcFaceValueCents: line.faceValueCents,
     gcPickupConfigId: line.pickupConfigId ?? undefined,
+    gcFromName: line.fromName ?? undefined,
   }
 }
 
@@ -223,7 +225,14 @@ export async function POST(request: NextRequest) {
     const pickupIds = giftCards.some(g => g.deliveryMethod === 'pickup')
       ? (await pickupBranches(supabase)).map(b => b.id)
       : []
+    // Whether the database has the sender-name columns (their migration is run by
+    // hand). Asked once for the whole bag, and only when a card sends a name: a bag
+    // without one reads and writes exactly what it did before. Until the columns
+    // exist, a name sent by the browser is dropped, so the inserts are unchanged.
+    const sendsSenderName = giftCards.some(g => cleanSenderName(g.fromName) !== null)
+    const senderNameOk = sendsSenderName ? await senderNameAvailable(supabase) : false
     for (const g of giftCards) {
+      const fromName = senderNameOk ? g.fromName : undefined
       const designSlug = typeof g.designSlug === 'string' && /^[a-z0-9-]{1,40}$/.test(g.designSlug)
         ? g.designSlug : undefined
 
@@ -243,7 +252,7 @@ export async function POST(request: NextRequest) {
             return NextResponse.json({ error: 'Gift card no disponible' }, { status: 409 })
           }
         }
-        const built = buildTreatmentCardLine({ ...g, designSlug }, treatmentOptions, {
+        const built = buildTreatmentCardLine({ ...g, designSlug, fromName }, treatmentOptions, {
           whatsappEnabled: gcSettings?.whatsapp_delivery_enabled === true, todayIso: treatmentToday, pickupBranches: pickupIds,
         })
         if (!built.ok) {
@@ -262,7 +271,7 @@ export async function POST(request: NextRequest) {
       }
 
       const built = buildGiftCardLine(
-        { ...g, designSlug },
+        { ...g, designSlug, fromName },
         g.catalogItemId === undefined ? undefined : catalogById.get(g.catalogItemId),
         { whatsappEnabled: gcSettings?.whatsapp_delivery_enabled === true, todayIso, pickupBranches: pickupIds }
       )

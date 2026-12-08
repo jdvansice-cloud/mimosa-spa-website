@@ -27,6 +27,8 @@ export async function GET(request: NextRequest) {
     treatmentCards: page === 'giftcards' && treatmentCardsEnabled(settings),
     // The spas where a physical card can be picked up; none on the Privilege page.
     pickupBranches: page === 'giftcards' ? settings.pickupBranches ?? [] : [],
+    // Whether the shop can ask "De parte de"; the Privilege page never does.
+    senderNameEnabled: page === 'giftcards' && settings.senderNameEnabled === true,
     items: catalog
       .filter((i) => soldOnOf(i.sold_on) === page)
       .map((i) => {

@@ -12,6 +12,9 @@ const state = vi.hoisted(() => ({
   reads: [] as string[],
   /** Tables whose reads the database does not answer. */
   failReads: [] as string[],
+  /** The sender-name migration has not been run: gc_orders has no from_name column. */
+  noSenderColumn: false,
+  gcOrdersSelects: [] as string[],
 }))
 
 vi.mock('@/lib/nav', () => ({ SITE_URL: 'https://mimosa.example' }))
@@ -24,11 +27,15 @@ vi.mock('@/lib/payments/tilopay', () => ({
 }))
 vi.mock('@/lib/giftshop/data', async (original) => {
   const { fakeSupabase } = await import('@/lib/testing/fakeSupabase')
+  const { withoutColumns } = await import('@/lib/testing/missingColumn')
   return {
     ...(await original<typeof import('@/lib/giftshop/data')>()),
     getShopSettings: async () => ({ shop_enabled: true, whatsapp_delivery_enabled: false }),
     getActiveCatalog: async () => [{ id: 'c1', kind: 'monetary', name_es: 'Gift Card $50', name_en: 'Gift Card $50', amount_cents: 5000, is_active: true }],
-    giftshopAdminClient: () => fakeSupabase(state.tables, { readFails: (table) => { state.reads.push(table); return state.failReads.includes(table) } }),
+    giftshopAdminClient: () => {
+      const client = fakeSupabase(state.tables, { readFails: (table) => { state.reads.push(table); return state.failReads.includes(table) } })
+      return state.noSenderColumn ? withoutColumns(client, 'gc_orders', ['from_name'], state.gcOrdersSelects) : client
+    },
   }
 })
 
@@ -57,6 +64,8 @@ beforeEach(() => {
   state.cardAsks = []
   state.reads = []
   state.failReads = []
+  state.noSenderColumn = false
+  state.gcOrdersSelects = []
 })
 
 describe('POST /api/giftcards/checkout and a card picked up at a spa', () => {
@@ -98,5 +107,42 @@ describe('POST /api/giftcards/checkout and a card picked up at a spa', () => {
     expect(state.reads).not.toContain('gc_shop_settings')
     expect(state.tables.gc_orders[0]).toMatchObject({ recipient_email: 'luis@example.com', delivery_email: true })
     expect(state.tables.gc_orders[0]).not.toHaveProperty('pickup_config_id')
+  })
+})
+
+describe('POST /api/giftcards/checkout and the sender name ("De parte de")', () => {
+  const email = { deliveryMethod: 'email', recipientEmail: 'luis@example.com' }
+  beforeEach(() => withPickup(false))
+
+  it('stores the cleaned name once the column exists', async () => {
+    const res = await buy({ ...email, fromName: '  Ana \n y   Luis ' })
+    expect(res.status).toBe(200)
+    expect(state.tables.gc_orders[0]).toMatchObject({ from_name: 'Ana y Luis', total_cents: 5000 })
+  })
+  it('cuts a name of 200 characters to 80', async () => {
+    await buy({ ...email, fromName: 'x'.repeat(200) })
+    expect(state.tables.gc_orders[0].from_name).toBe('x'.repeat(80))
+  })
+  // The column comes from a migration the owner runs by hand after this code ships.
+  it('drops a name sent by the browser, and inserts exactly what it did before, while the column does not exist', async () => {
+    const before = await buy({ ...email })
+    expect(before.status).toBe(200)
+    const unnamed = { ...state.tables.gc_orders[0] }
+    withPickup(false)
+    state.noSenderColumn = true
+    const res = await buy({ ...email, fromName: 'Ana' })
+    expect(res.status).toBe(200)
+    expect(state.cardAsks).toEqual([5000, 5000])
+    // The same row, but for the numbers each order is given.
+    const withoutNumbers = (row: Record<string, unknown>) => ({ ...row, id: undefined, order_number: undefined })
+    expect(withoutNumbers(state.tables.gc_orders[0])).toEqual(withoutNumbers(unnamed))
+    expect(state.tables.gc_orders[0]).not.toHaveProperty('from_name')
+  })
+  it('an order that sends no name, or a blank one, asks nothing about the column', async () => {
+    state.noSenderColumn = true
+    await buy({ ...email })
+    await buy({ ...email, fromName: '   ' })
+    expect(state.gcOrdersSelects).not.toContain('from_name')
+    expect(state.tables.gc_orders[0]).not.toHaveProperty('from_name')
   })
 })
