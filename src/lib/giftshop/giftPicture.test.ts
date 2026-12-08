@@ -160,3 +160,28 @@ describe('pictureNote', () => {
     expect(n.valido).toBe('Diciembre de 2027')
   })
 })
+
+describe('certificate text rests on its ruled line', () => {
+  const bottom = (s: PictureSource, key: string) => {
+    const f = pictureFields('certificate', s).find((x) => x.key === key)!
+    return { end: f.y + f.h, tall: f.h, lines: f.lines.length, size: f.size }
+  }
+  const long = 'Masaje relajante 90 min, Masaje de piedras calientes 60 min, Facial hidratante profundo'
+
+  it('one line or two, a field ends at the same place', () => {
+    const one = bottom(base, 'mensaje')
+    const two = bottom({ ...base, message: `${long} ${long}` }, 'mensaje')
+    expect(one.lines).toBe(1)
+    expect(two.lines).toBe(2)
+    expect(one.end).toBeCloseTo(two.end, 6)
+    expect(one.end).toBeCloseTo(0.619, 6)
+  })
+
+  it('a shrunk name ends where a short one does, and the box is only as tall as its text', () => {
+    const short = bottom(base, 'para')
+    const shrunk = bottom({ ...base, recipientName: 'María Fernanda de los Ángeles Rodríguez Quintero de Vallarino' }, 'para')
+    expect(shrunk.size).toBeLessThan(short.size)
+    expect(shrunk.end).toBeCloseTo(short.end, 6)
+    expect(shrunk.tall).toBeCloseTo(shrunk.size * 1.15, 6)
+  })
+})
