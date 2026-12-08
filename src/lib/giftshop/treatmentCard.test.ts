@@ -1,7 +1,7 @@
 import { describe, it, expect } from 'vitest'
 import { computeOrderTotals } from '@/lib/orders/totals'
 import {
-  priceTreatmentCard, treatmentCardName, setTreatmentQty, setPromotion, builderGroups, builderMessageKey, startingSelection, promotionIdFromSearch, shownPickMode, promotionGiftableToday,
+  priceTreatmentCard, treatmentCardName, isTreatmentCardName, setTreatmentQty, setPromotion, builderGroups, builderMessageKey, startingSelection, promotionIdFromSearch, shownPickMode, promotionGiftableToday,
   type TreatmentCardOptions,
 } from './treatmentCard'
 
@@ -63,12 +63,18 @@ describe('priceTreatmentCard', () => {
 })
 
 describe('names and editing', () => {
+  it('recognises the card name in either language and the name used before the rename', () => {
+    for (const name of ['Certificado de Regalo', 'Gift Certificate', 'Gift Card de tratamientos', 'Treatments gift card']) {
+      expect(isTreatmentCardName(name)).toBe(true)
+    }
+    for (const name of ['Gift Card $100', '', null, undefined]) expect(isTreatmentCardName(name)).toBe(false)
+  })
   it('names a card that is one promotion after it, and any other card generically', () => {
     const promo = price({ treatments: [], promotionId: 'p1' }); const mixed = price({ treatments: [{ id: 101, qty: 1 }] })
     if (!promo.ok || !mixed.ok) throw new Error('unexpected')
     expect(treatmentCardName(promo.price, 'es')).toBe('Promo Navidad')
-    expect(treatmentCardName(mixed.price, 'es')).toBe('Gift Card de tratamientos')
-    expect(treatmentCardName(mixed.price, 'en')).toBe('Treatments gift card')
+    expect(treatmentCardName(mixed.price, 'es')).toBe('Certificado de Regalo')
+    expect(treatmentCardName(mixed.price, 'en')).toBe('Gift Certificate')
   })
   it('names a single promotion by the general name when its title carries a price', () => {
     const titled = (titleEs: string, titleEn: string | null = null) => {
@@ -77,8 +83,8 @@ describe('names and editing', () => {
       if (!res.ok) throw new Error('unexpected')
       return res.price
     }
-    expect(treatmentCardName(titled('2 masajes por $99'), 'es')).toBe('Gift Card de tratamientos')
-    expect(treatmentCardName(titled('2 masajes por $ 99', '2 massages for $99'), 'en')).toBe('Treatments gift card')
+    expect(treatmentCardName(titled('2 masajes por $99'), 'es')).toBe('Certificado de Regalo')
+    expect(treatmentCardName(titled('2 masajes por $ 99', '2 massages for $99'), 'en')).toBe('Gift Certificate')
     expect(treatmentCardName(titled('Escapada de Diciembre'), 'es')).toBe('Escapada de Diciembre')
     expect(treatmentCardName(titled('Escapada de Diciembre', 'December Escape'), 'en')).toBe('December Escape')
   })

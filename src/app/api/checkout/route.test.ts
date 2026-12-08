@@ -225,7 +225,7 @@ describe('POST /api/checkout and a treatment gift card', () => {
     expect(res.status).toBe(200)
     expect(state.cardAsks).toEqual([23005])
     expect(state.tables.order_items[0]).toMatchObject({
-      item_type: 'gift_card', name_es: 'Gift Card de tratamientos', gc_catalog_item_id: null,
+      item_type: 'gift_card', name_es: 'Certificado de Regalo', gc_catalog_item_id: null,
       unit_price_cents: 23005, total_cents: 23005, tax_cents: 1505, tax_rate_code: '01', gc_face_value_cents: 23005,
       gc_treatment_names: ['Masaje Relajante', 'Masaje Relajante', 'Facial Hidratante'] })
   })
@@ -242,7 +242,7 @@ describe('POST /api/checkout and a treatment gift card', () => {
     expect(on.status).toBe(200)
     expect(state.cardAsks).toEqual([23005])
     expect(state.tables.order_items[0]).toMatchObject({
-      item_type: 'gift_card', name_es: 'Gift Card de tratamientos', total_cents: 23005,
+      item_type: 'gift_card', name_es: 'Certificado de Regalo', total_cents: 23005,
       gc_delivery_method: 'whatsapp', gc_recipient_phone: '50766123456', gc_recipient_email: null })
   })
   it('stops, charges nothing and creates no order when a price changed since the bag', async () => {

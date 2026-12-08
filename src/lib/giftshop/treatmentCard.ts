@@ -1,5 +1,5 @@
 /**
- * Pricing for a gift card made of treatments. Pure on purpose: the shop screen
+ * Pricing for a gift certificate made of treatments. Pure on purpose: the shop screen
  * and the checkout server both call it, so the browser and the server can never
  * disagree about a total. Only the server's answer is ever charged.
  */
@@ -23,11 +23,19 @@ export type TreatmentCardError = 'empty' | 'unavailable' | 'addon_only' | 'bad_q
 
 export const MAX_QTY_PER_TREATMENT = 10
 export const MAX_TREATMENTS_PER_CARD = 20
-export const TREATMENT_CARD_NAME = { es: 'Gift Card de tratamientos', en: 'Treatments gift card' } as const
+export const TREATMENT_CARD_NAME = { es: 'Certificado de Regalo', en: 'Gift Certificate' } as const
+// Cards sold before the rename carry these names in stored orders, so they still count as treatment cards.
+const FORMER_TREATMENT_CARD_NAMES = ['Gift Card de tratamientos', 'Treatments gift card']
+
+/** Is this the name of a card made of treatments, in either language, under the current or the former name? */
+export function isTreatmentCardName(name: string | null | undefined): boolean {
+  if (!name) return false
+  return name === TREATMENT_CARD_NAME.es || name === TREATMENT_CARD_NAME.en || FORMER_TREATMENT_CARD_NAMES.includes(name)
+}
 export const TREATMENT_CARD_SUBJECT = { es: 'Tratamientos de spa', en: 'Spa treatments' } as const
 export const TREATMENT_CARD_NOTE = {
-  es: 'Esta gift card equivale al valor de estos tratamientos el día de la compra. Si un precio cambia o la promoción termina, la diferencia se paga en el spa.',
-  en: 'This gift card is worth the value of these treatments on the day it was bought. If a price changes or the promotion ends, the difference is paid at the spa.',
+  es: 'Este certificado equivale al valor de estos tratamientos el día de la compra. Si un precio cambia o la promoción termina, la diferencia se paga en el spa.',
+  en: 'This certificate is worth the value of these treatments on the day it was bought. If a price changes or the promotion ends, the difference is paid at the spa.',
 } as const
 
 export function priceTreatmentCard(

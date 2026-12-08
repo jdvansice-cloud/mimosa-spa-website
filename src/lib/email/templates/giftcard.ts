@@ -2,7 +2,7 @@
 
 import { positionLabel, type CardPosition } from '@/lib/giftshop/cardNumbering'
 import { formatTreatmentNames } from '@/lib/giftcards/treatments'
-import { TREATMENT_CARD_NAME, TREATMENT_CARD_NOTE, TREATMENT_CARD_SUBJECT } from '@/lib/giftshop/treatmentCard'
+import { isTreatmentCardName, TREATMENT_CARD_NOTE, TREATMENT_CARD_SUBJECT } from '@/lib/giftshop/treatmentCard'
 
 export const GOLD = '#FCCF08'
 export const CREAM = '#FDFAF5'
@@ -66,7 +66,7 @@ export function recipientGiftEmail(d: GiftEmailData): { subject: string; html: s
   const lang = en ? 'en' : 'es'
   // The plain card name is long for a subject line; the promotion's own title stays as it is.
   const itemName =
-    (treatments || d.hideAmount) && d.itemName === TREATMENT_CARD_NAME.es ? TREATMENT_CARD_SUBJECT[lang] : d.itemName
+    (treatments || d.hideAmount) && isTreatmentCardName(d.itemName) ? TREATMENT_CARD_SUBJECT[lang] : d.itemName
   const card = itemName.replace(/\s+/g, ' ').trim() + numbered
   const subject = en
     ? `${d.buyerName} sent you a Mimosa Spa gift: ${card} 🎁`

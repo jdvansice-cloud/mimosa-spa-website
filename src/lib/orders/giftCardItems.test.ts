@@ -240,7 +240,7 @@ describe('buildTreatmentCardLine', () => {
 
   it('prices a treatment card from the server list, tax included', () => {
     expect(build()).toMatchObject({ ok: true, line: {
-      catalogItemId: null, kind: 'treatments', nameEs: 'Gift Card de tratamientos', nameEn: 'Treatments gift card',
+      catalogItemId: null, kind: 'treatments', nameEs: 'Certificado de Regalo', nameEn: 'Gift Certificate',
       unitPriceCents: 23005, faceValueCents: 23005, discountPercent: null, taxRateCode: '01', taxCents: 1505,
       treatmentNames: ['Masaje Relajante', 'Masaje Relajante', 'Facial Hidratante'], promotionId: null, promotionName: null,
       recipientName: 'Ana', recipientEmail: 'ana@example.com', deliveryMethod: 'email', deliveryWhatsapp: false, designSlug: 'general' } })
