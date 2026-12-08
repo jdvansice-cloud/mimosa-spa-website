@@ -17,17 +17,15 @@ export interface PictureCard {
 /**
  * What the picture says for a card. The code is the Mindbody barcode when it is
  * registered, else our serial (as the card page does); "from" is the name typed
- * for De parte de when there is one; without one a gift card names the buyer
- * and a certificate names nobody (the owner, 8 December 2026: an empty optional
- * field does not appear on the certificate).
+ * for De parte de when there is one, and nobody otherwise (the owner,
+ * 8 December 2026: an empty optional field does not appear, on the certificate
+ * or on the gift card).
  */
 export function pictureSourceForCard(card: PictureCard, order: { from_name?: string | null } | null): PictureSource {
-  // A certificate has a De row only when a name was typed for it; the gift
-  // card's note always says who it is from.
-  const typed = order?.from_name?.trim() || ''
   return {
     recipientName: card.recipient_name ?? '',
-    senderName: typed || (pictureKind(card) === 'certificate' ? '' : card.buyer_name || ''),
+    // Only a name typed for De parte de: with none, neither picture says who it is from.
+    senderName: order?.from_name?.trim() || '',
     treatmentNames: card.gift_treatment_names,
     amountCents: card.amount_cents,
     printAmount: card.print_amount,
@@ -42,7 +40,7 @@ export function pictureSourceForCard(card: PictureCard, order: { from_name?: str
  * card. A read that fails throws: it must not look like "no card", nor show the
  * buyer where a sender name may exist. The one exception is the order's
  * from_name column, which a database that has not run its migration yet does
- * not have: then the buyer's name stands in.
+ * not have: then no sender is shown.
  */
 export async function loadGiftPictureCard(
   client: SupabaseClient,

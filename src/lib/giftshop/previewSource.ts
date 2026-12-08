@@ -3,12 +3,12 @@ import { expiryDate } from '@/lib/giftshop/validity'
 
 // What the shop's preview picture shows while the buyer is still typing: the
 // same PictureSource the finished gift page draws, with no code yet and a
-// placeholder in each name the buyer has left empty. Pure, so it is tested
+// placeholder for the recipient's name while it is empty. Pure, so it is tested
 // without a page.
 
 const PLACEHOLDERS = {
-  es: { recipient: 'Nombre de quien recibe', sender: 'Tu nombre' },
-  en: { recipient: "Recipient's name", sender: 'Your name' },
+  es: { recipient: 'Nombre de quien recibe' },
+  en: { recipient: "Recipient's name" },
 } as const
 
 export function previewSource(args: {
@@ -26,8 +26,8 @@ export function previewSource(args: {
   const ph = PLACEHOLDERS[args.locale]
   return {
     recipientName: args.recipientName.trim() || ph.recipient,
-    // A certificate has no De row until a name is typed; the gift card's note shows a placeholder.
-    senderName: args.fromName.trim() || (args.treatmentNames ? '' : ph.sender),
+    // No De row, on either picture, until a name is typed.
+    senderName: args.fromName.trim(),
     treatmentNames: args.treatmentNames,
     amountCents: args.amountCents,
     printAmount: args.printAmount ?? true,
