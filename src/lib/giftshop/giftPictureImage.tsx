@@ -97,6 +97,8 @@ export async function giftPictureResponse(
       ],
       headers: {
         'Cache-Control': 'private, max-age=300',
+        // The picture carries the card's code: the page is noindex, so is this.
+        'X-Robots-Tag': 'noindex',
         'Content-Disposition': `${disposition}; filename="mimosa-${name}.png"`,
       },
     }

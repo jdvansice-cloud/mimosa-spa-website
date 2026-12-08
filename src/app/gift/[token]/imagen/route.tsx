@@ -11,12 +11,12 @@ export async function GET(request: Request, { params }: { params: Promise<{ toke
   const { token } = await params
   try {
     const picture = await loadGiftPictureCard(giftshopAdminClient(), token)
-    if (!picture) return new Response('Not found', { status: 404, headers: { 'Cache-Control': 'no-store' } })
+    if (!picture) return new Response('Not found', { status: 404, headers: { 'Cache-Control': 'no-store', 'X-Robots-Tag': 'noindex' } })
     const download = new URL(request.url).searchParams.get('descargar') === '1'
     return await giftPictureResponse(picture.kind, picture.source, { download })
   } catch (e) {
     // The reason is logged, never the token. A failed read is not "no card".
     console.error('gift picture failed:', e instanceof Error ? e.message : String(e))
-    return new Response('Try again shortly', { status: 503, headers: { 'Cache-Control': 'no-store' } })
+    return new Response('Try again shortly', { status: 503, headers: { 'Cache-Control': 'no-store', 'X-Robots-Tag': 'noindex' } })
   }
 }
