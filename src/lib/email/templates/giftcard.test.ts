@@ -103,22 +103,28 @@ describe('gift card email when the same person gets several cards', () => {
 
 const treatmentGift = (over: Parameters<typeof gift>[0] = {}) =>
   gift({
-    itemName: 'Gift Card de tratamientos',
+    itemName: 'Certificado de Regalo',
     amountLabel: '$230.05',
     treatments: ['Masaje Relajante', 'Masaje Relajante', 'Facial Hidratante'],
     ...over,
   })
 
-describe('gift email for a treatment gift card', () => {
+describe('gift email for a treatment gift certificate', () => {
   it('shows the treatments and the note, and no dollar figure', () => {
     const { subject, html } = treatmentGift()
     expect(subject).toBe('Juan David Vansice te envió un regalo de Mimosa Spa: Tratamientos de spa 🎁')
     expect(html).toContain('2× Masaje Relajante · Facial Hidratante')
     expect(html).toContain(
-      'Esta gift card equivale al valor de estos tratamientos el día de la compra. Si un precio cambia o la promoción termina, la diferencia se paga en el spa.'
+      'Este certificado equivale al valor de estos tratamientos el día de la compra. Si un precio cambia o la promoción termina, la diferencia se paga en el spa.'
     )
     expect(subject + html).not.toMatch(/\$\s?\d/)
     expect(html).not.toContain('230')
+  })
+  it('uses the generic subject for the new name and for the name stored before the rename, in both languages', () => {
+    for (const itemName of ['Certificado de Regalo', 'Gift Certificate', 'Gift Card de tratamientos', 'Treatments gift card']) {
+      expect(treatmentGift({ itemName }).subject).toContain(': Tratamientos de spa 🎁')
+      expect(treatmentGift({ itemName, locale: 'en' }).subject).toContain(': Spa treatments 🎁')
+    }
   })
   it('names a promotion card after its promotion, in the subject too', () => {
     expect(treatmentGift({ itemName: 'Promo Navidad', treatments: ['Masaje Relajante', 'Masaje Relajante'] }).subject).toBe(
@@ -128,7 +134,7 @@ describe('gift email for a treatment gift card', () => {
   it('writes the subject and the note in English for an English order', () => {
     const { subject, html } = treatmentGift({ locale: 'en' })
     expect(subject).toBe('Juan David Vansice sent you a Mimosa Spa gift: Spa treatments 🎁')
-    expect(html).toContain('This gift card is worth the value of these treatments on the day it was bought.')
+    expect(html).toContain('This certificate is worth the value of these treatments on the day it was bought.')
   })
   it('still numbers treatment cards when several reach one person', () => {
     expect(treatmentGift({ position: { index: 1, total: 2 } }).subject).toContain('Tratamientos de spa (1 de 2) 🎁')
