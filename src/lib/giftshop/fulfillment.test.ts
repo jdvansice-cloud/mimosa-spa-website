@@ -1209,3 +1209,54 @@ describe('the emails of a standalone order picked up at a spa', () => {
     expect(world.failedReads).toHaveLength(20)
   })
 })
+
+// "De parte de": the recipient reads the name typed for it; the buyer's receipt,
+// the staff notice and the card's own buyer_name keep the buyer.
+describe('an order with a "De parte de" name', () => {
+  const html = (to: string) => world.emails.find((e) => e.to === to)!
+  const subject = (to: string) => html(to).subject
+
+  it('puts that name in the recipient\'s gift email, and the buyer in the receipt and the staff notice', async () => {
+    seed(finishedOrder({ email_sent_at: null, receipt_sent_at: null, from_name: 'Carmen y Carla' }), [issuedCard()])
+
+    await deliverOrder('gc1')
+
+    expect(subject('luis@example.com')).toContain('Carmen y Carla')
+    expect(subject('luis@example.com')).not.toContain('Ana Pérez')
+    expect(html('luis@example.com').html).toContain('Carmen y Carla')
+    expect(html('luis@example.com').html).not.toContain('Ana Pérez')
+    // The staff notice names the buyer by address.
+    expect(html('ana@example.com').html).toContain('Ana Pérez')
+    expect(html('ventas@mimosa.example').html).toContain('ana@example.com')
+    for (const to of ['ana@example.com', 'ventas@mimosa.example']) {
+      expect(html(to).html).not.toContain('Carmen y Carla')
+    }
+  })
+
+  it('puts that name in the WhatsApp text', async () => {
+    seed(finishedOrder({ delivery_email: false, recipient_email: null, delivery_whatsapp: true, recipient_phone: '50766123456', from_name: 'Carmen y Carla' }), [issuedCard()])
+    world.tables.gc_shop_settings[0].whatsapp_delivery_enabled = true
+    world.watiConfigured = true
+
+    await deliverOrder('gc1')
+
+    expect(world.whatsapps[0].parameters).toContainEqual({ name: 'remitente', value: 'Carmen y Carla' })
+  })
+
+  it('keeps the buyer on the card it issues', async () => {
+    seed(shopOrder({ from_name: 'Carmen y Carla' }))
+
+    await fulfillOrder('gc1')
+
+    expect(world.tables.gift_cards[0]).toMatchObject({ buyer_name: 'Ana Pérez' })
+    expect(subject('luis@example.com')).toContain('Carmen y Carla')
+  })
+
+  it.each([[null], ['   '], [undefined]])('is as before when the name is %j: the buyer is named', async (from) => {
+    seed(finishedOrder({ email_sent_at: null, receipt_sent_at: null, from_name: from }), [issuedCard()])
+
+    await deliverOrder('gc1')
+
+    expect(subject('luis@example.com')).toContain('Ana Pérez')
+  })
+})

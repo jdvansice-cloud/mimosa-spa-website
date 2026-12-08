@@ -28,6 +28,7 @@ import {
 } from '@/lib/giftshop/whatsappMessage'
 import { alertSpaOfWhatsappFailure, notifyWhatsappFailure } from '@/lib/giftshop/whatsappDelivery'
 import { SITE_URL } from '@/lib/nav'
+import { shownSender } from '@/lib/giftshop/senderName'
 
 // Idempotent fulfillment pipeline for a PAID gc_orders row. Each step
 // checkpoints on columns so a crash mid-way is completed by the cron with no
@@ -838,6 +839,11 @@ export async function deliverOrder(
   const amountLabel = usdWhole(cardValueCents)
   const itemName = order.item_name || 'Gift Card'
   const buyerName = order.buyer_name || 'Mimosa'
+  // What the recipient reads as "from": the "De parte de" name when one was
+  // typed, else the buyer exactly as before. The buyer's receipt and the staff
+  // notice keep `buyerName`. (The order is read with select('*'), so an order
+  // from a database without the column just has no from_name.)
+  const senderName = order.from_name?.trim() ? shownSender(order) : buyerName
 
   const bagChild = isBagChildOrderNumber(order.order_number)
   const plan = deliveryPlan(order, { ...opts, orderLevelReceipt: bagChild })
@@ -881,7 +887,7 @@ export async function deliverOrder(
       const mail = recipientGiftEmail({
         locale: order.locale || 'es',
         recipientName: order.recipient_name,
-        buyerName,
+        buyerName: senderName,
         amountLabel,
         itemName,
         message: order.gift_message,
@@ -984,7 +990,7 @@ export async function deliverOrder(
 
     const parameters = giftWhatsappParameters({
       recipientName: order.recipient_name,
-      buyerName: order.buyer_name,
+      buyerName: order.from_name?.trim() ? shownSender(order) : order.buyer_name,
       viewToken: card.view_token,
     })
     // Taken by WATI is "sent", not "arrived": a number that is not on WhatsApp
