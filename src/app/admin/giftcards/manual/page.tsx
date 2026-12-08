@@ -328,6 +328,19 @@ export default function GiftCardManualPage() {
                 en el spa. No aparece mientras un regalo programado todavía no haya salido.
               </li>
             </Steps>
+            <p>
+              <strong>Certificado de Regalo.</strong> Desde el 8 de diciembre de 2026, un regalo de tratamientos comprado Online (los
+              tratamientos que eligió el cliente o una promoción regalada) se llama <strong>Certificado de Regalo</strong>; la tarjeta de
+              monto fijo sigue siendo la gift card. El cliente recibe una imagen con sus datos, en el correo y en su página, y puede
+              guardarla o reenviarla. El certificado no muestra monto, y las líneas «De» y «Mensaje» aparecen solo si el comprador las escribió.
+            </p>
+            <Shot src="/manual/giftcards/10-certificado-de-regalo.png" alt="Ejemplo de un Certificado de Regalo" caption="Un Certificado de Regalo, con nombres inventados: Para, De, Tratamientos, Mensaje, Código y Válido hasta." />
+            <p>
+              Se canjea igual que una gift card: forma de pago <strong>Gift Card</strong> en Mindbody, con su código MO. La imagen guardada trae
+              el código, pero no el código de barras: se escribe a mano. Tampoco avisa si el certificado fue anulado o ya se canjeó: cuenta lo
+              que muestra Mindbody al cobrar. Vale lo que costaban sus tratamientos el día de la compra; si un precio subió o la promoción
+              terminó, la diferencia se paga en el spa.
+            </p>
           </Section>
 
           <Section id="por-entregar" icon={Gift} title="Por entregar">
