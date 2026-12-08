@@ -5,6 +5,7 @@ import { createClient as createServiceClient } from '@supabase/supabase-js'
 import { routing } from './i18n/routing'
 import { updateSession } from './lib/supabase/middleware'
 import { branchDeskMayOpen } from './lib/admin/locationAdminPages'
+import { strayAddressNote } from './lib/strayAddress'
 
 // next-intl's locale routing (still exported as createMiddleware; runs inside proxy)
 const intlMiddleware = createIntlMiddleware(routing)
@@ -135,6 +136,11 @@ export async function proxy(request: NextRequest) {
 
     return response
   }
+
+  // Something asks for /es/null about twice a day and no page of the site
+  // holds that address: say who (lib/strayAddress.ts). The answer is unchanged.
+  const stray = strayAddressNote(request)
+  if (stray) console.log(stray)
 
   // First, refresh Supabase session (this is critical for keeping users logged in)
   const supabaseResponse = await updateSession(request)
