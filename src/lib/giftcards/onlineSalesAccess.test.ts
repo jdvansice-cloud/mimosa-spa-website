@@ -24,15 +24,16 @@ describe('onlineSalesAccess', () => {
     expect(await onlineSalesAccess(fakeSupabase(tables()), 'cfg-sf')).toBe('branch')
   })
 
-  it('is none for staff of the other branch', async () => {
-    expect(await onlineSalesAccess(fakeSupabase(tables()), 'cfg-cde')).toBe('none')
+  // Customers call either spa about what they bought on the site.
+  it('is view for staff of the other branch: it looks the sales up and changes nothing', async () => {
+    expect(await onlineSalesAccess(fakeSupabase(tables()), 'cfg-cde')).toBe('view')
   })
 
   it('follows the shop setting when the sales move to the other branch', async () => {
     const db = fakeSupabase(tables(1))
 
     expect(await onlineSalesAccess(db, 'cfg-cde')).toBe('branch')
-    expect(await onlineSalesAccess(db, 'cfg-sf')).toBe('none')
+    expect(await onlineSalesAccess(db, 'cfg-sf')).toBe('view')
   })
 
   it('is none for a lock that points at no branch, and when the shop names none', async () => {
@@ -84,6 +85,21 @@ describe('mayDoOnlineSalesAction', () => {
     expect(mayDoOnlineSalesAction('none', 'order', 'retry')).toBe(false)
     expect(mayDoOnlineSalesAction('none', 'card', 'resend')).toBe(false)
   })
+
+  // The other branch's desk looks the sales up for a customer. Not even what
+  // the shop branch's desk may do.
+  it('refuses the desk that only looks every action of both screens', () => {
+    const order = [
+      'retry', 'capture', 'void', 'refund', 'pos_refund_done', 'hold_released', 'charge_confirmed',
+      'card_value_checked', 'close_uncharged', 'no_charge_confirmed', 'something_new',
+    ]
+    for (const action of order) {
+      expect(mayDoOnlineSalesAction('view', 'order', action), action).toBe(false)
+    }
+    for (const action of ['resend', 'retry_mindbody', 'mark_paid', 'something_new']) {
+      expect(mayDoOnlineSalesAction('view', 'card', action), action).toBe(false)
+    }
+  })
 })
 
 // The desk works on the sales of its own branch: the scope names it, so the
@@ -94,8 +110,14 @@ describe('onlineSalesScope', () => {
     expect(await onlineSalesScope(fakeSupabase(tables(1)), 'cfg-cde')).toEqual({ access: 'branch', locationId: 1 })
   })
 
+  // The desk that only looks is not kept to a branch: it sees every sale.
   it('names no branch for a full admin, nor for the other desk', async () => {
     expect(await onlineSalesScope(fakeSupabase(tables()), null)).toEqual({ access: 'full' })
-    expect(await onlineSalesScope(fakeSupabase(tables()), 'cfg-cde')).toEqual({ access: 'none' })
+    expect(await onlineSalesScope(fakeSupabase(tables()), 'cfg-cde')).toEqual({ access: 'view' })
+  })
+
+  it('gives nothing to a lock that points at no branch, nor to any desk while the shop names no branch', async () => {
+    expect(await onlineSalesScope(fakeSupabase(tables()), 'cfg-gone')).toEqual({ access: 'none' })
+    expect(await onlineSalesScope(fakeSupabase(tables(null)), 'cfg-cde')).toEqual({ access: 'none' })
   })
 })

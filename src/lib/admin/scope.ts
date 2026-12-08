@@ -8,8 +8,9 @@ export interface AdminScope {
   isMobileManager: boolean
   /**
    * A branch desk that also gets the online sales screens in its menu: the
-   * desk of the branch those sales are recorded at. Never set for a full
-   * admin, whose menu has them already.
+   * desk of the branch those sales are recorded at, and the desk of the other
+   * branch, which only looks at them. Never set for a full admin, whose menu
+   * has them already.
    */
   onlineSales: boolean
 }
@@ -28,7 +29,8 @@ const NO_SCOPE: AdminScope = {
  */
 async function deskHasOnlineSales(locationConfigId: string): Promise<boolean> {
   try {
-    return (await onlineSalesAccess(giftshopAdminClient(), locationConfigId)) === 'branch'
+    const access = await onlineSalesAccess(giftshopAdminClient(), locationConfigId)
+    return access === 'branch' || access === 'view'
   } catch (e) {
     console.error('admin menu: online sales left out,', e instanceof Error ? e.message : e)
     return false

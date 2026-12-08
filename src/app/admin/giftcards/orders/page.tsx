@@ -7,6 +7,7 @@ import { AdminPage } from '@/components/admin/AdminPage'
 import { AdminTable, CardField, StatusPill, type AdminColumn } from '@/components/admin/AdminTable'
 import { mayDoOnlineSalesAction, type OnlineSalesAccess } from '@/lib/giftcards/onlineSalesAccess'
 import { resendQuestion, whatsappState } from '@/lib/giftshop/whatsappState'
+import { cardSupportLines } from '@/lib/giftshop/supportLines'
 
 interface OrderRow {
   id: string
@@ -16,7 +17,10 @@ interface OrderRow {
   total_cents: number
   buyer_name: string | null
   buyer_email: string
+  buyer_phone: string | null
   recipient_name: string
+  recipient_email: string | null
+  recipient_phone: string | null
   mindbody_status: string
   tilopay_method: string | null
   mindbody_tender: string | null
@@ -30,6 +34,7 @@ interface OrderRow {
   scheduled_send_at: string | null
   gift_card_id: string | null
   created_at: string
+  paid_at: string | null
   fulfillment_error: string | null
   mindbody_error: string | null
 }
@@ -59,10 +64,14 @@ export default function AdminGcOrdersPage() {
   // The list could not be loaded. Shown in place of the list: a list nobody
   // answered for is not "no orders yet".
   const [listError, setListError] = useState<string | null>(null)
-  // What this admin may do here: everything, or what the desk of the branch
-  // these sales are recorded at may (lib/giftcards/onlineSalesAccess.ts). The
-  // API refuses the rest either way; this only keeps those buttons off screen.
+  // What this admin may do here: everything, what the desk of the branch
+  // these sales are recorded at may, or nothing but look ('view', the desk of
+  // the other branch: lib/giftcards/onlineSalesAccess.ts). The API refuses the
+  // rest either way; this only keeps those buttons off screen.
   const [access, setAccess] = useState<OnlineSalesAccess>('full')
+  const viewOnly = access === 'view'
+  // The card whose detail the desk that only looks has open.
+  const [expanded, setExpanded] = useState<string | null>(null)
   const [q, setQ] = useState('')
 
   const load = useCallback(async () => {
@@ -177,7 +186,7 @@ export default function AdminGcOrdersPage() {
             Marcar pagada
           </button>
         )}
-        {o.gift_card_id && (
+        {o.gift_card_id && !viewOnly && (
           <Link href={`/admin/giftcards/issued/${o.gift_card_id}/print`}
             className="inline-flex items-center min-h-[44px] rounded-lg border border-beige-400 px-3 text-warm-gray-500 hover:text-dark hover:bg-beige/50">
             Imprimir
@@ -187,8 +196,34 @@ export default function AdminGcOrdersPage() {
     )
   )
 
+  // For the desk that only looks: the number opens, under the row, what it
+  // needs to answer a customer (when the card was bought and paid, both
+  // contacts, where the gift went). For everyone else it is the plain number.
+  const orderNumber = (o: OrderRow, plain: React.ReactNode, className: string) =>
+    viewOnly ? (
+      <button onClick={() => setExpanded(expanded === o.id ? null : o.id)} aria-expanded={expanded === o.id}
+        className={`${className} text-left text-gold-700 hover:underline`}>
+        {o.order_number}
+      </button>
+    ) : plain
+  const details = (o: OrderRow) => (
+    <dl className="space-y-1 text-xs text-warm-gray-500">
+      {cardSupportLines(o).map(line => (
+        <div key={line.label} className="flex gap-3">
+          <dt className="w-16 shrink-0 font-medium text-dark">{line.label}</dt>
+          <dd className={`min-w-0 break-words ${line.alert ? 'text-red-600' : ''}`}>{line.text || '—'}</dd>
+        </div>
+      ))}
+    </dl>
+  )
+
   const columns: Array<AdminColumn<OrderRow>> = [
-    { key: 'order', header: 'Pedido', cellClassName: 'font-mono text-xs', render: o => o.order_number },
+    {
+      key: 'order',
+      header: 'Pedido',
+      cellClassName: 'font-mono text-xs',
+      render: o => orderNumber(o, o.order_number, 'font-mono text-xs whitespace-nowrap'),
+    },
     { key: 'item', header: 'Artículo', render: o => o.item_name },
     { key: 'total', header: 'Total', cellClassName: 'font-semibold tabular-nums', render: o => money(o.total_cents) },
     {
@@ -222,7 +257,8 @@ export default function AdminGcOrdersPage() {
       },
     },
     { key: 'delivery', header: 'Entrega', cellClassName: 'text-xs text-warm-gray-500', render: delivery },
-    { key: 'actions', header: '', srHeader: 'Acciones', render: actions },
+    // No action for the desk that only looks, so no column for them.
+    ...(viewOnly ? [] : [{ key: 'actions', header: '', srHeader: 'Acciones', render: actions }]),
   ]
 
   const mobileCard = (o: OrderRow) => {
@@ -230,7 +266,11 @@ export default function AdminGcOrdersPage() {
     return (
       <>
         <div className="flex items-start justify-between gap-3">
-          <span className="font-mono text-sm font-semibold text-dark break-all">{o.order_number}</span>
+          {orderNumber(
+            o,
+            <span className="font-mono text-sm font-semibold text-dark break-all">{o.order_number}</span>,
+            'font-mono text-sm font-semibold break-all'
+          )}
           <StatusPill tone={st.tone}>{st.label}</StatusPill>
         </div>
         <p className="mt-1 text-2xl font-display font-semibold text-dark tabular-nums">{money(o.total_cents)}</p>
@@ -243,7 +283,7 @@ export default function AdminGcOrdersPage() {
           <CardField label="Mindbody">{MB_LABEL[o.mindbody_status] || '—'}</CardField>
         </dl>
         {o.mindbody_error && <p className="mt-2 text-[11px] text-red-600">{o.mindbody_error}</p>}
-        <div className="mt-3">{actions(o)}</div>
+        {!viewOnly && <div className="mt-3">{actions(o)}</div>}
       </>
     )
   }
@@ -269,6 +309,13 @@ export default function AdminGcOrdersPage() {
             Un pago pendiente o fallido lo revisa administración.
           </p>
         )}
+        {viewOnly && (
+          <p className="rounded-lg bg-beige/60 px-4 py-3 text-sm text-warm-gray-500">
+            Pantalla de solo consulta, para responder a un cliente sobre una gift card comprada en línea. Desde esta
+            pantalla no se hace ningún cambio ni reenvío: lo hace la gerencia. Un clic en el número del pedido muestra
+            cuándo se compró, los datos de contacto y la entrega.
+          </p>
+        )}
         {q && (
           <div className="flex flex-wrap items-center gap-3 text-sm text-warm-gray-500">
             <span className="rounded-full bg-beige/60 px-3 py-1 font-mono text-xs text-dark">Filtrando: {q}</span>
@@ -286,6 +333,8 @@ export default function AdminGcOrdersPage() {
           loading={isLoading}
           error={listError}
           empty="Aún no hay pedidos. Cuando la tienda esté activa aparecerán aquí."
+          expandedKey={viewOnly ? expanded : null}
+          renderExpanded={details}
         />
       </div>
     </AdminPage>

@@ -9,18 +9,25 @@ import type { SupabaseClient } from '@supabase/supabase-js'
  *            sales at (San Francisco, while the shop's setting says so). Those
  *            sales are in that branch's Mindbody figures, so its desk sees
  *            them and does what needs no payment portal and moves no money.
- *  - none:   gift card staff of any other branch.
+ *  - view:   gift card staff locked to another branch (Costa del Este, while
+ *            the shop records at San Francisco). Customers call either spa
+ *            about what they bought on the site, so its desk looks every
+ *            online sale up, and does nothing to any of them.
+ *  - none:   gift card staff whose branch is not known, and every desk while
+ *            the shop's setting names no branch.
  */
-export type OnlineSalesAccess = 'full' | 'branch' | 'none'
+export type OnlineSalesAccess = 'full' | 'branch' | 'view' | 'none'
 
 /**
  * The access, and for a branch desk the Mindbody branch it works for: it sees
  * and works on the sales recorded there, not the other branch's (an order with
- * a treatment is recorded at the branch that gives it).
+ * a treatment is recorded at the branch that gives it). The desk that only
+ * looks is kept to no branch: it sees every sale, as a full admin does.
  */
 export type OnlineSalesScope =
   | { access: 'full' }
   | { access: 'branch'; locationId: number }
+  | { access: 'view' }
   | { access: 'none' }
 
 /**
@@ -45,9 +52,8 @@ export async function onlineSalesScope(
   if (error) throw new Error(`access to the online sales could not be checked: ${error.message}`)
   const own = branch.data?.mindbody_location_id
   const shopBranch = shop.data?.default_mindbody_location_id
-  return own != null && shopBranch != null && own === shopBranch
-    ? { access: 'branch', locationId: Number(own) }
-    : { access: 'none' }
+  if (own == null || shopBranch == null) return { access: 'none' }
+  return own === shopBranch ? { access: 'branch', locationId: Number(own) } : { access: 'view' }
 }
 
 /** Only the access (see onlineSalesScope, whose errors it shares). */
@@ -71,7 +77,10 @@ const BRANCH_ACTIONS: Record<'order' | 'card', readonly string[]> = {
   card: ['resend', 'retry_mindbody'],
 }
 
-/** `screen`: 'order' for an order paid on the site, 'card' for a gift card sold there. */
+/**
+ * `screen`: 'order' for an order paid on the site, 'card' for a gift card sold there.
+ * The desk that only looks ('view') may do none of them.
+ */
 export function mayDoOnlineSalesAction(access: OnlineSalesAccess, screen: 'order' | 'card', action: string): boolean {
   if (access === 'full') return true
   return access === 'branch' && BRANCH_ACTIONS[screen].includes(action)

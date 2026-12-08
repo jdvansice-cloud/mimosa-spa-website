@@ -94,8 +94,14 @@ describe('branchDeskMayOpen', () => {
     }
   )
 
-  it.each(['/admin/pedidos', '/admin/giftcards/orders'])('keeps %s closed for the desk of the other branch', async (page) => {
-    expect(await branchDeskMayOpen(page, 'cfg-cde', db().client)).toBe(false)
+  // That desk looks the online sales up for a customer; the APIs behind the
+  // pages refuse it every action.
+  it.each(['/admin/pedidos', '/admin/giftcards/orders'])('opens %s for the desk of the other branch too', async (page) => {
+    expect(await branchDeskMayOpen(page, 'cfg-cde', db().client)).toBe(true)
+  })
+
+  it.each(['/admin/pedidos', '/admin/giftcards/orders'])('keeps %s closed for a desk whose branch is not known', async (page) => {
+    expect(await branchDeskMayOpen(page, 'cfg-gone', db().client)).toBe(false)
   })
 
   it('keeps the online sales pages closed when the access could not be checked', async () => {
