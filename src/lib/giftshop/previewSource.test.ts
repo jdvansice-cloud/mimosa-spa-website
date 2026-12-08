@@ -25,6 +25,9 @@ describe('previewSource', () => {
     expect(previewSource(base).validUntil).toBe('2027-12-08T15:00:00.000Z')
     expect(previewSource({ ...base, validityMonths: 6 }).validUntil).toBe('2027-06-08T15:00:00.000Z')
   })
+  it('keeps the year when the catalogue gives no months (null, as the server reads it)', () => {
+    expect(previewSource({ ...base, validityMonths: null }).validUntil).toBe('2027-12-08T15:00:00.000Z')
+  })
   it('passes treatments, amount and the print flag through', () => {
     const s = previewSource({ ...base, treatmentNames: ['Masaje'], printAmount: false })
     expect(s.treatmentNames).toEqual(['Masaje'])

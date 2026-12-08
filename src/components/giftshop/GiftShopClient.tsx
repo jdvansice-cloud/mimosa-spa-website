@@ -35,6 +35,8 @@ interface CatalogItem {
   badge_es: string | null
   badge_en: string | null
   default_design_slug?: string | null
+  /** Months the card stays valid; null = the default year. */
+  validity_months?: number | null
 }
 
 interface CatalogResponse {
@@ -530,11 +532,12 @@ export function GiftShopClient({ locale }: { locale: string }) {
                 recipientName: form.recipientName,
                 fromName: catalog?.senderNameEnabled ? form.fromName : '',
                 message: form.message,
-                // An experience names its one treatment, as the server does when it issues the card.
-                treatmentNames: custom ? custom.price.names : item?.kind === 'experience' ? [name(item)] : null,
+                // An experience names its one treatment, as the server does when it issues the card (the stored name is Spanish).
+                treatmentNames: custom ? custom.price.names : item?.kind === 'experience' ? [item.name_es] : null,
                 amountCents: custom ? custom.price.totalCents : (item?.amount_cents ?? 0),
                 printAmount: !custom,
-                validityMonths: undefined,
+                // A built card has no catalogue item, so the server gives it the default year.
+                validityMonths: custom ? null : item?.validity_months ?? null,
                 now,
                 locale: en ? 'en' : 'es',
               })}

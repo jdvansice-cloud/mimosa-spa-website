@@ -53,6 +53,8 @@ export async function GET(request: NextRequest) {
           badge_es: i.badge_es,
           badge_en: i.badge_en,
           default_design_slug: i.default_design_slug,
+          // The shop's preview shows the expiry the card will get.
+          validity_months: (i as { validity_months?: number | null }).validity_months ?? null,
         }
       }),
   })
