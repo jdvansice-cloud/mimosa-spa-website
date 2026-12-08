@@ -119,6 +119,10 @@ describe('POST /api/giftcards/checkout and the sender name ("De parte de")', () 
     expect(res.status).toBe(200)
     expect(state.tables.gc_orders[0]).toMatchObject({ from_name: 'Ana y Luis', total_cents: 5000 })
   })
+  it('cuts a 300-character message on whole characters (an emoji is never split)', async () => {
+    await buy({ ...email, message: 'a'.repeat(299) + '😀😀' })
+    expect(state.tables.gc_orders[0].gift_message).toBe('a'.repeat(299) + '😀')
+  })
   it('cuts a name of 200 characters to 80', async () => {
     await buy({ ...email, fromName: 'x'.repeat(200) })
     expect(state.tables.gc_orders[0].from_name).toBe('x'.repeat(80))

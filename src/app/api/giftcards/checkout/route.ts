@@ -6,7 +6,7 @@ import { checkRateLimit, getClientIdentifier, RATE_LIMIT_AUTH } from '@/lib/book
 import { SITE_URL } from '@/lib/nav'
 import { resolveDelivery } from '@/lib/giftshop/delivery'
 import { pickupBranches } from '@/lib/giftshop/pickupBranches'
-import { cleanSenderName, senderNameAvailable } from '@/lib/giftshop/senderName'
+import { cleanSenderName, cutCodePoints, senderNameAvailable } from '@/lib/giftshop/senderName'
 
 function orderNumber(): string {
   const d = new Date()
@@ -120,7 +120,7 @@ export async function POST(request: NextRequest) {
       recipient_name: recipientName,
       recipient_email: delivery.recipientEmail,
       recipient_phone: delivery.recipientPhone,
-      gift_message: body.message ? String(body.message).slice(0, 300) : null,
+      gift_message: body.message ? cutCodePoints(String(body.message), 300) : null,
       delivery_email: delivery.deliveryEmail,
       delivery_whatsapp: delivery.deliveryWhatsapp,
       // Only a pick-up card names its spa: the column comes from a hand-run migration.
