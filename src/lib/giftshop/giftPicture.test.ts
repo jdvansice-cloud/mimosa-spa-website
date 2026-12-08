@@ -19,8 +19,8 @@ describe('pictureKind', () => {
   it('is a certificate for treatments without a printed amount', () => {
     expect(pictureKind({ gift_treatment_names: ['Masaje'], print_amount: false })).toBe('certificate')
   })
-  it('is a gift card for an experience that prints its amount', () => {
-    expect(pictureKind({ gift_treatment_names: ['Masaje'], print_amount: true })).toBe('giftcard')
+  it('is a certificate for an experience too (treatments and a printed amount)', () => {
+    expect(pictureKind({ gift_treatment_names: ['Masaje'], print_amount: true })).toBe('certificate')
   })
   it('is a gift card for a monetary card', () => {
     expect(pictureKind({ gift_treatment_names: null, print_amount: null })).toBe('giftcard')
@@ -124,23 +124,39 @@ describe('fitText', () => {
     expect(r.lines[0].endsWith('…')).toBe(true)
   })
 
+  it('returns text whole when it only fits at minSize', () => {
+    const text = `${'a'.repeat(64)} ${'b'.repeat(63)}`
+    const r = fitText(text, { w: 0.5, maxSize: 0.05, minSize: 0.03, maxLines: 2 }, 1.78)
+    expect(r.size).toBeCloseTo(0.03, 9)
+    expect(r.lines).toEqual(['a'.repeat(64), 'b'.repeat(63)])
+    expect(r.lines.join('')).not.toContain('…')
+  })
+
+  it('does not split a surrogate pair when it cuts', () => {
+    const text = `${'a'.repeat(62)}😀${'b'.repeat(200)}`
+    const r = fitText(text, { w: 0.5, maxSize: 0.05, minSize: 0.03, maxLines: 1 }, 1.78)
+    expect(r.lines[0].endsWith('…')).toBe(true)
+    expect(r.lines[0]).toContain('😀')
+    expect(r.lines[0]).not.toMatch(/[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/)
+  })
+
   it('returns no lines for empty text', () => {
     expect(fitText('   ', box, 1.78).lines).toEqual([])
   })
 })
 
 describe('pictureNote', () => {
-  it('labels the note lines and drops a missing message or date', () => {
+  it('gives the values only and drops a missing message or date', () => {
     const n = pictureNote({ ...base, message: null, validUntil: null, code: null })
-    expect(n.para).toBe('Para: Ana Pérez')
-    expect(n.de).toBe('De: Juan')
+    expect(n.para).toBe('Ana Pérez')
+    expect(n.de).toBe('Juan')
     expect(n.mensaje).toBeNull()
-    expect(n.codigo).toBe('Código: Se asigna al pagar')
+    expect(n.codigo).toBe('Se asigna al pagar')
     expect(n.valido).toBeNull()
   })
   it('includes the message and validity when present', () => {
     const n = pictureNote(base)
     expect(n.mensaje).toBe('Feliz cumpleaños')
-    expect(n.valido).toBe('Válido hasta: Diciembre de 2027')
+    expect(n.valido).toBe('Diciembre de 2027')
   })
 })
