@@ -27,6 +27,12 @@ describe('pictureSourceForCard', () => {
     expect(pictureSourceForCard(card(), { from_name: '  ' }).senderName).toBe('Beto')
     expect(pictureSourceForCard(card(), null).senderName).toBe('Beto')
   })
+  it('a certificate names only a typed sender: with none, nobody', () => {
+    const cert = card({ gift_treatment_names: ['Masaje'], print_amount: false })
+    expect(pictureSourceForCard(cert, { from_name: 'Carmen y Carla' }).senderName).toBe('Carmen y Carla')
+    expect(pictureSourceForCard(cert, { from_name: null }).senderName).toBe('')
+    expect(pictureSourceForCard(cert, null).senderName).toBe('')
+  })
 })
 
 // A minimal stand-in for the two reads the loader makes.
