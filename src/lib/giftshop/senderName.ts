@@ -1,5 +1,5 @@
 import type { SupabaseClient } from '@supabase/supabase-js'
-import { isMissingColumn } from '@/lib/giftshop/pickupRows'
+import { isMissingColumn } from '@/lib/giftshop/missingColumn'
 
 /** The longest "De parte de" name a card keeps; the database refuses a longer one. */
 export const SENDER_NAME_MAX = 80

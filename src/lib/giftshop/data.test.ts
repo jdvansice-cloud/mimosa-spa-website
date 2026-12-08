@@ -142,12 +142,6 @@ describe('getShopSettings pick-up', () => {
   })
 })
 
-describe('getShopSettings sender name', () => {
-  it('offers the sender name when the column can be read', async () => {
-    expect((await getShopSettings()).senderNameEnabled).toBe(true)
-  })
-})
-
 describe('getShopSettings', () => {
   it.each([
     ...failedReads,
@@ -170,8 +164,6 @@ describe('getShopSettings', () => {
       treatments_mindbody_giftcard_id: null,
       // And no spa offers pick-up.
       pickupBranches: [],
-      // And no sender name is asked for.
-      senderNameEnabled: false,
     })
 
     recover()
@@ -199,8 +191,7 @@ describe('getShopSettings', () => {
 
     expect(second).toEqual(first)
     expect(second.notify_email).toBe('recepcion@example.com')
-    // The settings row, and the check that the sender-name column exists.
-    expect(db.reads).toEqual(['gc_shop_settings', 'gc_orders'])
+    expect(db.reads).toEqual(['gc_shop_settings'])
     expect(logged).not.toHaveBeenCalled()
   })
 })
@@ -231,8 +222,7 @@ describe('requireShopSettings', () => {
     const strict = await requireShopSettings()
 
     expect(strict).toEqual(lenient)
-    // The settings row, and the check that the sender-name column exists.
-    expect(db.reads).toEqual(['gc_shop_settings', 'gc_orders'])
+    expect(db.reads).toEqual(['gc_shop_settings'])
   })
 })
 

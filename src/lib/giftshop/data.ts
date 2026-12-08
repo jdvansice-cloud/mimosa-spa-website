@@ -1,7 +1,6 @@
 import { createClient } from '@supabase/supabase-js'
 import { unstable_cache } from 'next/cache'
 import { pickupBranchesFor } from './pickupBranches'
-import { senderNameAvailable } from './senderName'
 
 const supabaseUrl = process.env.NEXT_PUBLIC_SUPABASE_URL!
 const supabaseServiceKey = process.env.SUPABASE_SERVICE_ROLE_KEY!
@@ -26,8 +25,6 @@ export interface GcShopSettings {
   treatments_mindbody_giftcard_id?: number | null
   /** Spas where a physical card can be picked up; empty = pick-up is off (or its migration is not applied yet). */
   pickupBranches: { id: string; name: string }[]
-  /** The shop can ask "De parte de"; false until its migration is run (or when that cannot be checked). */
-  senderNameEnabled: boolean
 }
 
 export interface GcCatalogItem {
@@ -64,7 +61,6 @@ const DEFAULT_SHOP_SETTINGS: GcShopSettings = {
   notify_email: null,
   treatments_mindbody_giftcard_id: null,
   pickupBranches: [],
-  senderNameEnabled: false,
 }
 
 // The two cached readers below THROW when the database did not answer. Next's
@@ -89,13 +85,7 @@ const readShopSettings = unstable_cache(
     if (!data) throw new Error('gc_shop_settings answered without row 1')
     // Never throws: pick-up is simply off when it cannot be read (see pickupBranchesFor).
     const client = giftshopAdminClient()
-    // Likewise never throws: the sender name is simply off when its column cannot be confirmed.
-    return {
-      ...DEFAULT_SHOP_SETTINGS,
-      ...data,
-      pickupBranches: await pickupBranchesFor(client, data),
-      senderNameEnabled: await senderNameAvailable(client),
-    }
+    return { ...DEFAULT_SHOP_SETTINGS, ...data, pickupBranches: await pickupBranchesFor(client, data) }
   },
   ['gc-shop-settings'],
   { tags: [GIFTSHOP_TAG], revalidate: 600 }
