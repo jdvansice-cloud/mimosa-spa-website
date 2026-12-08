@@ -402,7 +402,7 @@ export function GiftShopClient({ locale }: { locale: string }) {
                     setItem(i)
                     setStep('details')
                   }}
-                  className="flex flex-col overflow-hidden rounded-xl bg-white text-left shadow-card transition-all hover:ring-2 hover:ring-gold focus:outline-none focus-visible:ring-2 focus-visible:ring-gold"
+                  className="flex flex-col overflow-hidden rounded-xl border border-beige-400 bg-white text-left shadow-card transition-all hover:border-gold hover:ring-2 hover:ring-gold focus:outline-none focus-visible:border-gold focus-visible:ring-2 focus-visible:ring-gold"
                 >
                   <span className="flex items-center justify-between gap-2 px-4 pt-3 pb-2.5">
                     <span className="text-sm font-semibold text-dark">
