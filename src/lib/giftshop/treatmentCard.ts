@@ -32,7 +32,7 @@ export function isTreatmentCardName(name: string | null | undefined): boolean {
   if (!name) return false
   return name === TREATMENT_CARD_NAME.es || name === TREATMENT_CARD_NAME.en || FORMER_TREATMENT_CARD_NAMES.includes(name)
 }
-export const TREATMENT_CARD_SUBJECT = { es: 'Tratamientos de spa', en: 'Spa treatments' } as const
+export const TREATMENT_CARD_SUBJECT = { es: 'Certificado de regalo', en: 'Gift certificate' } as const
 export const TREATMENT_CARD_NOTE = {
   es: 'Este certificado equivale al valor de estos tratamientos el día de la compra. Si un precio cambia o la promoción termina, la diferencia se paga en el spa.',
   en: 'This certificate is worth the value of these treatments on the day it was bought. If a price changes or the promotion ends, the difference is paid at the spa.',
