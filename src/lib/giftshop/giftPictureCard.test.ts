@@ -30,10 +30,10 @@ describe('pictureSourceForCard', () => {
 })
 
 // A minimal stand-in for the two reads the loader makes.
-function fakeClient(opts: { card: Record<string, unknown> | null; order?: { data: unknown; error: { code: string } | null } }) {
+function fakeClient(opts: { card: Record<string, unknown> | null; cardError?: { code: string } | null; order?: { data: unknown; error: { code: string } | null } }) {
   const chain = (result: unknown) => {
     const q: Record<string, unknown> = {}
-    for (const m of ['select', 'eq', 'limit']) q[m] = () => q
+    for (const m of ['select', 'eq', 'order', 'limit']) q[m] = () => q
     q.single = async () => result
     q.maybeSingle = async () => result
     return q
@@ -41,7 +41,7 @@ function fakeClient(opts: { card: Record<string, unknown> | null; order?: { data
   return {
     from: (table: string) =>
       table === 'gift_cards'
-        ? chain({ data: opts.card, error: opts.card ? null : { code: 'PGRST116' } })
+        ? chain({ data: opts.card, error: opts.cardError ?? null })
         : chain(opts.order ?? { data: null, error: null }),
   } as unknown as SupabaseClient
 }
@@ -55,6 +55,16 @@ describe('loadGiftPictureCard', () => {
 
   it('is null for a voided card', async () => {
     expect(await loadGiftPictureCard(fakeClient({ card: row({ voided_at: '2026-12-01T00:00:00Z' }) }), 'abcdefgh')).toBeNull()
+  })
+
+  it('throws when the card cannot be read, rather than answering "no card"', async () => {
+    await expect(loadGiftPictureCard(fakeClient({ card: null, cardError: { code: '57014' } }), 'abcdefgh')).rejects.toThrow()
+  })
+
+  it('throws when the order cannot be read for a reason other than a missing column', async () => {
+    await expect(
+      loadGiftPictureCard(fakeClient({ card: row(), order: { data: null, error: { code: '57014' } } }), 'abcdefgh')
+    ).rejects.toThrow()
   })
 
   it('answers with the order sender', async () => {
