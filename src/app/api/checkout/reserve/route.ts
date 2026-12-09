@@ -2,9 +2,16 @@ import { NextRequest, NextResponse } from 'next/server'
 import { ordersAdminClient } from '@/lib/orders/pipeline'
 import { sessionClientId } from '@/lib/portal/ownClient'
 import { internalAuthHeaders } from '@/lib/booking/internalAuth'
+import { BOOKABLE_LOCATION_IDS } from '@/lib/booking/qualifiedStaff'
+import {
+  checkRateLimit,
+  getClientIdentifier,
+  createRateLimitHeaders,
+  RATE_LIMIT_BOOKING,
+} from '@/lib/booking/rate-limit'
 import { paymentChoices } from '@/lib/bookingPanel/paymentChoices'
 import { isPromoBookableOnline } from '@/lib/promotions/quantities'
-import { SITE_URL } from '@/lib/nav'
+import { FEATURES, SITE_URL } from '@/lib/nav'
 
 export const dynamic = 'force-dynamic'
 
@@ -20,15 +27,33 @@ interface ReserveBody {
   giftCode?: string
 }
 
+/** Panama local time, no zone: the way the panel and the old widget send it. */
+const START_RE = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(:\d{2})?$/
+const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
+
 function parseBody(raw: unknown): ReserveBody | null {
   if (!raw || typeof raw !== 'object') return null
   const b = raw as Record<string, unknown>
-  if (typeof b.locationId !== 'number') return null
+  if (typeof b.locationId !== 'number' || !(BOOKABLE_LOCATION_IDS as readonly number[]).includes(b.locationId)) return null
   if (!Array.isArray(b.services) || b.services.length === 0) return null
   if (!b.services.every((s) => s && typeof s === 'object' && typeof (s as ReserveService).sessionTypeId === 'number')) return null
-  if (typeof b.startDateTime !== 'string' || !/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}/.test(b.startDateTime)) return null
+  if (typeof b.startDateTime !== 'string' || !START_RE.test(b.startDateTime)) return null
   if (b.promotion !== undefined && !(b.promotion && typeof (b.promotion as { id?: unknown }).id === 'string')) return null
   return b as unknown as ReserveBody
+}
+
+/**
+ * The appointment's length: its services' minutes added up, as the old widget
+ * and the panel's reschedule send it. Without it the book route's WhatsApp
+ * confirmation said "60 min" and the bookings row had no length. A service
+ * without minutes adds nothing (the book route refuses it with its own line).
+ */
+function totalMinutes(services: ReserveService[]): number | undefined {
+  const sum = services.reduce(
+    (total, s) => total + (typeof s.duration === 'number' && Number.isFinite(s.duration) && s.duration > 0 ? s.duration : 0),
+    0,
+  )
+  return sum > 0 ? sum : undefined
 }
 
 /**
@@ -36,9 +61,22 @@ function parseBody(raw: unknown): ReserveBody | null {
  * Applies the checkout rules (a peak day or a switched-off spa payment refuses
  * with 409 and a reason), then books through /api/mindbody/book for the
  * signed-in client, with the site's own credential. The book route's answer
- * and status come back unchanged.
+ * and status come back unchanged, except its 401 (see below).
+ * Only the booking panel calls it: with the panel off it does not exist.
  */
 export async function POST(request: NextRequest) {
+  if (!FEATURES.bookingPanel) return NextResponse.json({ error: 'Not found' }, { status: 404 })
+
+  // The same limit per address the book route keeps for a browser (which this
+  // route's own call to it, carrying the site's credential, is not counted in).
+  const rateLimit = checkRateLimit(`reserve:${getClientIdentifier(request)}`, RATE_LIMIT_BOOKING)
+  if (!rateLimit.success) {
+    return NextResponse.json(
+      { error: 'Demasiadas solicitudes. Por favor espera unos minutos.' },
+      { status: 429, headers: createRateLimitHeaders(rateLimit) },
+    )
+  }
+
   let raw: unknown
   try {
     raw = await request.json()
@@ -65,6 +103,9 @@ export async function POST(request: NextRequest) {
   let promotionName: string | undefined
   let promoServiceIds: number[] | undefined
   if (body.promotion) {
+    // A promotion's id is a uuid: anything else is no promotion (and the
+    // database would answer it with a cast error, not "none").
+    if (!UUID_RE.test(body.promotion.id)) return NextResponse.json({ error: 'promotion_invalid' }, { status: 400 })
     const { data: promo, error: promoError } = await ordersAdminClient()
       .from('promotions')
       .select('*')
@@ -118,7 +159,7 @@ export async function POST(request: NextRequest) {
     )
   }
 
-    // Name and phone are left out: the book route uses the Mindbody client's own.
+  // Name and phone are left out: the book route uses the Mindbody client's own.
   // No globalDiscountPercent: the online discount applies only to paying online.
   let res: Response
   try {
@@ -133,12 +174,21 @@ export async function POST(request: NextRequest) {
         staffId: body.staffId,
         staffRequested: body.staffRequested,
         startDateTime: body.startDateTime,
+        totalDuration: totalMinutes(body.services),
         giftCode: body.giftCode,
         ...(promotionName ? { promotionName, promoServiceIds } : {}),
       }),
     })
   } catch (err) {
     console.error('Reserve: the booking route could not be reached:', err instanceof Error ? err.message : err)
+    return NextResponse.json({ error: 'No pudimos completar la reserva. Intenta de nuevo.' }, { status: 502 })
+  }
+  // The visitor's session was checked above, so a 401 from the book route
+  // means it did not take the site's own credential (CRON_SECRET missing or
+  // different there). Passed on, it would send the visitor back to sign in,
+  // again and again: it is the site's fault, said as such.
+  if (res.status === 401) {
+    console.error('Reserve: the booking route refused the site\'s own credential (401); check CRON_SECRET')
     return NextResponse.json({ error: 'No pudimos completar la reserva. Intenta de nuevo.' }, { status: 502 })
   }
   const data = await res.json().catch(() => ({ error: 'Respuesta inválida del servidor de reservas' }))

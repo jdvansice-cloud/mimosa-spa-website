@@ -58,7 +58,10 @@ export function reserveOutcome(status: number, body: unknown, en = false): Reser
   if (status >= 200 && status < 300) {
     return { kind: 'booked', confirmationNumber: typeof b.confirmationNumber === 'string' ? b.confirmationNumber : '' }
   }
-  if (status === 401) return { kind: 'sign-in' }
+  // Only the reserve route's own session check asks to sign in (`signIn: true`).
+  // Any other 401 is the site's fault: showing the sign-in for it again would
+  // send the client round in a loop.
+  if (status === 401 && b.signIn === true) return { kind: 'sign-in' }
   if (status === 409 && b.timeUnavailable === true) return { kind: 'slot-lost' }
   if (status === 409 && typeof b.reason === 'string' && b.reason) {
     return {

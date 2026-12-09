@@ -2,11 +2,14 @@ import { NextResponse } from 'next/server'
 import { createClient } from '@supabase/supabase-js'
 import { sessionClientId } from '@/lib/portal/ownClient'
 import { lastTherapistFor } from '@/lib/booking/lastTherapist'
+import { FEATURES } from '@/lib/nav'
 
 // The panel must never show an error for this: every failure answers "nobody".
 const nobody = () => NextResponse.json({ staff: null })
 
+// Only the booking panel calls it: with the panel off it does not exist.
 export async function GET(request: Request) {
+  if (!FEATURES.bookingPanel) return NextResponse.json({ error: 'Not found' }, { status: 404 })
   try {
     const raw = new URL(request.url).searchParams.get('locationId') ?? ''
     const locationId = /^\d+$/.test(raw) ? Number(raw) : null

@@ -17,6 +17,24 @@ describe('reserveOutcome', () => {
   it('401: sign in again', () =>
     expect(reserveOutcome(401, { error: 'Se requiere iniciar sesión para reservar', signIn: true })).toEqual({ kind: 'sign-in' }))
 
+  // The reserve route turns the book route's 401 (its credential refused) into a 502.
+  it('502 for a refused site credential: the error line, never the sign-in again', () =>
+    expect(reserveOutcome(502, { error: 'No pudimos completar la reserva. Intenta de nuevo.' })).toEqual({
+      kind: 'error',
+      message: 'No pudimos completar la reserva. Intenta de nuevo.',
+    }))
+
+  it('a 401 that is not the session check (no signIn flag): an error, not a sign-in loop', () => {
+    expect(reserveOutcome(401, { error: 'Se requiere iniciar sesión para reservar' })).toEqual({
+      kind: 'error',
+      message: 'Se requiere iniciar sesión para reservar',
+    })
+    expect(reserveOutcome(401, null, true)).toEqual({
+      kind: 'error',
+      message: 'We could not complete the booking. Please try again.',
+    })
+  })
+
   it('409 timeUnavailable: the time was taken', () =>
     expect(reserveOutcome(409, { error: 'El horario…', timeUnavailable: true })).toEqual({ kind: 'slot-lost' }))
 

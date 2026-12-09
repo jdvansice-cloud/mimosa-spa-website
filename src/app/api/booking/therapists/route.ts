@@ -1,9 +1,12 @@
 import { NextResponse } from 'next/server'
 import { BOOKABLE_LOCATION_IDS, getQualifiedStaff } from '@/lib/booking/qualifiedStaff'
+import { FEATURES } from '@/lib/nav'
 
 const whole = (v: string) => (/^\d+$/.test(v) && Number(v) > 0 ? Number(v) : null)
 
+// Only the booking panel calls it: with the panel off it does not exist.
 export async function GET(request: Request) {
+  if (!FEATURES.bookingPanel) return NextResponse.json({ error: 'Not found' }, { status: 404 })
   const params = new URL(request.url).searchParams
   const locationId = whole(params.get('locationId') ?? '')
   const ids = (params.get('sessionTypeIds') ?? '').split(',').map(v => whole(v.trim()))

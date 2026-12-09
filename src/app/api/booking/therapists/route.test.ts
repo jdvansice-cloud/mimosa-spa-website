@@ -5,12 +5,25 @@ vi.mock('@/lib/booking/qualifiedStaff', () => ({
   BOOKABLE_LOCATION_IDS: [1, 2],
   getQualifiedStaff: (...a: unknown[]) => getQualifiedStaff(...a),
 }))
+// The booking panel on, as the panel is the route's only caller; one test turns it off.
+const flags = vi.hoisted(() => ({ bookingPanel: true }))
+vi.mock('@/lib/nav', () => ({ FEATURES: flags }))
 import { GET } from './route'
 
 const req = (q: string) => new Request(`http://x/api/booking/therapists?${q}`)
 
 beforeEach(() => {
+  flags.bookingPanel = true
   getQualifiedStaff.mockReset()
+})
+
+describe('GET /api/booking/therapists with the booking panel off', () => {
+  it('answers 404 and asks Mindbody nothing', async () => {
+    flags.bookingPanel = false
+    const res = await GET(req('locationId=1&sessionTypeIds=49'))
+    expect(res.status).toBe(404)
+    expect(getQualifiedStaff).not.toHaveBeenCalled()
+  })
 })
 
 describe('GET /api/booking/therapists', () => {

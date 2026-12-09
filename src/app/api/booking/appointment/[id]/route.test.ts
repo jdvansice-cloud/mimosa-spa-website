@@ -9,6 +9,10 @@ vi.mock('@/lib/booking/rescheduleTarget', () => target)
 
 vi.mock('@supabase/supabase-js', () => ({ createClient: vi.fn(() => ({ stand: 'in' })) }))
 
+// The booking panel on, as the panel is the route's only caller; one test turns it off.
+const flags = vi.hoisted(() => ({ bookingPanel: true }))
+vi.mock('@/lib/nav', () => ({ FEATURES: flags }))
+
 import { GET } from './route'
 
 const BOOKING = {
@@ -28,9 +32,20 @@ const get = (id: string) =>
   })
 
 beforeEach(() => {
+  flags.bookingPanel = true
   vi.clearAllMocks()
   vi.spyOn(console, 'error').mockImplementation(() => {})
   own.sessionClientId.mockResolvedValue(555)
+})
+
+describe('GET /api/booking/appointment/[id] with the booking panel off', () => {
+  it('answers 404 and reads neither the session nor the appointment', async () => {
+    flags.bookingPanel = false
+    const res = await get('9001')
+    expect(res.status).toBe(404)
+    expect(own.sessionClientId).not.toHaveBeenCalled()
+    expect(target.rescheduleTarget).not.toHaveBeenCalled()
+  })
 })
 
 describe('GET /api/booking/appointment/[id]', () => {

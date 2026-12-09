@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from 'next/server'
 import { createClient } from '@supabase/supabase-js'
 import { rescheduleTarget, type RescheduleTarget } from '@/lib/booking/rescheduleTarget'
 import { sessionClientId } from '@/lib/portal/ownClient'
+import { FEATURES } from '@/lib/nav'
 
 // The booking panel's reschedule mode asks here for the signed-in client's own
 // appointment (only the panel calls it). Same refusals as /api/mindbody/book
@@ -17,8 +18,9 @@ const REFUSED_STATUS: Record<Extract<RescheduleTarget, { ok: false }>['reason'] 
   multi_visit: 409,
 }
 
-// GET /api/booking/appointment/[id]
+// GET /api/booking/appointment/[id] (with the panel off it does not exist)
 export async function GET(_request: NextRequest, { params }: { params: Promise<{ id: string }> }) {
+  if (!FEATURES.bookingPanel) return NextResponse.json({ error: 'Not found' }, { status: 404 })
   const { id } = await params
   const appointmentId = /^\d+$/.test(id) ? Number(id) : NaN
   if (!Number.isSafeInteger(appointmentId) || appointmentId <= 0) {

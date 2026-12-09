@@ -7,13 +7,28 @@ vi.mock('@/lib/booking/lastTherapist', () => ({
   lastTherapistFor: (...a: unknown[]) => lastTherapistFor(...a),
 }))
 vi.mock('@supabase/supabase-js', () => ({ createClient: () => ({ marker: 'db' }) }))
+// The booking panel on, as the panel is the route's only caller; one test turns it off.
+const flags = vi.hoisted(() => ({ bookingPanel: true }))
+vi.mock('@/lib/nav', () => ({ FEATURES: flags }))
 import { GET } from './route'
 
 const req = (q = 'locationId=1') => new Request(`http://x/api/booking/last-therapist?${q}`)
 
 beforeEach(() => {
+  flags.bookingPanel = true
   sessionClientId.mockReset()
   lastTherapistFor.mockReset()
+})
+
+describe('GET /api/booking/last-therapist with the booking panel off', () => {
+  it('answers 404 and reads neither the session nor the bookings', async () => {
+    flags.bookingPanel = false
+    sessionClientId.mockResolvedValue(111)
+    const res = await GET(req())
+    expect(res.status).toBe(404)
+    expect(sessionClientId).not.toHaveBeenCalled()
+    expect(lastTherapistFor).not.toHaveBeenCalled()
+  })
 })
 
 describe('GET /api/booking/last-therapist', () => {
