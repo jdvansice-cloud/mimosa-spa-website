@@ -50,6 +50,12 @@ export function createResourceCache() {
       return p
     },
 
+    /** Keep a value known without a read (e.g. who just signed in); a read in flight for the key is dropped. */
+    set<T>(key: string, value: T): void {
+      inflight.delete(key)
+      commit(new Map(snapshot).set(key, { status: 'ok', value }))
+    },
+
     /** Drop every key starting with `prefix` (e.g. after signing in). */
     forget(prefix: string): void {
       let changed = false

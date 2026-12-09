@@ -77,4 +77,21 @@ describe('createResourceCache', () => {
     expect(await pending).toBe('stale')
     expect(cache.snapshot().has('last:1')).toBe(false)
   })
+
+  it('set keeps a value known without a read, over a read still in flight', async () => {
+    const cache = createResourceCache()
+    const d = deferred<string>()
+    const pending = cache.load('me', () => d.promise)
+    const listener = vi.fn()
+    cache.subscribe(listener)
+    cache.set('me', 'signed in')
+    expect(listener).toHaveBeenCalledTimes(1)
+    expect(cache.snapshot().get('me')).toEqual({ status: 'ok', value: 'signed in' })
+    d.resolve('stale')
+    await pending
+    expect(cache.snapshot().get('me')).toEqual({ status: 'ok', value: 'signed in' })
+    const fetcher = vi.fn(async () => 'read')
+    expect(await cache.load('me', fetcher)).toBe('signed in')
+    expect(fetcher).not.toHaveBeenCalled()
+  })
 })

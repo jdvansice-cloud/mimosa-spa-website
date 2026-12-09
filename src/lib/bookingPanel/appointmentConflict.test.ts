@@ -1,0 +1,82 @@
+import { describe, it, expect } from 'vitest'
+import { addToBagAction, conflictMessage, mergeIntoAppointment } from './appointmentConflict'
+import { fromBagSession } from './toBagSession'
+import type { BagSession } from '@/lib/bag/store'
+import type { PanelChoice, PanelTreatment } from './types'
+
+const relax: PanelTreatment = { id: 49, name: 'Mimosa Relax - 60 min', durationMinutes: 60, priceCents: 7900, isAddon: false }
+const facial: PanelTreatment = { id: 60, name: 'Facial Hidratante - 50 min', durationMinutes: 50, priceCents: 6500, isAddon: false }
+const parafina: PanelTreatment = { id: 80, name: 'Parafina', durationMinutes: 20, priceCents: 1500, isAddon: true }
+const exfo: PanelTreatment = { id: 81, name: 'Exfoliación', durationMinutes: 20, priceCents: 2900, isAddon: true }
+
+const bagSession: BagSession = {
+  locationId: 2,
+  locationName: 'San Francisco',
+  services: [
+    { sessionTypeId: 49, name: 'Mimosa Relax - 60 min', priceCents: 7900, durationMinutes: 60, isAddon: false },
+    { sessionTypeId: 80, name: 'Parafina', priceCents: 1500, durationMinutes: 20, isAddon: true },
+  ],
+  staffId: 7,
+  staffRequested: true,
+  staffName: 'Ana',
+  startDateTime: '2026-12-10T15:00:00',
+}
+
+describe('mergeIntoAppointment', () => {
+  it('adds the new treatments and add-ons to the bag appointment, keeping its spa and therapist', () => {
+    const existing = fromBagSession(bagSession).choice
+    const merged = mergeIntoAppointment(existing, { treatments: [facial, relax], addons: [parafina, exfo], promotion: null })
+    expect(merged.location).toEqual({ id: 2, name: 'San Francisco' })
+    expect(merged.staff).toEqual({ id: 7, name: 'Ana', imageUrl: null })
+    expect(merged.treatments.map((t) => t.id)).toEqual([49, 60])
+    expect(merged.addons.map((a) => a.id)).toEqual([80, 81])
+    expect(merged.promotion).toBeUndefined()
+  })
+
+  it('keeps the bag appointment’s best time (no therapist) as it is', () => {
+    const existing = fromBagSession({ ...bagSession, staffRequested: false, staffName: undefined }).choice
+    expect(mergeIntoAppointment(existing, { treatments: [facial], addons: [] }).staff).toBeNull()
+  })
+
+  it('keeps the bag appointment’s promotion, else carries the new one', () => {
+    const promo = { id: 'p1', name: 'Dúo', serviceIds: [49] }
+    const other = { id: 'p2', name: 'Otra', serviceIds: [60] }
+    const existing: Omit<PanelChoice, 'date' | 'time'> = { ...fromBagSession(bagSession).choice, promotion: promo }
+    expect(mergeIntoAppointment(existing, { treatments: [facial], addons: [], promotion: other }).promotion).toEqual(promo)
+    const plain = fromBagSession(bagSession).choice
+    expect(mergeIntoAppointment(plain, { treatments: [facial], addons: [], promotion: other }).promotion).toEqual(other)
+  })
+
+  it('never lists an add-on that is already a treatment', () => {
+    const existing = fromBagSession(bagSession).choice
+    const merged = mergeIntoAppointment(existing, { treatments: [], addons: [{ ...relax, isAddon: true }] })
+    expect(merged.addons.map((a) => a.id)).toEqual([80])
+  })
+})
+
+describe('addToBagAction', () => {
+  const now = new Date('2026-12-09T15:00:00-05:00')
+  it('puts the appointment in an empty bag', () => {
+    expect(addToBagAction(null, 'menu', now)).toBe('set')
+  })
+  it('asks when the bag already holds an appointment', () => {
+    expect(addToBagAction(bagSession, 'menu', now)).toBe('ask')
+  })
+  it('replaces without asking when the panel was opened on the bag’s own appointment', () => {
+    expect(addToBagAction(bagSession, 'bag', now)).toBe('set')
+  })
+  it('replaces without asking an appointment whose time has passed', () => {
+    expect(addToBagAction({ ...bagSession, startDateTime: '2026-12-09T14:00:00' }, 'menu', now)).toBe('set')
+  })
+})
+
+describe('conflictMessage', () => {
+  it('names the bag appointment’s treatments, day and time', () => {
+    expect(conflictMessage(bagSession, 'es')).toBe(
+      'Tu bolsa ya tiene una cita (Mimosa Relax, jue 10 dic 3:00 pm). ¿Añadir este tratamiento a esa cita o reemplazarla?',
+    )
+    expect(conflictMessage(bagSession, 'en')).toBe(
+      'Your bag already has an appointment (Mimosa Relax, Thu, Dec 10 3:00 PM). Add this treatment to that appointment, or replace it?',
+    )
+  })
+})

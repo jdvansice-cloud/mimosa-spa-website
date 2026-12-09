@@ -1,12 +1,24 @@
 'use client'
 
 import { useEffect, useMemo, useSyncExternalStore } from 'react'
+import { getClient } from '@/lib/supabase/client'
+import {
+  availabilityQuery,
+  fillDurations,
+  toAvailabilityDays,
+  type AvailabilityQuery,
+} from '@/lib/bookingPanel/availability'
 import { createResourceCache, type Resource } from '@/lib/bookingPanel/resourceCache'
 import { toServiceRows, type ServiceRow } from '@/lib/bookingPanel/services'
 import { KNOWN_SPAS, toPanelSpas, type PanelSpa } from '@/lib/bookingPanel/spas'
+import { useBookingPanel } from '@/lib/bookingPanel/store'
+import { STAFF_QUERY_MAX_IDS, toPanelStaffList } from '@/lib/bookingPanel/therapistStep'
+import type { AvailabilityDay, PanelStaff } from '@/lib/bookingPanel/types'
 
 // The panel's reads, cached for the page's life so moving between steps (or
-// closing and reopening) doesn't ask Mindbody again.
+// closing and reopening) doesn't ask Mindbody again. Availability is the
+// exception: it is dropped at each opening (`forgetAvailability`), since free
+// times change while the page stays open.
 
 export type ServiceType = 'main' | 'addons'
 export interface LastTherapist {
@@ -142,4 +154,154 @@ export function useLastTherapists(
 /** After signing in inside the panel (Task 9): ask for last time's therapist again. */
 export function forgetLastTherapists(): void {
   cache.forget('last:')
+}
+
+// ——— Steps 3 and 4 ———
+
+export interface SignedIn {
+  clientId: number
+  /** Known only after signing in inside the panel (SignIn gives it). */
+  name?: string
+}
+
+const ME = 'me'
+
+/** The client linked to the open session, as the server says; null for nobody. Never fails. */
+async function readSignedIn(): Promise<SignedIn | null> {
+  try {
+    const {
+      data: { session },
+    } = await getClient().auth.getSession()
+    if (!session?.user) return null // no session: no need to ask the server
+    const res = await fetch('/api/portal/client-id')
+    if (!res.ok) return null
+    const data = (await res.json()) as { clientId?: unknown }
+    return typeof data?.clientId === 'number' ? { clientId: data.clientId } : null
+  } catch {
+    return null
+  }
+}
+
+const loadMeKey = () => {
+  cache.load(ME, readSignedIn).catch(() => {})
+}
+
+/** Who is booking: undefined while checking, null without a session. */
+export function useSignedIn(): SignedIn | null | undefined {
+  const snap = useLoadMissing(ME, loadMeKey)
+  const r = snap.get(ME) as Resource<SignedIn | null> | undefined
+  return r?.status === 'ok' ? r.value : undefined
+}
+
+/** After the panel's SignIn: remember who it is and ask for last time's therapist again (R9). */
+export function markSignedIn(clientId: number, name?: string): void {
+  cache.set<SignedIn>(ME, name ? { clientId, name } : { clientId })
+  forgetLastTherapists()
+}
+
+const staffKey = (locationId: number, ids: readonly number[]) => `staff:${locationId}:${ids.join(',')}`
+
+const loadStaffKey = (key: string) => {
+  const [, locationId, ids] = key.split(':')
+  cache
+    .load(key, async () =>
+      toPanelStaffList(await getJson(`/api/booking/therapists?locationId=${locationId}&sessionTypeIds=${ids}`)),
+    )
+    .catch(() => {})
+}
+
+const NOBODY: Resource<PanelStaff[]> = { status: 'ok', value: [] }
+
+/**
+ * The therapists who can do all of `ids` at the spa: undefined while loading.
+ * Past the route's limit of ids nobody is listed (the client takes "El mejor horario").
+ */
+export function useTherapists(locationId: number | null, ids: readonly number[]): Resource<PanelStaff[]> | undefined {
+  const tooMany = ids.length === 0 || ids.length > STAFF_QUERY_MAX_IDS
+  const key = locationId === null || tooMany ? '' : staffKey(locationId, ids)
+  const snap = useLoadMissing(key, loadStaffKey)
+  if (locationId !== null && tooMany) return NOBODY
+  return key ? (snap.get(key) as Resource<PanelStaff[]> | undefined) : undefined
+}
+
+export function retryTherapists(locationId: number, ids: readonly number[]): void {
+  cache.forget(staffKey(locationId, ids))
+}
+
+const availPrefix = (q: AvailabilityQuery) => `avail:${q.locationId}:${q.serviceIds.join(',')}:${q.minutes}:`
+const availKey = (q: AvailabilityQuery, start: string, end: string) => `${availPrefix(q)}${start}:${end}`
+
+const loadAvailabilityKey = (key: string) => {
+  const [, locationId, serviceIds, duration, startDate, endDate] = key.split(':')
+  const params = new URLSearchParams({ locationId, serviceIds, startDate, endDate, duration })
+  cache
+    .load(key, async () => toAvailabilityDays(await getJson(`/api/mindbody/availability?${params}`)))
+    .catch(() => {})
+}
+
+/** One page of days (start to end, both included): undefined while loading or while there is no query. */
+export function useAvailabilityWeek(
+  q: AvailabilityQuery | null,
+  start: string,
+  end: string,
+): Resource<AvailabilityDay[]> | undefined {
+  const key = q ? availKey(q, start, end) : ''
+  const snap = useLoadMissing(key, loadAvailabilityKey)
+  return key ? (snap.get(key) as Resource<AvailabilityDay[]> | undefined) : undefined
+}
+
+/** Every page loaded so far for this appointment, as one list of days ("the loaded availability"). */
+export function useLoadedAvailability(q: AvailabilityQuery | null): AvailabilityDay[] {
+  const snap = useSyncExternalStore(cache.subscribe, cache.snapshot, cache.snapshot)
+  const prefix = q ? availPrefix(q) : ''
+  return useMemo(() => {
+    if (!prefix) return []
+    const days: AvailabilityDay[] = []
+    for (const [key, r] of snap) {
+      if (key.startsWith(prefix) && r.status === 'ok') days.push(...(r.value as AvailabilityDay[]))
+    }
+    return days
+  }, [snap, prefix])
+}
+
+export function retryAvailability(q: AvailabilityQuery | null, start: string, end: string): void {
+  if (q) cache.forget(availKey(q, start, end))
+}
+
+/** Free times change: each opening of the panel asks again. */
+export function forgetAvailability(): void {
+  cache.forget('avail:')
+}
+
+/**
+ * The appointment's availability question once its minutes are known. R2: a
+ * choice reopened from a bag saved before the panel can carry 0 minutes; they
+ * are filled from the spa's lists by id (written back to the panel, so the bag
+ * gets them too) before availability is asked. Null until then.
+ */
+export function useAppointmentQuery(): AvailabilityQuery | null {
+  const locationId = useBookingPanel((s) => s.location?.id ?? null)
+  const treatments = useBookingPanel((s) => s.treatments)
+  const addons = useBookingPanel((s) => s.addons)
+  // Only the list that can fill a gap is read (an add-on may truly take 0 minutes).
+  const missingMain = treatments.some((x) => x.durationMinutes <= 0)
+  const missingAddon = addons.some((x) => x.durationMinutes <= 0)
+  const spa = locationId !== null ? [locationId] : []
+  const main = useServiceLists(missingMain ? spa : [], 'main')[locationId ?? -1]
+  const extra = useServiceLists(missingAddon ? spa : [], 'addons')[locationId ?? -1]
+  const rows = useMemo(
+    () => [main, extra].flatMap((r) => (r?.status === 'ok' ? r.value : [])),
+    [main, extra],
+  )
+  const fillable = fillDurations(treatments, rows) !== treatments || fillDurations(addons, rows) !== addons
+
+  useEffect(() => {
+    if (!fillable) return
+    const s = useBookingPanel.getState()
+    useBookingPanel.setState({ treatments: fillDurations(s.treatments, rows), addons: fillDurations(s.addons, rows) })
+  }, [fillable, rows])
+
+  // Wait for the lists (answered or failed) and for the filled minutes to be written.
+  const answered = (!missingMain || main !== undefined) && (!missingAddon || extra !== undefined)
+  return answered && !fillable ? availabilityQuery(locationId, treatments, addons) : null
 }

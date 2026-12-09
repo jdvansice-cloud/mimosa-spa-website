@@ -1,11 +1,14 @@
 'use client'
 
-import { useEffect, useRef } from 'react'
+import { useEffect, useLayoutEffect, useRef } from 'react'
 import { useBookingPanel, type PanelStep } from '@/lib/bookingPanel/store'
 import { track } from '@/lib/track'
-import { PanelBody, PanelFooter, PanelFrame, PanelHeading } from './PanelFrame'
+import { PanelFrame } from './PanelFrame'
 import { StepTreatment } from './StepTreatment'
 import { StepSpa } from './StepSpa'
+import { StepTherapist } from './StepTherapist'
+import { StepDateTime } from './StepDateTime'
+import { forgetAvailability } from './usePanelData'
 
 // Every "Reservar" opens this panel (Task 11 wires the buttons). It renders
 // nothing while closed; open it with useBookingPanel.getState().open({...}).
@@ -14,6 +17,7 @@ import { StepSpa } from './StepSpa'
 const STEP_EVENTS: Partial<Record<PanelStep, string>> = {
   1: 'booking_step_services',
   2: 'booking_step_location',
+  4: 'booking_step_datetime',
 }
 
 export function BookingPanel({ locale }: { locale: string }) {
@@ -35,7 +39,14 @@ export function BookingPanel({ locale }: { locale: string }) {
     }
   }, [])
 
+  // Free times change while the page stays open: each opening asks again. A
+  // layout effect, so it runs before the steps' reads (passive effects) start.
+  useLayoutEffect(() => {
+    if (isOpen) forgetAvailability()
+  }, [isOpen])
+
   // booking_start once per opening, then each step's event the first time it shows.
+  // booking_step_staff is sent by step 3 itself, when the client leaves it.
   const sent = useRef(new Set<string>())
   useEffect(() => {
     if (!isOpen) return
@@ -65,26 +76,8 @@ export function BookingPanel({ locale }: { locale: string }) {
     >
       {shown === 1 && <StepTreatment locale={locale} />}
       {shown === 2 && <StepSpa locale={locale} />}
-      {/* Task 9 replaces these two with <StepTherapist> and <StepDateTime>. */}
-      {shown === 3 && <StepPending locale={locale} step={3} onBack={shown > floor ? back : undefined} />}
-      {shown === 4 && <StepPending locale={locale} step={4} onBack={back} />}
+      {shown === 3 && <StepTherapist locale={locale} />}
+      {shown === 4 && <StepDateTime locale={locale} />}
     </PanelFrame>
-  )
-}
-
-/** Placeholder for steps 3 and 4 until Task 9 builds them (the panel is behind FEATURES.bookingPanel). */
-function StepPending({ locale, step, onBack }: { locale: string; step: 3 | 4; onBack?: () => void }) {
-  const en = locale === 'en'
-  const title =
-    step === 3
-      ? en ? 'How would you like your appointment?' : '¿Cómo quieres tu cita?'
-      : en ? 'Which day and time?' : '¿Qué día y a qué hora?'
-  return (
-    <>
-      <PanelBody>
-        <PanelHeading title={title} />
-      </PanelBody>
-      <PanelFooter locale={locale} onBack={onBack} onNext={() => {}} nextDisabled />
-    </>
   )
 }
