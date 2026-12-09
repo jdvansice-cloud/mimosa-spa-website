@@ -191,4 +191,63 @@ describe('POST /api/mindbody/auth, a registration without an email', () => {
     expect(mindbody.searchClients).not.toHaveBeenCalled()
     expect(mindbody.addClient).not.toHaveBeenCalled()
   })
+
+  // A landline, or a number missing a digit, cannot take the WhatsApp code:
+  // created without an email, the client could never sign in, and every new
+  // try would find that record again with nothing to send a code to.
+  it('asks for an email, before looking anyone up, when the phone cannot take WhatsApp', async () => {
+    const res = await post({
+      action: 'register',
+      searchText: '5072701234',
+      searchType: 'phone',
+      firstName: 'Mariela',
+      lastName: 'Quintero',
+      phone: '5072701234',
+    })
+
+    expect(res.status).toBe(400)
+    expect(await res.json()).toMatchObject({ needsEmail: true })
+    expect(mindbody.searchClients).not.toHaveBeenCalled()
+    expect(mindbody.addClient).not.toHaveBeenCalled()
+  })
+
+  it('registers a phone that cannot take WhatsApp when an email comes with it, as before', async () => {
+    mindbody.searchClients.mockResolvedValue([])
+    mindbody.addClient.mockResolvedValueOnce(CLIENT)
+
+    const res = await post({
+      action: 'register',
+      searchText: EMAIL,
+      firstName: 'Mariela',
+      lastName: 'Quintero',
+      email: EMAIL,
+      phone: '5072701234',
+    })
+
+    expect(res.status).toBe(200)
+    expect(mindbody.addClient).toHaveBeenCalledWith(expect.objectContaining({ Email: EMAIL, MobilePhone: '5072701234' }))
+  })
+
+  // An outage, or a refusal over another field, is not "we need your email":
+  // the page shows the route's own error instead.
+  it('does not ask for an email when Mindbody refused for another reason', async () => {
+    mindbody.searchClients.mockResolvedValue([])
+    mindbody.addClient.mockRejectedValueOnce(new Error('Mindbody API: request timed out'))
+
+    const res = await registerByPhone()
+
+    expect(res.status).toBe(500)
+    const body = await res.json()
+    expect(body.error).toBe('No pudimos completar el registro. Por favor, intenta nuevamente.')
+    expect(body.needsEmail).toBeUndefined()
+  })
+
+  it('asks for an email when Mindbody says so in Spanish too', async () => {
+    mindbody.searchClients.mockResolvedValue([])
+    mindbody.addClient.mockRejectedValueOnce(new Error('Mindbody API error: 400 - El correo es obligatorio'))
+
+    const res = await registerByPhone()
+
+    expect((await res.json()).needsEmail).toBe(true)
+  })
 })

@@ -12,6 +12,10 @@ import {
   createRateLimitHeaders,
   RATE_LIMIT_AUTH
 } from '@/lib/booking/rate-limit'
+import { isSendableWhatsAppNumber } from '@/lib/portal/phones'
+
+/** What the page shows beside the email box when it asks for one (`needsEmail`). */
+const EMAIL_NEEDED = 'Necesitamos tu correo para crear tu cuenta.'
 
 // POST /api/mindbody/auth - Client lookup
 export async function POST(request: NextRequest) {
@@ -87,6 +91,14 @@ export async function POST(request: NextRequest) {
           { error: ERROR_MESSAGES.INVALID_PHONE },
           { status: 400 }
         )
+      }
+
+      // A phone that cannot take the WhatsApp code (a landline, a digit
+      // missing) leaves the email as the only way to sign in: without one, the
+      // client created here could never get a code, and every new try would
+      // find this record again. Asked before anything is looked up or made.
+      if (!hasEmail && !isSendableWhatsAppNumber(phone)) {
+        return NextResponse.json({ error: EMAIL_NEEDED, needsEmail: true }, { status: 400 })
       }
 
       // 1. Search by email — exact match (when one was given)
@@ -210,13 +222,15 @@ export async function POST(request: NextRequest) {
           )
         }
 
-        // Without an email, the page asks for one and tries again: the
-        // business may require it on every client in Mindbody.
+        // Mindbody refused a client without an email because of the email
+        // (the business may require one): the page asks for it and tries
+        // again. Any other refusal, or an outage, is shown as it is.
+        const needsEmail = !hasEmail && /email|correo/i.test(errorMessage)
         return NextResponse.json(
           {
             error: ERROR_MESSAGES.REGISTRATION_FAILED,
             details: errorMessage,
-            ...(hasEmail ? {} : { needsEmail: true }),
+            ...(needsEmail ? { needsEmail: true } : {}),
           },
           { status: 500 }
         )

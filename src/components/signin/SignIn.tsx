@@ -5,6 +5,7 @@ import { Check, Loader2, Mail, MessageCircle, RefreshCw } from 'lucide-react'
 import { PhoneInput } from '@/components/shared/PhoneInput'
 import { getClient } from '@/lib/supabase/client'
 import { channelsAfterRegistration } from '@/lib/portal/signInChannels'
+import { isSendableWhatsAppNumber, whatsAppNumber } from '@/lib/portal/phones'
 import {
   sameFirstName,
   signInReducer,
@@ -28,8 +29,12 @@ interface SignInProps {
   locale: string
   /** The heading of the first screen; "Confirma que eres tú" when not given. */
   title?: string
-  /** Called once, with the client the server linked to the session. */
-  onSignedIn(clientId: number): void
+  /**
+   * Called once, with the client the server linked to the session and its
+   * name as the server answered it (undefined when an open session is
+   * reused), so the host can show who is booking.
+   */
+  onSignedIn(clientId: number, clientName?: string): void
 }
 
 /** What a claimed account is updated with, once the typed email and WhatsApp have both taken a code. */
@@ -87,6 +92,10 @@ export function SignIn({ locale, title, onSignedIn }: SignInProps) {
   const [emailNeeded, setEmailNeeded] = useState(false)
   const [pending, setPending] = useState<PendingUpdate | null>(null)
   const [code, setCode] = useState('')
+  // The last registration the route accepted, by the phone and email it was
+  // made with: the same details are never sent twice (a second call could
+  // make a duplicate while Mindbody's search does not see the new client yet).
+  const registered = useRef<{ key: string; answer: RegisterAnswer } | null>(null)
 
   const signedIn = useRef(onSignedIn)
   useEffect(() => {
@@ -154,6 +163,13 @@ export function SignIn({ locale, title, onSignedIn }: SignInProps) {
   }
 
   const sendCode = async (via: SignInVia, client: SelectedClient) => {
+    if (!(via === 'email' ? client.email : client.phone)) {
+      throw new Error(
+        en
+          ? 'We have no way to send you a code. Please message us on WhatsApp.'
+          : 'No tenemos cómo enviarte un código. Escríbenos por WhatsApp.'
+      )
+    }
     if (via === 'email') {
       const { error: sendError } = await getClient().auth.signInWithOtp({
         email: client.email!,
@@ -171,16 +187,24 @@ export function SignIn({ locale, title, onSignedIn }: SignInProps) {
 
   /**
    * Moves to the next screen. A screen that waits for a code gets the code
-   * sent first; if it cannot be sent, the visitor stays where they are.
+   * sent first; if it cannot be sent, the visitor stays where they are. With
+   * `moveFirst` the screen changes before the send, and a failed send is
+   * shown on the code screen, where "Reenviar código" tries again.
    */
-  const advance = async (event: SignInEvent) => {
+  const advance = async (event: SignInEvent, { moveFirst = false } = {}) => {
     const next = signInReducer(state, event)
     if (next === state) return
-    if (next.at === 'code') await sendCode(next.via, next.client)
-    else if (next.at === 'claim-code') await sendCode(next.stage, next.client)
+    const send =
+      next.at === 'code'
+        ? () => sendCode(next.via, next.client)
+        : next.at === 'claim-code'
+          ? () => sendCode(next.stage, next.client)
+          : null
+    if (send && !moveFirst) await send()
     setCode('')
     setState(next)
-    if (next.at === 'done') signedIn.current(next.clientId)
+    if (next.at === 'done') signedIn.current(next.clientId, next.clientName)
+    if (send && moveFirst) await send()
   }
 
   /** Back to an entry screen, or across to the other one. */
@@ -188,6 +212,8 @@ export function SignIn({ locale, title, onSignedIn }: SignInProps) {
     setError(null)
     setNotice(null)
     setCode('')
+    // A new number may take WhatsApp: ask for the email again only if needed.
+    setEmailNeeded(false)
     setState((s) => signInReducer(s, { type }))
   }
 
@@ -226,6 +252,14 @@ export function SignIn({ locale, title, onSignedIn }: SignInProps) {
     lookUp(address)
   }
 
+  /**
+   * Whether the registration must carry an email: Mindbody asked for one, or
+   * the WhatsApp number cannot take a code (a landline), which leaves the
+   * email as the only way in. The route refuses the same number without one.
+   */
+  const emailRequiredFor = (s: Extract<SignInState, { at: 'register' }>) =>
+    emailNeeded || (s.via === 'whatsapp' && !isSendableWhatsAppNumber(s.phone ?? ''))
+
   const submitRegister = (ev: FormEvent) => {
     ev.preventDefault()
     if (state.at !== 'register') return
@@ -233,7 +267,7 @@ export function SignIn({ locale, title, onSignedIn }: SignInProps) {
     const lastName = form.lastName.trim()
     const regPhone = state.via === 'whatsapp' ? (state.phone ?? '') : withoutRepeatedCountryCode(form.phone)
     const regEmail = state.via === 'email' ? (state.email ?? '') : form.email.trim()
-    if (!firstName || !lastName || !regPhone || (emailNeeded && !regEmail)) {
+    if (!firstName || !lastName || !regPhone || (emailRequiredFor(state) && !regEmail)) {
       setError(en ? 'Please fill in every field' : 'Por favor completa todos los campos')
       return
     }
@@ -242,27 +276,34 @@ export function SignIn({ locale, title, onSignedIn }: SignInProps) {
       return
     }
     run(async () => {
-      const res = await fetch('/api/mindbody/auth', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          action: 'register',
-          firstName,
-          lastName,
-          ...(regEmail ? { email: regEmail } : {}),
-          phone: regPhone,
-          searchText: regEmail || regPhone,
-          searchType: regEmail ? 'email' : 'phone',
-        }),
-      })
-      const data: RegisterAnswer | null = await res.json().catch(() => null)
-      if (!res.ok || !data?.client) {
-        // Mindbody would not create a client without an email: ask for one.
-        if (data?.needsEmail) {
-          setEmailNeeded(true)
-          return
+      const key = `${whatsAppNumber(regPhone)}|${regEmail.toLowerCase()}`
+      let data: RegisterAnswer | null = registered.current?.key === key ? registered.current.answer : null
+      if (!data?.client) {
+        const res = await fetch('/api/mindbody/auth', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            action: 'register',
+            firstName,
+            lastName,
+            ...(regEmail ? { email: regEmail } : {}),
+            phone: regPhone,
+            searchText: regEmail || regPhone,
+            searchType: regEmail ? 'email' : 'phone',
+          }),
+        })
+        data = await res.json().catch(() => null)
+        if (!res.ok || !data?.client) {
+          // The email is needed (Mindbody said so, or the phone cannot take
+          // WhatsApp): the box becomes required with its line. Anything else
+          // is shown as the route said it.
+          if (data?.needsEmail) {
+            setEmailNeeded(true)
+            return
+          }
+          throw new Error(data?.error || (en ? 'We could not register you' : 'Error al registrar'))
         }
-        throw new Error(data?.error || (en ? 'We could not register you' : 'Error al registrar'))
+        registered.current = { key, answer: data }
       }
 
       const accountName = `${data.client.FirstName || ''} ${data.client.LastName || ''}`.trim()
@@ -285,7 +326,9 @@ export function SignIn({ locale, title, onSignedIn }: SignInProps) {
         await advance({ type: 'REGISTERED', client, existingOtherName: typedName })
         return
       }
-      await advance({ type: 'REGISTERED', client })
+      // Registered: on to the code screen even if the code cannot be sent, so
+      // the form is not sent again.
+      await advance({ type: 'REGISTERED', client }, { moveFirst: true })
     })
   }
 
@@ -316,25 +359,27 @@ export function SignIn({ locale, title, onSignedIn }: SignInProps) {
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({ clientId: current.client.clientId }),
         })
-        const linked: { clientId?: number; error?: string } | null = await linkRes.json().catch(() => null)
+        const linked: { clientId?: number; clientName?: string; error?: string } | null = await linkRes
+          .json()
+          .catch(() => null)
         if (!linkRes.ok || !linked?.clientId) {
           setState(signInReducer(current, { type: 'USE_WHATSAPP' }))
           throw new Error(linked?.error || (en ? 'We could not link your account' : 'No pudimos vincular tu cuenta'))
         }
-        await advance({ type: 'CODE_OK', clientId: linked.clientId })
+        await advance({ type: 'CODE_OK', clientId: linked.clientId, clientName: linked.clientName })
         return
       }
 
       if (current.at === 'code') {
         // The phone's own account, linked by the server once Mindbody has the phone.
-        const data = await sendJson<{ token_hash: string; clientId: number }>(
+        const data = await sendJson<{ token_hash: string; clientId: number; clientName?: string }>(
           '/api/portal/auth/verify-otp',
           { phone: current.client.phone, otp_code: value, clientId: current.client.clientId },
           wrongCode
         )
         const { error: sessionError } = await getClient().auth.verifyOtp({ token_hash: data.token_hash, type: 'magiclink' })
         if (sessionError) throw new Error(sessionError.message)
-        await advance({ type: 'CODE_OK', clientId: data.clientId })
+        await advance({ type: 'CODE_OK', clientId: data.clientId, clientName: data.clientName })
         return
       }
 
@@ -347,13 +392,14 @@ export function SignIn({ locale, title, onSignedIn }: SignInProps) {
       }
       // Then the typed WhatsApp: it only proves the phone, the email session
       // stays. Both proved, the typed details go onto the Mindbody account.
-      const data = await sendJson<{ clientId: number }>(
+      const data = await sendJson<{ clientId: number; clientName?: string }>(
         '/api/portal/auth/verify-otp',
         { phone: current.client.phone, otp_code: value, clientId: current.client.clientId, keepSession: true },
         wrongCode
       )
+      let clientName = data.clientName
       if (pending) {
-        await sendJson(
+        const updated = await sendJson<{ client?: { FirstName?: string; LastName?: string } }>(
           '/api/portal/profile',
           {
             clientId: data.clientId,
@@ -367,9 +413,12 @@ export function SignIn({ locale, title, onSignedIn }: SignInProps) {
           en ? 'We could not update your details' : 'No se pudo actualizar tu perfil',
           'PUT'
         )
+        // The name is now the one typed: as Mindbody answered the update.
+        const updatedName = `${updated?.client?.FirstName ?? ''} ${updated?.client?.LastName ?? ''}`.trim()
+        if (updatedName) clientName = updatedName
         setPending(null)
       }
-      await advance({ type: 'CODE_OK', clientId: data.clientId })
+      await advance({ type: 'CODE_OK', clientId: data.clientId, clientName })
     })
   }
 
@@ -524,7 +573,8 @@ export function SignIn({ locale, title, onSignedIn }: SignInProps) {
 
   if (state.at === 'register') {
     const viaWhatsApp = state.via === 'whatsapp'
-    const emailDescribedBy = [emailNeeded ? emailNeededId : '', describedBy ?? ''].filter(Boolean).join(' ') || undefined
+    const emailRequired = emailRequiredFor(state)
+    const emailDescribedBy = [emailRequired ? emailNeededId : '', describedBy ?? ''].filter(Boolean).join(' ') || undefined
     return (
       <form onSubmit={submitRegister} noValidate className="space-y-4">
         {heading(en ? 'Your details' : 'Tus datos')}
@@ -572,23 +622,23 @@ export function SignIn({ locale, title, onSignedIn }: SignInProps) {
         {viaWhatsApp ? (
           <div>
             <label htmlFor={`${id}-reg-email`} className={LABEL}>
-              {emailNeeded ? (en ? 'Email' : 'Correo') : en ? 'Email (optional)' : 'Correo (opcional)'}
+              {emailRequired ? (en ? 'Email' : 'Correo') : en ? 'Email (optional)' : 'Correo (opcional)'}
             </label>
             <input
               id={`${id}-reg-email`}
               type="email"
               inputMode="email"
               autoComplete="email"
-              required={emailNeeded}
+              required={emailRequired}
               value={form.email}
               onChange={(e) => setForm((f) => ({ ...f, email: e.target.value }))}
               disabled={busy}
-              aria-invalid={emailNeeded && !form.email.trim()}
+              aria-invalid={emailRequired && !form.email.trim()}
               aria-describedby={emailDescribedBy}
               placeholder={en ? 'email@example.com' : 'correo@ejemplo.com'}
               className={INPUT}
             />
-            {emailNeeded && (
+            {emailRequired && (
               <p id={emailNeededId} role="alert" className="mt-1 text-xs text-red-600">
                 {en ? 'We need your email to create your account.' : 'Necesitamos tu correo para crear tu cuenta.'}
               </p>

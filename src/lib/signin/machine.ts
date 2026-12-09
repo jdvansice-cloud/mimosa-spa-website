@@ -8,6 +8,8 @@
 // (lib/portal/clientLink.ts). Choosing a client here only says which record
 // the server proves against; it links nothing.
 
+import { isSendableWhatsAppNumber } from '@/lib/portal/phones'
+
 export type SignInVia = 'whatsapp' | 'email'
 
 /** A client as POST /api/portal/auth/lookup answers it. */
@@ -38,7 +40,8 @@ export type SignInState =
   | { at: 'confirm-identity'; via: SignInVia; client: SelectedClient; typedName: string }
   /** The double check of a claimed account: a code to the typed email, then one to the typed WhatsApp. */
   | { at: 'claim-code'; stage: 'email' | 'whatsapp'; client: SelectedClient }
-  | { at: 'done'; clientId: number }
+  /** `clientName`: as the server answered it, for hosts that show who is booking. */
+  | { at: 'done'; clientId: number; clientName?: string }
 
 export type SignInEvent =
   | { type: 'USE_EMAIL' }
@@ -54,8 +57,8 @@ export type SignInEvent =
   | { type: 'REGISTERED'; client: SelectedClient; existingOtherName?: string }
   /** "Es mi cuenta": `client` is the account with the typed email and phone, which both get a code. */
   | { type: 'CLAIM_STARTED'; client: SelectedClient }
-  /** `clientId`: the client the server linked, not the one asked for. */
-  | { type: 'CODE_OK'; clientId: number }
+  /** `clientId`, `clientName`: the client the server linked, not the one asked for. */
+  | { type: 'CODE_OK'; clientId: number; clientName?: string }
   | { type: 'CLAIM_EMAIL_OK' }
 
 export function toSelectedClient(c: ClientOption): SelectedClient {
@@ -70,10 +73,12 @@ export function toSelectedClient(c: ClientOption): SelectedClient {
 /**
  * The code goes by the channel asked for, or by the other one when the client
  * has no address for it (an existing client is offered only the addresses on
- * its record: lib/portal/signInChannels.ts).
+ * its record: lib/portal/signInChannels.ts) or a phone the WhatsApp sender
+ * refuses (a landline).
  */
 function codeState(via: SignInVia, client: SelectedClient): SignInState {
-  const reachable = (v: SignInVia) => Boolean(v === 'whatsapp' ? client.phone : client.email)
+  const reachable = (v: SignInVia) =>
+    v === 'whatsapp' ? Boolean(client.phone) && isSendableWhatsAppNumber(client.phone) : Boolean(client.email)
   const other: SignInVia = via === 'whatsapp' ? 'email' : 'whatsapp'
   return { at: 'code', via: reachable(via) || !reachable(other) ? via : other, client }
 }
@@ -114,7 +119,7 @@ export function signInReducer(s: SignInState, e: SignInEvent): SignInState {
       return { ...s, stage: 'whatsapp' }
     case 'CODE_OK':
       if (s.at === 'code' || (s.at === 'claim-code' && s.stage === 'whatsapp')) {
-        return { at: 'done', clientId: e.clientId }
+        return { at: 'done', clientId: e.clientId, ...(e.clientName ? { clientName: e.clientName } : {}) }
       }
       return s
   }

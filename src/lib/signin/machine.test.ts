@@ -114,6 +114,17 @@ describe('signInReducer, registering', () => {
 
   // An existing client is offered only the addresses on its record
   // (channelsAfterRegistration): one with no email gets the code by WhatsApp.
+  // A landline (507 + 7 digits) cannot take the WhatsApp code: the email
+  // given with it is the only way in.
+  it('sends the code by email when the phone cannot take WhatsApp', () => {
+    const landline = { ...ana, phone: '5072701234' }
+    expect(signInReducer(registering('whatsapp'), { type: 'REGISTERED', client: landline })).toEqual({
+      at: 'code',
+      via: 'email',
+      client: landline,
+    })
+  })
+
   it('sends the code by the other channel when the client has no address for the one asked', () => {
     const noEmail = { ...ana, email: null }
     expect(signInReducer(registering('email'), { type: 'REGISTERED', client: noEmail })).toEqual({
@@ -166,6 +177,14 @@ describe('signInReducer, the code', () => {
       at: 'done',
       clientId: 101,
     })
+  })
+
+  // Hosts show "Reservando como {name}": a number linked to a relative's
+  // record signs in as the relative, and the screen must say so.
+  it('keeps the name the server answered with the client', () => {
+    expect(
+      signInReducer({ at: 'code', via: 'whatsapp', client: ana }, { type: 'CODE_OK', clientId: 101, clientName: 'Ana Pérez' })
+    ).toEqual({ at: 'done', clientId: 101, clientName: 'Ana Pérez' })
   })
 
   it('can change to the other channel from the code screen', () => {

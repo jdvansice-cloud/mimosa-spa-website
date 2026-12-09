@@ -394,7 +394,7 @@ git commit -m "feat(booking): therapists qualified for a treatment and the clien
     | { type: 'CLAIM_EMAIL_OK' }
   function signInReducer(s: SignInState, e: SignInEvent): SignInState
   // SignIn.tsx
-  function SignIn(props: { locale: string; title?: string; onSignedIn(clientId: number): void }): JSX.Element
+  function SignIn(props: { locale: string; title?: string; onSignedIn(clientId: number, clientName?: string): void }): JSX.Element
   ```
   `ClientOption`, `SelectedClient`: same shapes as in `AuthStep.tsx` (move them to `machine.ts` and import them back into `AuthStep.tsx`; no behaviour change there).
 
