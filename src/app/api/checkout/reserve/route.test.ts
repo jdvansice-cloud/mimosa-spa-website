@@ -4,10 +4,20 @@ import { NextRequest } from 'next/server'
 const session = vi.hoisted(() => ({ sessionClientId: vi.fn() }))
 vi.mock('@/lib/portal/ownClient', () => session)
 
-const db = vi.hoisted(() => ({ settings: { data: null as unknown, error: null as unknown } }))
+const db = vi.hoisted(() => ({
+  settings: { data: null as unknown, error: null as unknown },
+  promo: { data: null as unknown, error: null as unknown },
+}))
 vi.mock('@/lib/orders/pipeline', () => ({
   ordersAdminClient: () => ({
-    from: () => ({ select: () => ({ eq: () => ({ maybeSingle: async () => db.settings }) }) }),
+    from: (table: string) => {
+      const result = () => (table === 'promotions' ? db.promo : db.settings)
+      const chain: Record<string, unknown> = {}
+      chain.select = () => chain
+      chain.eq = () => chain
+      chain.maybeSingle = async () => result()
+      return chain
+    },
   }),
 }))
 
@@ -15,8 +25,15 @@ vi.mock('@/lib/nav', () => ({ SITE_URL: 'https://site.example' }))
 
 import { POST } from './route'
 
+const PROMO = {
+  id: 'p1', is_active: true, title_es: 'Dos x uno', valid_from: '2020-01-01', valid_until: '2099-01-01',
+  mindbody_service_ids: ['5', '6'],
+}
+
 const WEEKDAY = '2026-12-10T10:00:00'
 const FRIDAY = '2026-12-11T10:00:00'
+const SATURDAY = '2026-12-12T10:00:00'
+const TWO = [{ sessionTypeId: 5 }, { sessionTypeId: 6 }]
 
 function body(over: Record<string, unknown> = {}) {
   return {
@@ -43,6 +60,7 @@ beforeEach(() => {
     data: { checkout_enabled: true, services_enabled: true, allow_pay_at_spa: true, peak_prepay_required: true, peak_days: [5, 6, 0] },
     error: null,
   }
+  db.promo = { data: PROMO, error: null }
   fetchMock.mockReset().mockResolvedValue(new Response(JSON.stringify({ success: true }), { status: 200 }))
   vi.stubGlobal('fetch', fetchMock)
 })
@@ -73,6 +91,8 @@ describe('POST /api/checkout/reserve', () => {
       body({ services: [] }),
       body({ services: [{ name: 'x' }] }),
       body({ startDateTime: 5 }),
+      body({ startDateTime: 'mañana' }),
+      body({ promotion: 'p1' }),
       null,
     ]) {
       expect((await call(bad)).status).toBe(400)
@@ -102,14 +122,50 @@ describe('POST /api/checkout/reserve', () => {
     expect(fetchMock).not.toHaveBeenCalled()
   })
 
-  it('forwards a promotion on a peak day', async () => {
-    const res = await call(body({ startDateTime: FRIDAY, promotion: { name: 'Dos x uno', serviceIds: [5, 6] } }))
+  it('forwards a real promotion on a peak day, with the server\'s title and ids', async () => {
+    const res = await call(body({ startDateTime: SATURDAY, services: TWO, promotion: { id: 'p1' } }))
     expect(res.status).toBe(200)
-    expect(fetchMock).toHaveBeenCalledTimes(1)
+    const sent = JSON.parse(fetchMock.mock.calls[0][1].body)
+    expect(sent.promotionName).toBe('Dos x uno')
+    expect(sent.promoServiceIds).toEqual([5, 6])
+  })
+
+  it.each([
+    ['unknown id', { data: null, error: null }, TWO],
+    ['inactive', { data: null, error: null }, TWO],
+    ['expired', { data: { ...PROMO, valid_until: '2020-02-01' }, error: null }, TWO],
+    ['not yet valid', { data: { ...PROMO, valid_from: '2099-01-01' }, error: null }, TWO],
+    ['not bookable online', { data: { ...PROMO, mindbody_service_ids: ['5', '5'] }, error: null }, [{ sessionTypeId: 5 }]],
+    ['services missing a promo id', { data: PROMO, error: null }, [{ sessionTypeId: 5 }]],
+  ])('refuses a promotion that is %s', async (_n, promo, services) => {
+    db.promo = promo
+    const res = await call(body({ startDateTime: FRIDAY, services, promotion: { id: 'p1' } }))
+    expect(res.status).toBe(400)
+    expect(await res.json()).toEqual({ error: 'promotion_invalid' })
+    expect(fetchMock).not.toHaveBeenCalled()
+  })
+
+  it('accepts extra services next to the promotion', async () => {
+    const res = await call(body({ services: [...TWO, { sessionTypeId: 99 }], promotion: { id: 'p1' } }))
+    expect(res.status).toBe(200)
+  })
+
+  it('fails closed when the promotion cannot be read', async () => {
+    db.promo = { data: null, error: { message: 'boom' } }
+    const res = await call(body({ startDateTime: SATURDAY, services: TWO, promotion: { id: 'p1' } }))
+    expect(res.status).toBe(500)
+    expect(fetchMock).not.toHaveBeenCalled()
+  })
+
+  it('answers 502 when the booking route cannot be reached', async () => {
+    fetchMock.mockRejectedValue(new Error('ECONNRESET'))
+    const res = await call(body())
+    expect(res.status).toBe(502)
+    expect((await res.json()).error).toBeTruthy()
   })
 
   it('forwards the booking for the session client with the internal credential', async () => {
-    const res = await call(body({ giftCode: 'ABC', promotion: { name: 'Dos x uno', serviceIds: [5, 6] } }))
+    const res = await call(body({ giftCode: 'ABC', services: [{ sessionTypeId: 5, name: 'Masaje', duration: 60 }, { sessionTypeId: 6 }], promotion: { id: 'p1' } }))
     expect(res.status).toBe(200)
     const [url, init] = fetchMock.mock.calls[0]
     expect(String(url).startsWith('https://site.example')).toBe(true)
@@ -121,7 +177,7 @@ describe('POST /api/checkout/reserve', () => {
       clientId: 100012345,
       locationId: 1,
       locationName: 'Costa del Este',
-      services: [{ sessionTypeId: 5, name: 'Masaje', duration: 60 }],
+      services: [{ sessionTypeId: 5, name: 'Masaje', duration: 60 }, { sessionTypeId: 6 }],
       staffId: 9,
       staffRequested: false,
       startDateTime: WEEKDAY,
