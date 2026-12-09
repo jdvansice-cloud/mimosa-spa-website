@@ -289,7 +289,8 @@ export async function getClients(params: {
 export async function addClient(clientData: {
   FirstName: string
   LastName: string
-  Email: string
+  /** Left out for a client registered by WhatsApp without one. */
+  Email?: string
   MobilePhone: string
   BirthDate?: string
   Gender?: string

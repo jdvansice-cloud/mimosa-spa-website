@@ -55,11 +55,14 @@ export async function POST(request: NextRequest) {
     // Handle registration
     if (action === 'register') {
       const { firstName, lastName, email, phone, birthDate, gender } = body
+      // The email is optional: a WhatsApp sign-in asks only for the name. The
+      // phone is not (confirmations go by WhatsApp).
+      const hasEmail = typeof email === 'string' && email.trim() !== ''
 
       // Validate required fields
       const validation = validateRequired(
-        { firstName, lastName, email, phone },
-        ['firstName', 'lastName', 'email', 'phone']
+        { firstName, lastName, phone },
+        ['firstName', 'lastName', 'phone']
       )
 
       if (!validation.valid) {
@@ -70,7 +73,7 @@ export async function POST(request: NextRequest) {
       }
 
       // Basic email validation
-      if (!email.includes('@') || !email.includes('.')) {
+      if (hasEmail && (!email.includes('@') || !email.includes('.'))) {
         return NextResponse.json(
           { error: ERROR_MESSAGES.INVALID_EMAIL },
           { status: 400 }
@@ -86,9 +89,9 @@ export async function POST(request: NextRequest) {
         )
       }
 
-      // 1. Search by email — exact match
+      // 1. Search by email — exact match (when one was given)
       try {
-        const byEmail = await searchClients(email)
+        const byEmail = hasEmail ? await searchClients(email) : []
         const emailMatch = byEmail.find(c =>
           c.Email?.toLowerCase() === email.toLowerCase()
         )
@@ -143,7 +146,7 @@ export async function POST(request: NextRequest) {
         const client = await addClient({
           FirstName: firstName,
           LastName: lastName,
-          Email: email,
+          ...(hasEmail ? { Email: email } : {}),
           MobilePhone: phone,
           BirthDate: birthDate,
           Gender: gender,
@@ -169,7 +172,7 @@ export async function POST(request: NextRequest) {
         // find the existing record now, log the user into it instead of erroring.
         if (/duplicate client/i.test(errorMessage)) {
           try {
-            const byEmail = await searchClients(email)
+            const byEmail = hasEmail ? await searchClients(email) : []
             const emailMatch = byEmail.find(c =>
               c.Email?.toLowerCase() === email.toLowerCase()
             )
@@ -207,8 +210,14 @@ export async function POST(request: NextRequest) {
           )
         }
 
+        // Without an email, the page asks for one and tries again: the
+        // business may require it on every client in Mindbody.
         return NextResponse.json(
-          { error: ERROR_MESSAGES.REGISTRATION_FAILED, details: errorMessage },
+          {
+            error: ERROR_MESSAGES.REGISTRATION_FAILED,
+            details: errorMessage,
+            ...(hasEmail ? {} : { needsEmail: true }),
+          },
           { status: 500 }
         )
       }

@@ -18,22 +18,35 @@ const CLIENT = { Id: 100012345, FirstName: 'Mariela', LastName: 'Quintero', Emai
 const PERSONAL = ['Mariela', 'Quintero', 'mariela.quintero', 'example.com', '6612', '4546']
 
 let caller = 0
-/** A registration, each from another address so the route's rate limit stays out of the way. */
-const register = () =>
+/** A request, each from another address so the route's rate limit stays out of the way. */
+const post = (body: Record<string, unknown>) =>
   POST(
     new NextRequest('https://mimosa.example/api/mindbody/auth', {
       method: 'POST',
       headers: { 'x-forwarded-for': `203.0.113.${++caller}` },
-      body: JSON.stringify({
-        action: 'register',
-        searchText: EMAIL,
-        firstName: 'Mariela',
-        lastName: 'Quintero',
-        email: EMAIL,
-        phone: PHONE,
-      }),
+      body: JSON.stringify(body),
     })
   )
+/** A registration with an email, as the booking widget sends it. */
+const register = () =>
+  post({
+    action: 'register',
+    searchText: EMAIL,
+    firstName: 'Mariela',
+    lastName: 'Quintero',
+    email: EMAIL,
+    phone: PHONE,
+  })
+/** A registration after a WhatsApp sign-in, which asks for no email. */
+const registerByPhone = () =>
+  post({
+    action: 'register',
+    searchText: PHONE,
+    searchType: 'phone',
+    firstName: 'Mariela',
+    lastName: 'Quintero',
+    phone: PHONE,
+  })
 
 let written: () => string
 const expectNothingPersonal = () => {
@@ -98,9 +111,84 @@ describe('POST /api/mindbody/auth, a registration', () => {
     const res = await register()
 
     expect(res.status).toBe(500)
-    expect((await res.json()).details).toBe('Mindbody API error: 400 - Gender is required')
+    const body = await res.json()
+    expect(body.details).toBe('Mindbody API error: 400 - Gender is required')
+    // An email was given: asking for one would not help.
+    expect(body.needsEmail).toBeUndefined()
     expect(written()).toContain('Client creation failed:')
     expect(written()).toContain('Gender is required')
     expectNothingPersonal()
+  })
+})
+
+describe('POST /api/mindbody/auth, a registration without an email', () => {
+  const CLIENT_NO_EMAIL = { ...CLIENT, Email: null }
+
+  it('looks the client up by phone alone and hands back the one found', async () => {
+    mindbody.searchClients.mockResolvedValueOnce([CLIENT_NO_EMAIL])
+
+    const res = await registerByPhone()
+
+    expect(res.status).toBe(200)
+    expect(await res.json()).toEqual({ success: true, client: CLIENT_NO_EMAIL, existingClient: true })
+    expect(mindbody.searchClients).toHaveBeenCalledTimes(1)
+    expect(mindbody.searchClients).toHaveBeenCalledWith(PHONE)
+    expect(mindbody.addClient).not.toHaveBeenCalled()
+    expectNothingPersonal()
+  })
+
+  it('creates the client nobody found without an Email field', async () => {
+    mindbody.searchClients.mockResolvedValue([])
+    mindbody.addClient.mockResolvedValueOnce(CLIENT_NO_EMAIL)
+
+    const res = await registerByPhone()
+
+    expect(res.status).toBe(200)
+    expect(await res.json()).toEqual({ success: true, client: CLIENT_NO_EMAIL })
+    expect(mindbody.searchClients).toHaveBeenCalledTimes(1)
+    expect(mindbody.searchClients).toHaveBeenCalledWith(PHONE)
+    const sent = mindbody.addClient.mock.calls[0][0]
+    expect(sent).toMatchObject({ FirstName: 'Mariela', LastName: 'Quintero', MobilePhone: PHONE })
+    expect(sent).not.toHaveProperty('Email')
+    expectNothingPersonal()
+  })
+
+  it('says an email is needed when Mindbody refuses the client without one', async () => {
+    mindbody.searchClients.mockResolvedValue([])
+    mindbody.addClient.mockRejectedValueOnce(new Error('Mindbody API error: 400 - Email is required'))
+
+    const res = await registerByPhone()
+
+    expect(res.status).toBe(500)
+    expect(await res.json()).toEqual({
+      error: 'No pudimos completar el registro. Por favor, intenta nuevamente.',
+      details: 'Mindbody API error: 400 - Email is required',
+      needsEmail: true,
+    })
+    expectNothingPersonal()
+  })
+
+  it('still refuses a registration without a phone', async () => {
+    const res = await post({ action: 'register', searchText: EMAIL, firstName: 'Mariela', lastName: 'Quintero', email: EMAIL })
+
+    expect(res.status).toBe(400)
+    expect(mindbody.searchClients).not.toHaveBeenCalled()
+    expect(mindbody.addClient).not.toHaveBeenCalled()
+  })
+
+  it('still refuses an email that is not one, as before', async () => {
+    const res = await post({
+      action: 'register',
+      searchText: 'mariela-at-example',
+      firstName: 'Mariela',
+      lastName: 'Quintero',
+      email: 'mariela-at-example',
+      phone: PHONE,
+    })
+
+    expect(res.status).toBe(400)
+    expect((await res.json()).error).toBe('Por favor, ingresa un correo electrónico válido.')
+    expect(mindbody.searchClients).not.toHaveBeenCalled()
+    expect(mindbody.addClient).not.toHaveBeenCalled()
   })
 })
