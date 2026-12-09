@@ -17,6 +17,7 @@ import { recoverOrderPayment, type RecoveryServices } from './paymentRecovery'
 import { fakeSupabase } from '@/lib/testing/fakeSupabase'
 import { holdNotReleased } from './paidStatus'
 import { stuckOrders } from './stuckOrders'
+import { SITE_URL } from '@/lib/nav'
 
 const run = () => runPaidOrderPipeline('o1', 'https://mimosa.example')
 const order = () => world.tables.orders[0]
@@ -126,6 +127,43 @@ describe('runPaidOrderPipeline and the booking route', () => {
 
     expect(world.calls[0]).toBe('book')
     expect(bodies).toEqual([expect.objectContaining({ clientId: 100 })])
+  })
+
+  // The origin a run is given comes from the request's Host: the credential
+  // must go only to the site's own address.
+  it("sends the credential to the site's own address, never to the origin it was given", async () => {
+    vi.stubEnv('CRON_SECRET', 'the-cron-secret')
+    const sent: Array<{ url: string; authorization: string | null }> = []
+    vi.stubGlobal('fetch', async (url: unknown, init?: RequestInit) => {
+      sent.push({ url: String(url), authorization: new Headers(init?.headers).get('authorization') })
+      return bookRoute(url, init)
+    })
+    seedServiceOrder({ status: 'authorized' }, { status: 'authorized', tilopay_tpt: '6590905' })
+
+    expect(await runPaidOrderPipeline('o1', 'https://someone-else.example')).toEqual({ ok: true })
+
+    expect(sent).toEqual([{ url: `${SITE_URL}/api/mindbody/book`, authorization: 'Bearer the-cron-secret' }])
+    expect(SITE_URL).not.toContain('someone-else.example')
+  })
+
+  // The book route did not take the credential (CRON_SECRET missing on one
+  // side): nothing was booked, so nothing is captured, and the hold is left
+  // on the card for the cron and the admin list, not released.
+  it('stops with posting_failed when the book route refuses the credential, leaving the hold and voiding nothing', async () => {
+    vi.stubEnv('CRON_SECRET', 'the-cron-secret')
+    // The request goes out without the credential.
+    vi.stubGlobal('fetch', async (url: unknown, init?: RequestInit) =>
+      bookRoute(url, { ...init, headers: { 'Content-Type': 'application/json' } })
+    )
+    seedServiceOrder({ status: 'authorized' }, { status: 'authorized', tilopay_tpt: '6590905' })
+
+    expect(await run()).toEqual({ ok: false, reason: 'posting_failed' })
+
+    expect(world.calls).toEqual(['book refused'])
+    expect(order()).toMatchObject({ status: 'authorized', failure_code: 'posting_failed', booked_at: null, captured_at: null })
+    expect(String(order().failure_detail)).toContain('book route 401')
+    expect(world.tables.order_payments[0].status).toBe('authorized')
+    expect(world.tables.order_items[0].mindbody_appointment_ids).toBeNull()
   })
 })
 
