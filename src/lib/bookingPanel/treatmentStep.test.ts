@@ -1,0 +1,95 @@
+import { describe, expect, it } from 'vitest'
+import {
+  addableTreatments,
+  byCategory,
+  displayName,
+  lengthChoices,
+  panelTotals,
+} from './treatmentStep'
+import type { ServiceRow } from './services'
+import type { PanelTreatment } from './types'
+
+const t = (id: number, name: string, min: number, cents: number, isAddon = false): PanelTreatment => ({
+  id,
+  name,
+  durationMinutes: min,
+  priceCents: cents,
+  isAddon,
+})
+const row = (id: number, name: string, min: number, cents: number, category: string): ServiceRow => ({
+  ...t(id, name, min, cents),
+  category,
+  description: '',
+})
+
+describe('displayName', () => {
+  it('drops the minutes part', () => {
+    expect(displayName('Mimosa Relax - 60 min')).toBe('Mimosa Relax')
+    expect(displayName('Piedras Calientes (90 min)')).toBe('Piedras Calientes')
+    expect(displayName('Baño de Luna 120min')).toBe('Baño de Luna')
+  })
+
+  it('keeps a name with no minutes, and a name that is only minutes', () => {
+    expect(displayName('Facial Hidratante')).toBe('Facial Hidratante')
+    expect(displayName('60 min')).toBe('60 min')
+  })
+})
+
+describe('lengthChoices', () => {
+  const relax60 = t(49, 'Mimosa Relax - 60 min', 60, 7900)
+  const relax90 = t(50, 'Mimosa Relax - 90 min', 90, 10900)
+  const facial = t(51, 'Facial - 50 min', 50, 6400)
+
+  it('lists every length of the treatment, shortest first', () => {
+    expect(lengthChoices(relax90, [facial, relax90, relax60])).toEqual([relax60, relax90])
+  })
+
+  it('always includes the treatment itself, even when the list lacks it', () => {
+    expect(lengthChoices(relax90, [])).toEqual([relax90])
+    expect(lengthChoices(relax90, [relax60])).toEqual([relax60, relax90])
+  })
+})
+
+describe('panelTotals', () => {
+  it('adds minutes and tax-exclusive cents of treatments and add-ons', () => {
+    expect(
+      panelTotals([t(49, 'Relax', 60, 7900)], [t(10, 'Exfoliación', 20, 2900, true)]),
+    ).toEqual({ minutes: 80, priceCents: 10800 })
+    expect(panelTotals([], [])).toEqual({ minutes: 0, priceCents: 0 })
+  })
+})
+
+describe('addableTreatments', () => {
+  const main = [
+    row(50, 'Mimosa Relax - 90 min', 90, 10900, 'Masajes'),
+    row(49, 'Mimosa Relax - 60 min', 60, 7900, 'Masajes'),
+    row(51, 'Facial - 50 min', 50, 6400, 'Faciales'),
+    row(52, 'Piedras - 60 min', 60, 8500, 'Masajes'),
+  ]
+
+  it('offers one row per treatment (its shortest length), in the list order', () => {
+    expect(addableTreatments(main, []).map((r) => r.id)).toEqual([49, 51, 52])
+  })
+
+  it('leaves out treatments already chosen, in any length', () => {
+    expect(addableTreatments(main, [t(50, 'Mimosa Relax - 90 min', 90, 10900)]).map((r) => r.id)).toEqual([
+      51, 52,
+    ])
+  })
+})
+
+describe('byCategory', () => {
+  it('groups rows by category in first-seen order', () => {
+    const rows = [
+      row(1, 'A', 60, 1, 'Masajes'),
+      row(2, 'B', 60, 1, 'Faciales'),
+      row(3, 'C', 60, 1, 'Masajes'),
+      row(4, 'D', 60, 1, ''),
+    ]
+    expect(byCategory(rows).map((g) => [g.category, g.rows.map((r) => r.id)])).toEqual([
+      ['Masajes', [1, 3]],
+      ['Faciales', [2]],
+      ['', [4]],
+    ])
+  })
+})

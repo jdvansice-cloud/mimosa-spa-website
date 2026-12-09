@@ -7,6 +7,7 @@ import { getServerSettings } from '@/lib/settings'
 import { GoogleTagManager, PageViewTracker } from '@/components/analytics'
 import { SITE_URL, FEATURES } from '@/lib/nav'
 import { BagDrawer } from '@/components/bag/BagDrawer'
+import { BookingPanel } from '@/components/bookingPanel/BookingPanel'
 import '@/app/globals.css'
 
 const cormorant = Cormorant_Garamond({
@@ -116,6 +117,7 @@ export default async function LocaleLayout({
             <Footer />
             <MobileBottomNav />
             {FEATURES.bag && <BagDrawer locale={locale} />}
+            {FEATURES.bookingPanel && <BookingPanel locale={locale} />}
           </div>
         </NextIntlClientProvider>
       </body>

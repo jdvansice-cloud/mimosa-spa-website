@@ -1,0 +1,58 @@
+import { lengthOptions, lengthStem } from './lengths'
+import type { ServiceRow } from './services'
+import type { PanelTreatment } from './types'
+
+const MINUTES_SUFFIX = /\s*(\(|-)?\s*\d+\s*min\)?\s*$/i
+
+/** "Mimosa Relax - 60 min" -> "Mimosa Relax": the card names the treatment, the buttons its length. */
+export function displayName(name: string): string {
+  const short = name.replace(MINUTES_SUFFIX, '').trim()
+  return short || name
+}
+
+/** The lengths to offer for a chosen treatment: its group from `all`, never without itself. */
+export function lengthChoices(t: PanelTreatment, all: PanelTreatment[]): PanelTreatment[] {
+  const options = lengthOptions(t, all)
+  if (options.some((o) => o.id === t.id)) return options
+  return [...options, t].sort((a, b) => a.durationMinutes - b.durationMinutes)
+}
+
+/** The footer's total minutes and tax-exclusive price (display only; the server prices the order). */
+export function panelTotals(
+  treatments: PanelTreatment[],
+  addons: PanelTreatment[],
+): { minutes: number; priceCents: number } {
+  const all = [...treatments, ...addons]
+  return {
+    minutes: all.reduce((sum, x) => sum + x.durationMinutes, 0),
+    priceCents: all.reduce((sum, x) => sum + x.priceCents, 0),
+  }
+}
+
+/**
+ * "+ Añadir otro tratamiento": one row per treatment (its shortest length; the card
+ * then offers the others), without the treatments already chosen in any length.
+ */
+export function addableTreatments(main: ServiceRow[], chosen: PanelTreatment[]): ServiceRow[] {
+  const taken = new Set(chosen.map((x) => lengthStem(x.name)))
+  const shortest = new Map<string, ServiceRow>()
+  for (const r of main) {
+    const stem = lengthStem(r.name)
+    if (taken.has(stem)) continue
+    const seen = shortest.get(stem)
+    if (!seen || r.durationMinutes < seen.durationMinutes) shortest.set(stem, r)
+  }
+  const keep = new Set(shortest.values())
+  return main.filter((r) => keep.has(r))
+}
+
+/** Rows grouped by category, in the order the categories first appear. */
+export function byCategory(rows: ServiceRow[]): { category: string; rows: ServiceRow[] }[] {
+  const groups = new Map<string, ServiceRow[]>()
+  for (const r of rows) {
+    const list = groups.get(r.category)
+    if (list) list.push(r)
+    else groups.set(r.category, [r])
+  }
+  return [...groups].map(([category, list]) => ({ category, rows: list }))
+}

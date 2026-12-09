@@ -44,6 +44,8 @@ interface PanelState {
   back(): void
   setLength(t: PanelTreatment): void
   addTreatment(t: PanelTreatment): void
+  /** Take a treatment out of the appointment; never the last one, never in promotion mode. */
+  removeTreatment(id: number): void
   toggleAddon(a: PanelTreatment): void
   setLocation(l: PanelChoice['location'], offeredIds: number[]): void
   setStaffMode(m: 'mine' | 'best'): void
@@ -144,6 +146,12 @@ export const useBookingPanel = create<PanelState>()((set, get) => ({
     set((s) => {
       if (s.mode === 'promotion' || s.treatments.some((x) => x.id === t.id)) return {}
       return { treatments: [...s.treatments, t] }
+    }),
+
+  removeTreatment: (id) =>
+    set((s) => {
+      if (s.mode === 'promotion' || s.treatments.length <= 1) return {}
+      return { treatments: s.treatments.filter((x) => x.id !== id) }
     }),
 
   toggleAddon: (a) =>

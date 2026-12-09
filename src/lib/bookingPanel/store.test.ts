@@ -151,6 +151,20 @@ describe('treatments', () => {
     expect(s().treatments).toEqual([relax60])
   })
 
+  it('removeTreatment removes one, never the last, and not in promotion mode', () => {
+    s().open({ treatment: relax60 })
+    s().addTreatment(facial)
+    s().removeTreatment(relax60.id)
+    expect(s().treatments).toEqual([facial])
+    s().removeTreatment(facial.id)
+    expect(s().treatments).toEqual([facial])
+    s().open({
+      promotion: { id: 'p1', name: 'Promo', serviceIds: [1, 3], treatments: [relax60, facial] },
+    })
+    s().removeTreatment(facial.id)
+    expect(s().treatments).toEqual([relax60, facial])
+  })
+
   it('toggleAddon adds and removes', () => {
     s().toggleAddon(addonA)
     expect(s().addons).toEqual([addonA])
