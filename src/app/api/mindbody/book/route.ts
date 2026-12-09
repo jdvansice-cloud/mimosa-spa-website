@@ -148,6 +148,8 @@ export async function POST(request: NextRequest) {
     // and was not paid online. Checked before anything is booked or removed.
     let replaceId: number | null = null
     let replacedBookingId: string | null = null
+    // Every appointment of the replaced booking, from its own row (never from the request).
+    let replacedAppointmentIds: number[] = []
     if (replaceAppointmentId !== undefined && replaceAppointmentId !== null && replaceAppointmentId !== '') {
       replaceId = Number(replaceAppointmentId)
       if (!Number.isSafeInteger(replaceId) || replaceId <= 0) {
@@ -165,6 +167,7 @@ export async function POST(request: NextRequest) {
         return NextResponse.json({ error: refused.error, reason: target.reason }, { status: refused.status })
       }
       replacedBookingId = target.booking.id
+      replacedAppointmentIds = target.appointmentIds?.length ? target.appointmentIds : [replaceId]
     }
 
     // CRITICAL: Verify the client exists in Mindbody and has a name
@@ -621,43 +624,51 @@ export async function POST(request: NextRequest) {
       console.error('Error saving booking to Supabase:', supabaseError)
     }
 
-    // Cancel old appointment if this is a replacement (checked above: this client's, not started, not paid)
+    // Cancel the old booking if this is a replacement (checked above: this
+    // client's, not started, not paid): every one of its appointments, as the
+    // site books one per treatment and add-on. The ids come from that booking's
+    // own row. The row is marked cancelled, and the change message sent, only
+    // when all of them are gone.
     let replacedOldAppointment = false
     if (replaceId !== null) {
-      const oldId = replaceId
-      try {
-        replacedOldAppointment = await removeAppointment(oldId)
-
-        if (replacedOldAppointment) {
-          // Update old booking status in Supabase (the row the check above found)
-          try {
-            const supabase = getSupabaseAdmin()
-            await supabase
-              .from('bookings')
-              .update({ status: 'cancelled' })
-              .eq('id', replacedBookingId)
-          } catch (updateErr) {
-            console.error('Error updating old booking status:', updateErr)
+      let removedAll = true
+      for (const oldId of replacedAppointmentIds) {
+        try {
+          if (!(await removeAppointment(oldId))) {
+            removedAll = false
+            console.warn('Could not cancel old appointment', oldId, '— new booking still confirmed')
           }
-
-          // Send a single "cambio de cita" message with the new appointment details
-          if (watiNotificationData) {
-            try {
-              const watiResult = await sendBookingChange(watiNotificationData)
-              whatsappSent = watiResult.result
-              if (!watiResult.result) {
-                console.warn('WhatsApp change notification failed:', watiResult.error)
-              }
-            } catch (changeWatiErr) {
-              console.error('Error sending change WhatsApp:', changeWatiErr)
-            }
-          }
-        } else {
-          console.warn('Could not cancel old appointment', oldId, '— new booking still confirmed')
+        } catch (cancelErr) {
+          removedAll = false
+          console.error('Error cancelling old appointment', oldId, cancelErr)
+          // Don't fail the response — new booking is already created
         }
-      } catch (cancelErr) {
-        console.error('Error cancelling old appointment:', cancelErr)
-        // Don't fail the response — new booking is already created
+      }
+      replacedOldAppointment = removedAll && replacedAppointmentIds.length > 0
+      if (replacedOldAppointment) {
+        // Update old booking status in Supabase (the row the check above found)
+        try {
+          const supabase = getSupabaseAdmin()
+          await supabase
+            .from('bookings')
+            .update({ status: 'cancelled' })
+            .eq('id', replacedBookingId)
+        } catch (updateErr) {
+          console.error('Error updating old booking status:', updateErr)
+        }
+
+        // Send a single "cambio de cita" message with the new appointment details
+        if (watiNotificationData) {
+          try {
+            const watiResult = await sendBookingChange(watiNotificationData)
+            whatsappSent = watiResult.result
+            if (!watiResult.result) {
+              console.warn('WhatsApp change notification failed:', watiResult.error)
+            }
+          } catch (changeWatiErr) {
+            console.error('Error sending change WhatsApp:', changeWatiErr)
+          }
+        }
       }
     }
 

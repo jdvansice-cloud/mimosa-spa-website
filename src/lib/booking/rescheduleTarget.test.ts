@@ -111,6 +111,7 @@ describe('rescheduleTarget', () => {
     const orderItems = [{ id: 'line-1', mindbody_appointment_ids: [7001] }]
     expect(await rescheduleTarget(db({ orderItems }), 9001, 111, NOW)).toEqual({
       ok: true,
+      appointmentIds: [9001, 9002],
       booking: {
         id: 'booking-1',
         locationId: 1,
@@ -134,6 +135,16 @@ describe('rescheduleTarget', () => {
       ok: true,
       booking: { locationName: null, services: [], staffId: null, therapistName: null, staffRequested: false },
     })
+  })
+
+  it('lists every appointment of the booking, the asked one first, from the row itself', async () => {
+    const target = await rescheduleTarget(db(), 9002, 111, NOW)
+    expect(target).toMatchObject({ ok: true, appointmentIds: [9002, 9001] })
+  })
+
+  it('reads appointment ids handed back as text, and drops what is not an id', async () => {
+    const target = await rescheduleTarget(db({ booking: { mindbody_appointment_ids: [9001, '9002', 'x', 0, 9001] } }), 9001, 111, NOW)
+    expect(target).toMatchObject({ ok: true, appointmentIds: [9001, 9002] })
   })
 
   it('reads a client id the database hands back as text', async () => {

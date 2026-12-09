@@ -2,6 +2,7 @@
 
 import { create } from 'zustand'
 import { persist, createJSONStorage, type StateStorage } from 'zustand/middleware'
+import { sessionPrice } from './appointmentPrice'
 import { track } from '@/lib/track'
 import type { DeliveryMethod } from '@/lib/giftshop/delivery'
 import type { TreatmentSelection } from '@/lib/giftshop/treatmentCard'
@@ -38,6 +39,12 @@ export interface BagSession {
   /** Promotion name and its treatment ids, for display only. */
   promotionName?: string
   promoServiceIds?: number[]
+  /**
+   * The promotion's flat price for its treatments, tax-exclusive, in cents
+   * (display only: a promotion is paid at the spa). Absent on bags saved
+   * before it was kept: those total as the sum of their services.
+   */
+  promotionPriceCents?: number
 }
 
 export interface BagGiftCard {
@@ -175,7 +182,8 @@ export const selectBagCount = (s: Pick<BagState, 'session' | 'giftCards'>): numb
 
 /** Client-side display totals (cents). Server totals are authoritative at checkout. */
 export function bagDisplayTotals(s: Pick<BagState, 'session' | 'giftCards'>) {
-  const servicesNet = s.session?.services.reduce((sum, x) => sum + x.priceCents, 0) ?? 0
+  // A promotion's treatments at its price (sessionPrice); without one, the sum of the services.
+  const servicesNet = s.session ? sessionPrice(s.session).subtotalCents : 0
   const itbms = Math.round(servicesNet * 0.07)
   const giftCards = s.giftCards.reduce((sum, g) => sum + g.amountCents, 0)
   return {

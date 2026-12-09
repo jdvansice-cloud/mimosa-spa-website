@@ -1,7 +1,7 @@
 'use client'
 
 import { useEffect, useLayoutEffect, useRef } from 'react'
-import { useBookingPanel, type PanelStep } from '@/lib/bookingPanel/store'
+import { selectBackLocked, useBookingPanel, type PanelStep } from '@/lib/bookingPanel/store'
 import { track } from '@/lib/track'
 import { PanelFrame } from './PanelFrame'
 import { StepTreatment } from './StepTreatment'
@@ -26,6 +26,8 @@ export function BookingPanel({ locale }: { locale: string }) {
   const mode = useBookingPanel((s) => s.mode)
   const close = useBookingPanel((s) => s.close)
   const back = useBookingPanel((s) => s.back)
+  // No "‹" while "Cambiar mi cita" is sent, nor on "Listo, cambiamos tu cita".
+  const backLocked = useBookingPanel(selectBackLocked)
 
   // Reschedule changes day, time and therapist only: steps 1–2 are never shown.
   const floor: PanelStep = mode === 'reschedule' ? 3 : 1
@@ -76,7 +78,7 @@ export function BookingPanel({ locale }: { locale: string }) {
       locale={locale}
       step={shown}
       onClose={close}
-      onBack={shown > floor ? back : undefined}
+      onBack={shown > floor && !backLocked ? back : undefined}
     >
       {shown === 1 && <StepTreatment locale={locale} />}
       {shown === 2 && <StepSpa locale={locale} />}

@@ -61,7 +61,16 @@ export function promotionForPanel(data: unknown, locale: string): PanelPromotion
 
   const es = typeof d.title_es === 'string' ? d.title_es : ''
   const en = typeof d.title_en === 'string' && d.title_en.trim() ? d.title_en : es
-  return { id: d.id, name: locale === 'en' ? en : es, serviceIds, treatments }
+  // The promotion's price in dollars, before ITBMS: its treatments cost that together.
+  const price = typeof d.price === 'number' || typeof d.price === 'string' ? Number(d.price) : NaN
+  const priceCents = Number.isFinite(price) && price >= 0 ? Math.round(price * 100) : undefined
+  return {
+    id: d.id,
+    name: locale === 'en' ? en : es,
+    serviceIds,
+    ...(priceCents !== undefined ? { priceCents } : {}),
+    treatments,
+  }
 }
 
 /** Loads a promotion for the panel; null when it can't be booked in the panel (see promotionForPanel) or the read failed. */

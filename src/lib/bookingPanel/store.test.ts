@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it } from 'vitest'
-import { useBookingPanel } from './store'
+import { selectBackLocked, useBookingPanel } from './store'
 import type { PanelStaff, PanelTreatment } from './types'
 
 const t = (id: number, name: string, min = 60, isAddon = false): PanelTreatment => ({
@@ -22,6 +22,8 @@ const s = () => useBookingPanel.getState()
 
 beforeEach(() => {
   useBookingPanel.getState().close()
+  // A send in flight outlives open(): clear the one a test left.
+  useBookingPanel.setState({ rescheduleSending: null })
   useBookingPanel.getState().open({})
 })
 
@@ -56,6 +58,19 @@ describe('open', () => {
     expect(s().step).toBe(1)
     expect(s().treatments).toEqual([relax60, facial])
     expect(s().promotion).toEqual({ id: 'p1', name: 'Promo', serviceIds: [1, 3] })
+  })
+
+  it('promotion mode and resume keep the promotion price, and choice() hands it on', () => {
+    s().open({ promotion: { id: 'p1', name: 'Promo', serviceIds: [1, 3], priceCents: 12900, treatments: [relax60, facial] } })
+    expect(s().promotion).toEqual({ id: 'p1', name: 'Promo', serviceIds: [1, 3], priceCents: 12900 })
+    s().open({
+      resume: {
+        choice: { location: cde, treatments: [relax60, facial], addons: [], staff: null, promotion: { id: 'p1', name: 'Promo', serviceIds: [1, 3], priceCents: 12900 } },
+        date: '2026-12-20',
+        time: '10:00',
+      },
+    })
+    expect(s().choice()?.promotion).toEqual({ id: 'p1', name: 'Promo', serviceIds: [1, 3], priceCents: 12900 })
   })
 
   it('reschedule opens at step 3 and back never goes below 3', () => {
@@ -271,5 +286,107 @@ describe('choice()', () => {
     s().setDate('2026-12-20')
     s().setTime('10:00')
     expect(s().choice()?.promotion).toEqual({ id: 'p', name: 'P', serviceIds: [1] })
+  })
+})
+
+describe('"Cambiar mi cita": one send, and none after the change', () => {
+  /** Rescheduling appointment 99, at step 4 with a time picked. */
+  const atStep4 = () => {
+    s().open({
+      reschedule: { appointmentId: 99, choice: { location: cde, treatments: [relax60], addons: [addonA], staff: ana } },
+      entry: 'reschedule',
+    })
+    s().goTo(4)
+    s().setDate('2026-12-20')
+    s().setTime('10:00')
+  }
+
+  it('hands out the appointment once while it is on the wire', () => {
+    atStep4()
+    expect(s().beginReschedule()).toBe(99)
+    expect(s().beginReschedule()).toBeNull()
+    expect(s().rescheduleSending).toBe(99)
+  })
+
+  it('a step 4 shown afresh cannot send again while one is on the wire (back, then Siguiente)', () => {
+    atStep4()
+    expect(s().beginReschedule()).toBe(99)
+    s().back() // locked while sending
+    expect(s().step).toBe(4)
+    s().goTo(3)
+    s().next()
+    expect(s().beginReschedule()).toBeNull()
+  })
+
+  it('a closed and re-opened panel cannot send again while one is on the wire', () => {
+    atStep4()
+    expect(s().beginReschedule()).toBe(99)
+    s().close()
+    atStep4()
+    expect(s().beginReschedule()).toBeNull()
+  })
+
+  it('after a refusal or a failure the button sends again', () => {
+    atStep4()
+    expect(s().beginReschedule()).toBe(99)
+    s().endReschedule(99, false)
+    expect(s()).toMatchObject({ rescheduleSending: null, replaceAppointmentId: 99, rescheduled: false })
+    expect(s().beginReschedule()).toBe(99)
+  })
+
+  it('after the change: replaceAppointmentId is null, nothing more is sent, back is locked', () => {
+    atStep4()
+    expect(s().beginReschedule()).toBe(99)
+    s().endReschedule(99, true)
+    expect(s()).toMatchObject({ rescheduleSending: null, replaceAppointmentId: null, rescheduled: true })
+    expect(s().beginReschedule()).toBeNull()
+    expect(selectBackLocked(s())).toBe(true)
+    s().back()
+    expect(s().step).toBe(4)
+    // Even a step 4 shown afresh, with the old appointment answered "replaced: false".
+    s().goTo(3)
+    s().next()
+    expect(s().beginReschedule()).toBeNull()
+  })
+
+  it('back is locked while sending and free otherwise', () => {
+    atStep4()
+    expect(selectBackLocked(s())).toBe(false)
+    s().beginReschedule()
+    expect(selectBackLocked(s())).toBe(true)
+    s().endReschedule(99, false)
+    expect(selectBackLocked(s())).toBe(false)
+    s().back()
+    expect(s().step).toBe(3)
+  })
+
+  it('an answer for another send changes nothing', () => {
+    atStep4()
+    s().beginReschedule()
+    s().endReschedule(42, true)
+    expect(s()).toMatchObject({ rescheduleSending: 99, replaceAppointmentId: 99, rescheduled: false })
+  })
+
+  it('a change that lands after the panel was opened for something else leaves that panel alone', () => {
+    atStep4()
+    s().beginReschedule()
+    s().open({ treatment: relax60 })
+    s().endReschedule(99, true)
+    expect(s()).toMatchObject({ mode: 'book', rescheduleSending: null, rescheduled: false })
+    expect(selectBackLocked(s())).toBe(false)
+  })
+
+  it('a new opening starts unchanged', () => {
+    atStep4()
+    s().beginReschedule()
+    s().endReschedule(99, true)
+    atStep4()
+    expect(s()).toMatchObject({ replaceAppointmentId: 99, rescheduled: false })
+    expect(s().beginReschedule()).toBe(99)
+  })
+
+  it('never hands out an appointment outside reschedule mode', () => {
+    s().open({ treatment: relax60 })
+    expect(s().beginReschedule()).toBeNull()
   })
 })

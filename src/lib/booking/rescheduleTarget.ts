@@ -14,11 +14,18 @@ export type RescheduleTarget =
         therapistName: string | null
         staffRequested: boolean
       }
+      /**
+       * Every Mindbody appointment of that booking (the site books one per
+       * treatment and add-on), the asked one included: a replacement cancels
+       * them all. Kept out of `booking`, which the browser is sent.
+       */
+      appointmentIds: number[]
     }
   | { ok: false; reason: 'not_found' | 'not_yours' | 'started' | 'paid' }
 
 interface BookingRow {
   id: string
+  mindbody_appointment_ids: Array<number | string> | null
   mindbody_client_id: number | string | null
   location_id: number
   location_name: string | null
@@ -47,7 +54,7 @@ export async function rescheduleTarget(
 ): Promise<RescheduleTarget> {
   const { data: row, error } = await supabase
     .from('bookings')
-    .select('id, mindbody_client_id, location_id, location_name, appointment_start, services, staff_id, therapist_name, staff_requested')
+    .select('id, mindbody_client_id, mindbody_appointment_ids, location_id, location_name, appointment_start, services, staff_id, therapist_name, staff_requested')
     .contains('mindbody_appointment_ids', [appointmentId])
     .eq('status', 'confirmed')
     .limit(1)
@@ -67,8 +74,16 @@ export async function rescheduleTarget(
   if (paidError) throw new Error(`the order lines of appointment ${appointmentId} could not be read: ${paidError.message}`)
   if ((paidLines ?? []).length > 0) return { ok: false, reason: 'paid' }
 
+  // The row was found by `appointmentId`, so it is always among them.
+  const appointmentIds = [appointmentId]
+  for (const raw of row.mindbody_appointment_ids ?? []) {
+    const n = Number(raw)
+    if (Number.isSafeInteger(n) && n > 0 && !appointmentIds.includes(n)) appointmentIds.push(n)
+  }
+
   return {
     ok: true,
+    appointmentIds,
     booking: {
       id: row.id,
       locationId: row.location_id,

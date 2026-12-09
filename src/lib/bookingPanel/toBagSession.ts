@@ -28,6 +28,7 @@ export function toBagSession(c: PanelChoice, slotStaffIds: number[]): BagSession
           promotionId: c.promotion.id,
           promotionName: c.promotion.name,
           promoServiceIds: c.promotion.serviceIds,
+          ...(c.promotion.priceCents !== undefined ? { promotionPriceCents: c.promotion.priceCents } : {}),
         }
       : {}),
   }
@@ -64,6 +65,7 @@ export function fromBagSession(s: BagSession): {
       id: s.promotionId,
       name: s.promotionName ?? '',
       serviceIds: s.promoServiceIds ?? [],
+      ...(s.promotionPriceCents !== undefined ? { priceCents: s.promotionPriceCents } : {}),
     }
   }
   return { choice, date: s.startDateTime.slice(0, 10), time: s.startDateTime.slice(11, 16) }

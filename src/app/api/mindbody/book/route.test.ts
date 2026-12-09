@@ -377,6 +377,80 @@ describe('POST /api/mindbody/book, who the booking is for', () => {
       expect(wati.sendBookingConfirmation).not.toHaveBeenCalled()
     })
 
+    /** Ana's booking 9001 + 9002: a massage and its add-on, booked as two Mindbody appointments. */
+    const twoAppointments = () =>
+      replacement.rescheduleTarget.mockResolvedValue({
+        ok: true,
+        appointmentIds: [9001, 9002],
+        booking: {
+          id: 'booking-1', locationId: 1, locationName: 'Mimosa Costa del Este', appointmentStart: '2030-01-08T15:00:00-05:00',
+          services: [
+            { sessionTypeId: 11, name: 'Masaje Relajante', duration: 60 },
+            { sessionTypeId: 12, name: 'Exfoliación de pies', duration: 15 },
+          ],
+          staffId: 55, therapistName: 'Laura', staffRequested: true,
+        },
+      })
+    const withAddOn = (over: Record<string, unknown> = {}) =>
+      aMassage({
+        services: [
+          { sessionTypeId: 11, duration: 60, name: 'Masaje Relajante' },
+          { sessionTypeId: 12, duration: 15, name: 'Exfoliación de pies' },
+        ],
+        ...over,
+      })
+    const removed = () => mindbody.removeAppointment.mock.calls.map(([id]) => id)
+
+    it('cancels every appointment of the replaced booking (one per treatment and add-on), not just the one asked', async () => {
+      twoAppointments()
+      mindbody.addMultipleAppointments.mockResolvedValue({ success: true, appointments: [{ Id: 7001 }, { Id: 7002 }] })
+
+      const res = await post(withAddOn({ replaceAppointmentId: '9001' }))
+
+      expect(res.status).toBe(200)
+      expect(await res.json()).toMatchObject({ success: true, replaced: true })
+      expect(removed()).toEqual([9001, 9002])
+      expect(wati.sendBookingChange).toHaveBeenCalledTimes(1)
+    })
+
+    it('never cancels an id the replaced booking’s row does not hold, whatever the request names', async () => {
+      twoAppointments()
+      mindbody.addMultipleAppointments.mockResolvedValue({ success: true, appointments: [{ Id: 7001 }, { Id: 7002 }] })
+
+      await post(withAddOn({ replaceAppointmentId: '9001', replaceAppointmentIds: [7777], appointmentIds: [8888] }))
+
+      expect(removed()).toEqual([9001, 9002])
+      for (const id of [7777, 8888, 7001, 7002]) expect(mindbody.removeAppointment).not.toHaveBeenCalledWith(id)
+    })
+
+    it('when one of them cannot be cancelled: not replaced, no change message, the log names it by its Mindbody id', async () => {
+      twoAppointments()
+      mindbody.removeAppointment.mockImplementation(async (id: number) => id !== 9002)
+
+      const res = await post(withAddOn({ replaceAppointmentId: '9001' }))
+
+      expect(res.status).toBe(200)
+      expect(await res.json()).toMatchObject({ success: true, replaced: false })
+      expect(removed()).toEqual([9001, 9002])
+      expect(wati.sendBookingChange).not.toHaveBeenCalled()
+      expect(written()).toContain('9002')
+      expectNothingPersonal()
+    })
+
+    it('a cancellation that throws is caught and the others still go', async () => {
+      twoAppointments()
+      mindbody.removeAppointment.mockImplementation(async (id: number) => {
+        if (id === 9001) throw new Error('Mindbody timeout')
+        return true
+      })
+
+      const res = await post(withAddOn({ replaceAppointmentId: '9001' }))
+
+      expect(res.status).toBe(200)
+      expect(await res.json()).toMatchObject({ success: true, replaced: false })
+      expect(removed()).toEqual([9001, 9002])
+    })
+
     it('does not ask about a replacement when there is none', async () => {
       const res = await post(aMassage())
 

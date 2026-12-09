@@ -1,6 +1,7 @@
 import { lengthOptions, lengthStem } from './lengths'
 import type { ServiceRow } from './services'
-import type { PanelTreatment } from './types'
+import { appointmentPrice } from '@/lib/bag/appointmentPrice'
+import type { PanelChoice, PanelTreatment } from './types'
 
 const MINUTES_SUFFIX = /\s*(\(|-)?\s*\d+\s*min\)?\s*$/i
 
@@ -21,11 +22,13 @@ export function lengthChoices(t: PanelTreatment, all: PanelTreatment[]): PanelTr
 export function panelTotals(
   treatments: PanelTreatment[],
   addons: PanelTreatment[],
+  promotion?: PanelChoice['promotion'] | null,
 ): { minutes: number; priceCents: number } {
   const all = [...treatments, ...addons]
   return {
     minutes: all.reduce((sum, x) => sum + x.durationMinutes, 0),
-    priceCents: all.reduce((sum, x) => sum + x.priceCents, 0),
+    // A promotion's treatments at its price, the rest at their own (appointmentPrice).
+    priceCents: appointmentPrice(all, promotion).subtotalCents,
   }
 }
 

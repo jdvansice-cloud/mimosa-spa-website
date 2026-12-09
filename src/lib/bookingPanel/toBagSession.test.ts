@@ -43,6 +43,12 @@ describe('toBagSession', () => {
     const s = toBagSession({ ...choice, promotion: { id: 'p1', name: 'Dos x uno', serviceIds: [49, 50] } }, [7])
     expect(s).toMatchObject({ promotionId: 'p1', promotionName: 'Dos x uno', promoServiceIds: [49, 50] })
   })
+  it('carries the promotion price, and none when the promotion has none', () => {
+    const priced = toBagSession({ ...choice, promotion: { id: 'p1', name: 'Dos x uno', serviceIds: [49, 50], priceCents: 12900 } }, [7])
+    expect(priced.promotionPriceCents).toBe(12900)
+    const unpriced = toBagSession({ ...choice, promotion: { id: 'p1', name: 'Dos x uno', serviceIds: [49, 50] } }, [7])
+    expect('promotionPriceCents' in unpriced).toBe(false)
+  })
   it('has no promotion fields without a promotion', () => {
     expect('promotionId' in toBagSession(choice, [7])).toBe(false)
   })
@@ -53,6 +59,11 @@ describe('fromBagSession', () => {
     const c = { ...choice, promotion: { id: 'p1', name: 'Dos x uno', serviceIds: [49, 50] } }
     const { choice: back, date, time } = fromBagSession(toBagSession(c, [7]))
     expect({ ...back, date, time }).toEqual(c)
+  })
+  it('round-trips the promotion price (bag "Cambiar" keeps it)', () => {
+    const c = { ...choice, promotion: { id: 'p1', name: 'Dos x uno', serviceIds: [49, 50], priceCents: 12900 } }
+    const { choice: back } = fromBagSession(toBagSession(c, [7]))
+    expect(back.promotion).toEqual({ id: 'p1', name: 'Dos x uno', serviceIds: [49, 50], priceCents: 12900 })
   })
   it('gives staff null for a best-time session', () => {
     const { choice: back } = fromBagSession(toBagSession({ ...choice, staff: null }, [3]))

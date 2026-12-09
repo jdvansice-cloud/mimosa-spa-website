@@ -57,6 +57,18 @@ describe('panelTotals', () => {
     ).toEqual({ minutes: 80, priceCents: 10800 })
     expect(panelTotals([], [])).toEqual({ minutes: 0, priceCents: 0 })
   })
+
+  it('the footer of a promotion: its treatments at the promotion price, add-ons on top', () => {
+    const treatments = [t(49, 'Relax', 60, 7900), t(61, 'Facial', 30, 4000)]
+    const promotion = { id: 'p', name: 'Relax + Facial', serviceIds: [49, 61], priceCents: 9900 }
+    expect(panelTotals(treatments, [t(10, 'Exfoliación', 20, 2900, true)], promotion)).toEqual({ minutes: 110, priceCents: 12800 })
+  })
+
+  it('a promotion without a price, or none: the plain sum, as before', () => {
+    const treatments = [t(49, 'Relax', 60, 7900), t(61, 'Facial', 30, 4000)]
+    expect(panelTotals(treatments, [], { id: 'p', name: 'P', serviceIds: [49, 61] }).priceCents).toBe(11900)
+    expect(panelTotals(treatments, [], null).priceCents).toBe(11900)
+  })
 })
 
 describe('addableTreatments', () => {

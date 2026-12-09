@@ -5,6 +5,7 @@ import Link from 'next/link'
 import { useTranslations } from 'next-intl'
 import { Calendar, Gift, Loader2, ShoppingBag, Tag, X } from 'lucide-react'
 import { bagDisplayTotals, useBagStore, type BagSession } from '@/lib/bag/store'
+import { sessionPrice } from '@/lib/bag/appointmentPrice'
 import { checkoutOrderBody } from '@/lib/bag/checkoutPayload'
 import { track } from '@/lib/track'
 import { FEATURES, GIFT_SHOP_PATH } from '@/lib/nav'
@@ -252,6 +253,8 @@ export function CheckoutClient({ locale }: { locale: string }) {
   }, [clientId])
 
   const totals = bagDisplayTotals({ session, giftCards })
+  // The appointment's lines: a promotion as one line at its price, the rest each at its own.
+  const priced = session ? sessionPrice(session) : null
 
   // Booking panel: the choices the rules allow for this appointment, and the one taken.
   const choices = useMemo(
@@ -795,7 +798,18 @@ export function CheckoutClient({ locale }: { locale: string }) {
           />
         )}
         <dl className="space-y-2 text-sm">
-          {session?.services.map((s, i) => (
+          {priced?.promotion && (
+            <div className="flex justify-between gap-3 text-warm-gray">
+              <dt>
+                {priced.promotion.name}
+                {priced.promotion.included.map((name, i) => (
+                  <span key={i} className="block pl-3 text-xs text-gray-500">{name}</span>
+                ))}
+              </dt>
+              <dd className="shrink-0">{money(priced.promotion.priceCents)}</dd>
+            </div>
+          )}
+          {priced?.items.map((s, i) => (
             <div key={i} className="flex justify-between text-warm-gray">
               <dt>{s.name}</dt>
               <dd>{money(s.priceCents)}</dd>

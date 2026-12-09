@@ -23,7 +23,8 @@ export interface PanelChoice {
   date: string
   /** HH:MM */
   time: string
-  promotion?: { id: string; name: string; serviceIds: number[] }
+  /** priceCents: the promotion's flat price for its treatments, tax-exclusive; absent when not known. */
+  promotion?: { id: string; name: string; serviceIds: number[]; priceCents?: number }
 }
 
 export interface AvailabilitySlot {

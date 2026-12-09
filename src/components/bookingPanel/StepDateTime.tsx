@@ -1,7 +1,7 @@
 'use client'
 
 import { useEffect, useId, useRef, useState } from 'react'
-import { usePathname } from 'next/navigation'
+import { usePathname, useRouter } from 'next/navigation'
 import { ChevronLeft, ChevronRight, Loader2 } from 'lucide-react'
 import { SignIn } from '@/components/signin/SignIn'
 import { WhatsAppBookingLink } from '@/components/shared/WhatsAppBookingLink'
@@ -20,7 +20,7 @@ import {
   weekContaining,
   weekDates,
 } from '@/lib/bookingPanel/dates'
-import { rescheduleRequestBody, submitReschedule } from '@/lib/bookingPanel/reschedule'
+import { addressAfterChange, rescheduleRequestBody, submitReschedule } from '@/lib/bookingPanel/reschedule'
 import { LOCATION_NOTICE, useBookingPanel } from '@/lib/bookingPanel/store'
 import { STAFF_QUERY_MAX_IDS, staffQueryIds } from '@/lib/bookingPanel/therapistStep'
 import type { DayPart } from '@/lib/bookingPanel/timeGroups'
@@ -98,6 +98,7 @@ export function StepDateTime({ locale }: { locale: string }) {
   const setTime = useBookingPanel((s) => s.setTime)
   const setStaffMode = useBookingPanel((s) => s.setStaffMode)
   const notice = useBookingPanel((s) => s.notice)
+  const promotion = useBookingPanel((s) => s.promotion)
 
   const [today] = useState(todayInPanama)
   const [week, setWeek] = useState(firstWeek)
@@ -109,8 +110,11 @@ export function StepDateTime({ locale }: { locale: string }) {
   const errorId = useId()
   const changeLineId = useId()
   const pathname = usePathname()
+  const router = useRouter()
   const [change, setChange] = useState<Change>({ at: 'idle' })
-  const sending = useRef(false)
+  // The one send in flight lives in the store (beginReschedule), so a step 4
+  // shown afresh, or a closed and re-opened panel, cannot send a second one.
+  const sendingNow = useBookingPanel((s) => s.rescheduleSending !== null)
   const changeLine = useRef<HTMLDivElement>(null)
   const doneRef = useRef<HTMLDivElement>(null)
 
@@ -145,7 +149,7 @@ export function StepDateTime({ locale }: { locale: string }) {
   })
   // A kept therapist (bag "Cambiar", "Añadir a esa cita") may not do a treatment added since.
   const personUnqualified = !!person && !!qualifiedIds && !qualifiedIds.includes(person.id)
-  const { minutes, priceCents } = panelTotals(treatments, addons)
+  const { minutes, priceCents } = panelTotals(treatments, addons, promotion)
 
   // The arrows stay focusable at either end (aria-disabled), so focus is never dropped.
   const goWeek = (w: number) => {
@@ -176,17 +180,21 @@ export function StepDateTime({ locale }: { locale: string }) {
 
   // "Cambiar mi cita": once at a time; the client comes from the session on the server.
   const changeAppointment = async () => {
-    if (sending.current) return
     const s = useBookingPanel.getState()
     const choice = s.choice()
     const slot = view.slot
-    if (!choice || !slot || s.replaceAppointmentId === null) return
-    sending.current = true
+    if (!choice || !slot) return
+    // Null when one is on the wire or the change went through (replaceAppointmentId is then null).
+    const appointmentId = s.beginReschedule()
+    if (appointmentId === null) return
     setChange({ at: 'sending' })
-    const outcome = await submitReschedule(rescheduleRequestBody(choice, slot.availableStaffIds, s.replaceAppointmentId), en)
-    sending.current = false
+    const outcome = await submitReschedule(rescheduleRequestBody(choice, slot.availableStaffIds, appointmentId), en)
+    useBookingPanel.getState().endReschedule(appointmentId, outcome.kind === 'changed')
     switch (outcome.kind) {
-      case 'changed':
+      case 'changed': {
+        // The old appointment is gone: a reload of ?replace= would only be refused.
+        const address = addressAfterChange(pathname, window.location.search)
+        if (address) router.replace(address, { scroll: false })
         track('booking_completed', {
           locale,
           locationId: choice.location.id,
@@ -198,6 +206,7 @@ export function StepDateTime({ locale }: { locale: string }) {
           oldCancelled: outcome.oldCancelled,
         })
         return
+      }
       case 'sign-in':
         setChange({ at: 'sign-in' })
         return
@@ -297,10 +306,10 @@ export function StepDateTime({ locale }: { locale: string }) {
   const nextLabel =
     mode !== 'reschedule'
       ? en ? 'Add to bag' : 'Agregar a la bolsa'
-      : change.at === 'sending'
+      : change.at === 'sending' || sendingNow
         ? en ? 'Changing your appointment…' : 'Cambiando tu cita…'
         : en ? 'Change my appointment' : 'Cambiar mi cita'
-  const changeBlocked = change.at === 'sending' || change.at === 'refused' || change.at === 'sign-in'
+  const changeBlocked = sendingNow || change.at === 'sending' || change.at === 'refused' || change.at === 'sign-in'
   const changeWarned = change.at === 'slot-lost' || change.at === 'error' || change.at === 'refused'
 
   if (change.at === 'changed') {

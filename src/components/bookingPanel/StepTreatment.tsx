@@ -58,7 +58,7 @@ export function StepTreatment({ locale }: { locale: string }) {
       .map((a) => ({ ...a, category: '', description: '' })),
   ].filter((a) => !treatments.some((t) => t.id === a.id))
 
-  const { minutes, priceCents } = panelTotals(treatments, addons)
+  const { minutes, priceCents } = panelTotals(treatments, addons, promotion)
   const addable = addableTreatments(main, treatments)
 
   const add = (r: ServiceRow) => {
@@ -83,7 +83,13 @@ export function StepTreatment({ locale }: { locale: string }) {
             <p className="text-[11px] font-bold uppercase tracking-[0.08em] text-gold-700">
               {en ? 'Promotion' : 'Promoción'}
             </p>
-            <h3 className="mt-0.5 text-base font-bold text-dark">{promotion?.name}</h3>
+            {/* One line with the promotion and its price; its treatments under it, without prices. */}
+            <div className="mt-0.5 flex items-baseline justify-between gap-3">
+              <h3 className="text-base font-bold text-dark">{promotion?.name}</h3>
+              {promotion?.priceCents !== undefined && (
+                <span className="shrink-0 text-base font-bold text-dark">{usdWhole(promotion.priceCents)}</span>
+              )}
+            </div>
             <ul className="mt-2 space-y-1 text-sm text-warm-gray">
               {treatments.map((t) => (
                 <li key={t.id}>

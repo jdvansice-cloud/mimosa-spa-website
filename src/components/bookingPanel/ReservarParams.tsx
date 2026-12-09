@@ -120,6 +120,18 @@ export function ReservarParams({ locale }: { locale: string }) {
     await reschedule(open.appointmentId, mine)
   }
 
+  // Leaving /reservar while a read is out: its answer opens nothing on the
+  // next page. (StrictMode's practice unmount lands here too; the address is
+  // then started again on the remount.)
+  useEffect(() => {
+    const runs = run
+    const seen = handled
+    return () => {
+      runs.current++
+      seen.current = null
+    }
+  }, [])
+
   useEffect(() => {
     // Once per address: StrictMode's second run and re-renders don't start again.
     if (handled.current === key) return
@@ -177,7 +189,8 @@ export function ReservarParams({ locale }: { locale: string }) {
         </p>
       )}
 
-      <PanelFrame open={gate !== null} locale={locale} step={gate?.at === 'promotion-failed' ? 1 : 3} onClose={closeGate}>
+      {/* No "Paso N de 4": these frames come before the panel's steps. */}
+      <PanelFrame open={gate !== null} locale={locale} onClose={closeGate}>
         {gate && (
           <PanelBody>
             {gate.at === 'promotion-failed' ? (

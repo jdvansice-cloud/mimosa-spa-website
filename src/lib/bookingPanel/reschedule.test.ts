@@ -1,5 +1,6 @@
 import { describe, it, expect, vi } from 'vitest'
 import {
+  addressAfterChange,
   appointmentCheck,
   checkAppointment,
   rescheduleChoice,
@@ -260,4 +261,18 @@ describe('submitReschedule', () => {
       kind: 'error',
       message: 'No pudimos cambiar tu cita. Intenta de nuevo.',
     }))
+})
+
+describe('addressAfterChange', () => {
+  it('drops ?replace= from the same locale\'s /reservar', () => {
+    expect(addressAfterChange('/es/reservar', '?replace=9001')).toBe('/es/reservar')
+    expect(addressAfterChange('/en/reservar/', '?promo=ABC&replace=9001')).toBe('/en/reservar')
+  })
+
+  it('stays where there is no ?replace= or the page is not /reservar', () => {
+    expect(addressAfterChange('/es/reservar', '')).toBeNull()
+    expect(addressAfterChange('/es/reservar', '?serviceId=12')).toBeNull()
+    expect(addressAfterChange('/es/checkout', '?replace=9001')).toBeNull()
+    expect(addressAfterChange('/es/menu', '?replace=9001')).toBeNull()
+  })
 })

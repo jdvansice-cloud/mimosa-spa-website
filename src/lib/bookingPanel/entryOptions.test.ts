@@ -48,6 +48,7 @@ describe('promotionForPanel', () => {
       id: 'p-1',
       name: 'Relax + Facial',
       serviceIds: [49, 61],
+      priceCents: 9900,
       treatments: [
         { id: 49, name: 'Mimosa Relax - 60 min', durationMinutes: 60, priceCents: 8000, isAddon: false },
         { id: 61, name: 'Facial Express', durationMinutes: 30, priceCents: 4000, isAddon: false },
@@ -58,6 +59,20 @@ describe('promotionForPanel', () => {
     expect(promotionForPanel(promo, 'en')?.name).toBe('Relax + Facial (EN)')
     expect(promotionForPanel({ ...promo, title_en: null }, 'en')?.name).toBe('Relax + Facial')
     expect(promotionForPanel({ ...promo, title_en: '  ' }, 'en')?.name).toBe('Relax + Facial')
+  })
+
+  it('carries the promotion price in cents (before ITBMS), its treatments together cost that', () => {
+    expect(promotionForPanel({ ...promo, price: 129 }, 'es')?.priceCents).toBe(12900)
+    expect(promotionForPanel({ ...promo, price: '79.99' }, 'es')?.priceCents).toBe(7999)
+    expect(promotionForPanel({ ...promo, price: 0 }, 'es')?.priceCents).toBe(0)
+  })
+
+  it('leaves the price out when it cannot be read (the treatments then count at their own prices)', () => {
+    for (const price of [undefined, null, 'x', -5]) {
+      const p = promotionForPanel({ ...promo, price }, 'es')
+      expect(p).not.toBeNull()
+      expect(p && 'priceCents' in p).toBe(false)
+    }
   })
 
   it('takes ids stored as numbers too', () => expect(promotionForPanel({ ...promo, mindbody_service_ids: [49, 61] }, 'es')?.serviceIds).toEqual([49, 61]))

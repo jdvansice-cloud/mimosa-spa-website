@@ -213,3 +213,13 @@ export async function submitReschedule(
     return { kind: 'error', message: en ? GENERIC.en : GENERIC.es }
   }
 }
+
+/**
+ * After a change went through: the address to put in place of /reservar?replace=…
+ * (the same locale's /reservar, with nothing to open), since a reload would
+ * find the old appointment gone and say it cannot be changed. Null to stay.
+ */
+export function addressAfterChange(pathname: string, search: string): string | null {
+  if (!/^\/[a-z]{2}\/reservar\/?$/.test(pathname)) return null
+  return new URLSearchParams(search).has('replace') ? pathname.replace(/\/$/, '') : null
+}

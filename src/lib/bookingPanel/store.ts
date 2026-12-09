@@ -36,6 +36,14 @@ interface PanelState {
   time: string | null
   notice: string | null
   replaceAppointmentId: number | null
+  /**
+   * The appointment whose "Cambiar mi cita" is on the wire, or null. Not reset
+   * by open(): a request already sent stays in flight whatever the panel shows,
+   * so a closed and re-opened panel cannot send a second one meanwhile.
+   */
+  rescheduleSending: number | null
+  /** This opening's change went through ("Listo, cambiamos tu cita"); nothing more to send. */
+  rescheduled: boolean
 
   open(o: OpenOptions): void
   close(): void
@@ -53,6 +61,14 @@ interface PanelState {
   setDate(d: string): void
   setTime(t: string | null): void
   choice(): PanelChoice | null
+  /**
+   * Claim the one "Cambiar mi cita" send: the appointment to replace, or null
+   * when there is none to send (not rescheduling, one already on the wire, or
+   * already changed). The caller must end it with endReschedule.
+   */
+  beginReschedule(): number | null
+  /** The send for `appointmentId` answered; `changed` when the new time is booked. */
+  endReschedule(appointmentId: number, changed: boolean): void
 }
 
 const fresh = {
@@ -70,10 +86,16 @@ const fresh = {
   time: null as string | null,
   notice: null as string | null,
   replaceAppointmentId: null as number | null,
+  rescheduled: false,
 }
+
+/** While a change is sent, or once it went through, the panel cannot step back to send another. */
+const rescheduleLocked = (s: Pick<PanelState, 'mode' | 'rescheduleSending' | 'rescheduled'>) =>
+  s.mode === 'reschedule' && (s.rescheduleSending !== null || s.rescheduled)
 
 export const useBookingPanel = create<PanelState>()((set, get) => ({
   isOpen: false,
+  rescheduleSending: null,
   ...fresh,
 
   open: (o) => {
@@ -129,7 +151,9 @@ export const useBookingPanel = create<PanelState>()((set, get) => ({
   goTo: (step) => set({ step }),
   next: () => set((s) => ({ step: Math.min(4, s.step + 1) as PanelStep })),
   back: () =>
-    set((s) => ({ step: Math.max(s.mode === 'reschedule' ? 3 : 1, s.step - 1) as PanelStep })),
+    set((s) =>
+      rescheduleLocked(s) ? {} : { step: Math.max(s.mode === 'reschedule' ? 3 : 1, s.step - 1) as PanelStep },
+    ),
 
   setLength: (t) =>
     set((s) => {
@@ -195,4 +219,27 @@ export const useBookingPanel = create<PanelState>()((set, get) => ({
       ...(s.promotion ? { promotion: s.promotion } : {}),
     }
   },
+
+  beginReschedule: () => {
+    const s = get()
+    if (s.mode !== 'reschedule' || s.rescheduled || s.rescheduleSending !== null || s.replaceAppointmentId === null) {
+      return null
+    }
+    set({ rescheduleSending: s.replaceAppointmentId })
+    return s.replaceAppointmentId
+  },
+
+  endReschedule: (appointmentId, changed) =>
+    set((s) => {
+      if (s.rescheduleSending !== appointmentId) return {}
+      if (!changed) return { rescheduleSending: null }
+      // The old appointment is replaced: nothing is left to send again, even
+      // from a step 4 shown afresh. A panel opened since for something else is
+      // left as it is.
+      const same = s.mode === 'reschedule' && s.replaceAppointmentId === appointmentId
+      return { rescheduleSending: null, ...(same ? { replaceAppointmentId: null, rescheduled: true } : {}) }
+    }),
 }))
+
+/** BookingPanel's "‹": hidden while a change is sent and on its confirmation. */
+export const selectBackLocked = (s: PanelState) => rescheduleLocked(s)

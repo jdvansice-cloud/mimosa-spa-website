@@ -47,6 +47,14 @@ describe('mergeIntoAppointment', () => {
     expect(mergeIntoAppointment(plain, { treatments: [facial], addons: [], promotion: other }).promotion).toEqual(other)
   })
 
+  it('"Añadir a esa cita" keeps the promotion price, from the bag appointment or the new choice', () => {
+    const promo = { id: 'p1', name: 'Dúo', serviceIds: [49], priceCents: 6900 }
+    const bagWithPromo = fromBagSession({ ...bagSession, promotionId: 'p1', promotionName: 'Dúo', promoServiceIds: [49], promotionPriceCents: 6900 }).choice
+    expect(mergeIntoAppointment(bagWithPromo, { treatments: [facial], addons: [] }).promotion).toEqual(promo)
+    const plain = fromBagSession(bagSession).choice
+    expect(mergeIntoAppointment(plain, { treatments: [facial], addons: [], promotion: promo }).promotion).toEqual(promo)
+  })
+
   it('never lists an add-on that is already a treatment', () => {
     const existing = fromBagSession(bagSession).choice
     const merged = mergeIntoAppointment(existing, { treatments: [], addons: [{ ...relax, isAddon: true }] })
@@ -75,6 +83,10 @@ describe('offeredAtSpa (fix round 1: new items from another spa)', () => {
     const promo = { id: 'p1', name: 'Dúo', serviceIds: [49, 60] }
     expect(offeredAtSpa({ treatments: [relax, facial], addons: [], promotion: promo }, { main: [49], addons: [] }).promotion).toBeNull()
     expect(offeredAtSpa({ treatments: [relax, facial], addons: [exfo], promotion: promo }, { main: [49, 60], addons: [] }).promotion).toEqual(promo)
+  })
+  it('a kept promotion keeps its price', () => {
+    const promo = { id: 'p1', name: 'Dúo', serviceIds: [49, 60], priceCents: 11900 }
+    expect(offeredAtSpa({ treatments: [relax, facial], addons: [], promotion: promo }, { main: [49, 60], addons: [] }).promotion).toEqual(promo)
   })
   it('feeds the merge so the bag appointment only gains what its spa offers', () => {
     const existing = fromBagSession(bagSession).choice
