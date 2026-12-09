@@ -39,6 +39,8 @@ export const world = {
   mindbodySales: [] as MindbodySale[],
   /** Every `startSaleDateTime` the sales were asked for. */
   salesLookups: [] as string[],
+  /** The cart of every treatment sale actually posted (not the dry runs). */
+  postedCarts: [] as Array<{ items: Array<Record<string, unknown>> }>,
   /** Every email handed to the mail service, in order, with its body. */
   emails: [] as Array<{ to: string; subject: string; kind: string; html: string }>,
   /** Addresses the mail service refuses (answers not ok, nothing recorded in `emails`). */
@@ -139,6 +141,7 @@ export function resetWorld(): void {
   world.invoiceUnanswered = false
   world.mindbodySales = []
   world.salesLookups = []
+  world.postedCarts = []
   world.emails = []
   world.refusedEmailsTo = []
   world.throwingEmailsTo = []
@@ -204,7 +207,8 @@ export const supabaseModule = {
 
 export const mindbodyModule = {
   // Agrees with the order's own total, as Mindbody does for a correctly priced cart.
-  checkoutShoppingCart: async (cart: { test?: boolean }) => {
+  checkoutShoppingCart: async (cart: { test?: boolean; items?: Array<Record<string, unknown>> }) => {
+    if (!cart.test) world.postedCarts.push({ items: cart.items ?? [] })
     world.calls.push(cart.test ? 'mindbody:preflight' : 'mindbody:sale')
     return cart.test ? { GrandTotal: serviceTotalCents() / 100 } : { SaleId: 9001 }
   },
