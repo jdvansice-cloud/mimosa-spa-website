@@ -4,8 +4,8 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import Link from 'next/link'
 import { useTranslations } from 'next-intl'
 import { Calendar, Gift, Loader2, ShoppingBag, Tag, X } from 'lucide-react'
-import { bagDisplayTotals, useBagStore } from '@/lib/bag/store'
-import { bagGiftCardsToCheckout } from '@/lib/bag/checkoutPayload'
+import { bagDisplayTotals, useBagStore, type BagSession } from '@/lib/bag/store'
+import { checkoutOrderBody } from '@/lib/bag/checkoutPayload'
 import { track } from '@/lib/track'
 import { FEATURES, GIFT_SHOP_PATH } from '@/lib/nav'
 import { readBuyerDraft, writeBuyerDraft } from '@/lib/bag/buyerDraft'
@@ -17,6 +17,7 @@ import { SignIn } from '@/components/signin/SignIn'
 import { paymentChoices } from '@/lib/bookingPanel/paymentChoices'
 import { checkoutTotals, payButtonLabel, type PayChoice } from '@/lib/bookingPanel/checkoutTotals'
 import { appointmentIsPast, fromBagSession } from '@/lib/bookingPanel/toBagSession'
+import { slotLostFor } from '@/lib/bookingPanel/slotLost'
 import { useBookingPanel } from '@/lib/bookingPanel/store'
 import { BOOKED_KEY } from '@/lib/bookingPanel/afterReserve'
 import { PaymentChoice } from './PaymentChoice'
@@ -87,7 +88,8 @@ export function CheckoutClient({ locale }: { locale: string }) {
 
   const [submitting, setSubmitting] = useState(false)
   const [error, setError] = useState<string | null>(null)
-  const [slotLost, setSlotLost] = useState(false)
+  /** The appointment whose time was just taken (slotLostFor). */
+  const [lostOn, setLostOn] = useState<BagSession | null>(null)
 
   useEffect(() => setMounted(true), [])
 
@@ -389,13 +391,13 @@ export function CheckoutClient({ locale }: { locale: string }) {
   }, [gcInput, appliedGcs, hasServices, en])
 
   // `giftCardsOnly`: the appointment was just booked to be paid at the spa, so
-  // only the gift cards are paid — no appointment, no code (none applies to a
-  // gift card) and no gift card paying for treatments.
+  // only the gift cards are paid — no appointment, and so (checkoutOrderBody)
+  // no code (none applies to a gift card) and no gift card paying for treatments.
   const submit = useCallback(async (opts?: { giftCardsOnly?: boolean }) => {
     const giftCardsOnly = !!opts?.giftCardsOnly
     const orderSession = giftCardsOnly ? null : session
     setError(null)
-    setSlotLost(false)
+    setLostOn(null)
     if (!buyerName.trim() || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(buyerEmail)) {
       setError(en ? 'Enter your name and a valid email.' : 'Ingresa tu nombre y un correo válido.')
       return
@@ -415,34 +417,21 @@ export function CheckoutClient({ locale }: { locale: string }) {
       const res = await fetch('/api/checkout', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          locale,
-          locationId: orderSession?.locationId ?? 1,
-          clientId: clientId ?? undefined,
-          buyerName,
-          buyerEmail,
-          buyerPhone: buyerPhone || undefined,
-          marketingOptIn,
-          session: orderSession
-            ? {
-                services: orderSession.services.map(s => ({
-                  sessionTypeId: s.sessionTypeId,
-                  isAddon: !!s.isAddon,
-                })),
-                staffId: orderSession.staffId,
-                staffRequested: !!orderSession.staffRequested,
-                startDateTime: orderSession.startDateTime,
-              }
-            : null,
-          giftCards: bagGiftCardsToCheckout(giftCards),
-          redemptions: giftCardsOnly ? [] : appliedGcs.map(g => ({ barcode: g.barcode })),
-          promoCode: giftCardsOnly ? undefined : promo?.code,
-          website: '',
-        }),
+        body: JSON.stringify(
+          checkoutOrderBody({
+            locale,
+            session: orderSession,
+            clientId,
+            buyer: { name: buyerName, email: buyerEmail, phone: buyerPhone, marketingOptIn },
+            giftCards,
+            redemptions: appliedGcs.map(g => g.barcode),
+            promoCode: promo?.code,
+          })
+        ),
       })
       const json = await res.json()
       if (res.status === 409 && json.timeUnavailable) {
-        setSlotLost(true)
+        setLostOn(orderSession)
         return
       }
       if (!res.ok) {
@@ -471,23 +460,30 @@ export function CheckoutClient({ locale }: { locale: string }) {
   const payAtSpa = usePayAtSpa({
     locale,
     onSignInNeeded: () => setClientId(null),
-    onSlotLost: () => setSlotLost(true),
+    onSlotLost: lost => setLostOn(lost),
     onMustPayOnline: () => {
       if (choices?.online) setPayChoice('online')
     },
     onError: setError,
+    // Booked: a code or gift card balance applied for paying online has nothing
+    // left to pay (they never apply to the gift cards still in the bag).
+    onBooked: () => {
+      setPromo(null)
+      setPromoInput('')
+      setPromoError(null)
+      setAppliedGcs([])
+      setGcError(null)
+    },
     payGiftCards: () => submit({ giftCardsOnly: true }),
   })
 
-  // A new appointment in the bag (the panel replaced it) is a new time: the
-  // lost flag and its error belong to the old one.
-  const appointmentKey = session
-    ? `${session.locationId}|${session.startDateTime}|${session.staffId ?? ''}|${session.services.map(s => s.sessionTypeId).join(',')}`
-    : ''
-  const [seenAppointment, setSeenAppointment] = useState(appointmentKey)
-  if (seenAppointment !== appointmentKey) {
-    setSeenAppointment(appointmentKey)
-    setSlotLost(false)
+  // The lost flag belongs to the appointment write it was raised on (slotLostFor):
+  // the panel writing the appointment again, even identical, clears it. Its
+  // error goes with it.
+  const slotLost = slotLostFor(lostOn, session)
+  const [seenSession, setSeenSession] = useState(session)
+  if (seenSession !== session) {
+    setSeenSession(session)
     setError(null)
   }
 
@@ -566,7 +562,15 @@ export function CheckoutClient({ locale }: { locale: string }) {
   if (panel && clientChecked && !clientId) {
     return (
       <div className="mx-auto max-w-md rounded-2xl bg-white p-6 shadow-card">
-        <SignIn locale={locale} onSignedIn={onSignedIn} />
+        <SignIn
+          locale={locale}
+          subtitle={
+            en
+              ? 'We’ll send you a code on WhatsApp to put the appointment in your name.'
+              : 'Te enviamos un código por WhatsApp para dejar la cita a tu nombre.'
+          }
+          onSignedIn={onSignedIn}
+        />
       </div>
     )
   }

@@ -312,8 +312,10 @@ export async function POST(request: NextRequest) {
       resolvedStaffId = staffCandidates[0]
       console.log('Server-side staff fallback resolved:', resolvedStaffId, 'candidates:', staffCandidates.length)
       if (!resolvedStaffId) {
+        // Nobody is free at that time any more: the slot is gone, as when
+        // Mindbody refuses it below (checkout then offers "Elige otra hora").
         return NextResponse.json(
-          { error: 'Ese horario ya no está disponible. Por favor elige otro horario.' },
+          { error: 'Ese horario ya no está disponible. Por favor elige otro horario.', timeUnavailable: true },
           { status: 409 }
         )
       }

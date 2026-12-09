@@ -273,6 +273,37 @@ describe('POST /api/mindbody/book, who the booking is for', () => {
     })
   })
 
+  describe('a time that is gone', () => {
+    beforeEach(() => signIn({ linkedClientId: 111 }))
+
+    it('answers 409 with timeUnavailable when no therapist is free at that time any more, and books nothing', async () => {
+      // "El mejor horario" sends no therapist: the route asks availability for one, and the slot has gone.
+      vi.stubGlobal('fetch', async () =>
+        new Response(JSON.stringify({ availableDates: [{ date: '2030-01-10', slots: [{ time: '11:00', availableStaffIds: [55] }] }] }))
+      )
+
+      const res = await post(aMassage({ staffId: undefined, staffRequested: false }))
+
+      expect(res.status).toBe(409)
+      expect(await res.json()).toEqual({
+        error: 'Ese horario ya no está disponible. Por favor elige otro horario.',
+        timeUnavailable: true,
+      })
+      expect(mindbody.addMultipleAppointments).not.toHaveBeenCalled()
+    })
+
+    it('an inactive account that cannot be reactivated is a 409 of another kind: no timeUnavailable', async () => {
+      mindbody.getClientWithCustomFields.mockResolvedValueOnce({ ...CLIENT, Id: '111', Active: false })
+      mindbody.updateClient.mockRejectedValueOnce(new Error('Mindbody down'))
+
+      const res = await post(aMassage())
+
+      expect(res.status).toBe(409)
+      expect(await res.json()).not.toHaveProperty('timeUnavailable')
+      expect(mindbody.addMultipleAppointments).not.toHaveBeenCalled()
+    })
+  })
+
   describe('replacing an appointment', () => {
     beforeEach(() => signIn({ linkedClientId: 111 }))
 
@@ -287,7 +318,9 @@ describe('POST /api/mindbody/book, who the booking is for', () => {
       const res = await post(aMassage({ replaceAppointmentId: '9001' }))
 
       expect(res.status).toBe(status)
-      expect(await res.json()).toMatchObject({ error: expect.any(String), reason })
+      const body = await res.json()
+      expect(body).toMatchObject({ error: expect.any(String), reason })
+      expect(body).not.toHaveProperty('timeUnavailable') // not a lost time: no "Elige otra hora"
       expect(replacement.rescheduleTarget).toHaveBeenCalledWith(expect.anything(), 9001, 111, expect.any(Date))
       expect(mindbody.addMultipleAppointments).not.toHaveBeenCalled()
       expect(mindbody.removeAppointment).not.toHaveBeenCalled()

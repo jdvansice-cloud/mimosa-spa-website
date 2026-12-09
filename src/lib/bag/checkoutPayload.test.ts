@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest'
-import { bagGiftCardsToCheckout } from './checkoutPayload'
+import { bagGiftCardsToCheckout, checkoutOrderBody } from './checkoutPayload'
 import type { BagGiftCard } from './store'
 
 const base = { key: 'k', catalogItemId: 'c1', name: 'GC', amountCents: 5000, recipientName: 'Ana', designSlug: 'navidad', message: 'Hola' }
@@ -47,5 +47,62 @@ describe('bagGiftCardsToCheckout', () => {
   it('a card with another method never sends a spa left over from an earlier choice', () => {
     const g: BagGiftCard = { ...base, deliveryMethod: 'email', recipientEmail: 'a@x.co', gcPickupConfigId: 'cfg-cde' }
     expect(bagGiftCardsToCheckout([g])[0]).not.toHaveProperty('pickupConfigId')
+  })
+})
+
+describe('checkoutOrderBody', () => {
+  const session = {
+    locationId: 2,
+    locationName: 'San Francisco',
+    services: [
+      { sessionTypeId: 49, name: 'Masaje Relax 60', priceCents: 9000, durationMinutes: 60 },
+      { sessionTypeId: 300, name: 'Extra Craneo 15', priceCents: 1500, isAddon: true },
+    ],
+    staffId: 55,
+    staffRequested: true,
+    staffName: 'Laura',
+    startDateTime: '2026-12-10T17:00:00',
+  }
+  const card: BagGiftCard = { ...base, deliveryMethod: 'self' }
+  const input = {
+    locale: 'es',
+    clientId: 111,
+    buyer: { name: 'Ana Pérez', email: 'ana@example.com', phone: '', marketingOptIn: false },
+    giftCards: [card],
+    redemptions: ['MO000023'],
+    promoCode: 'NAVIDAD',
+  }
+
+  it('an order with its appointment: the appointment, the code and the gift card balances', () =>
+    expect(checkoutOrderBody({ ...input, session })).toEqual({
+      locale: 'es',
+      locationId: 2,
+      clientId: 111,
+      buyerName: 'Ana Pérez',
+      buyerEmail: 'ana@example.com',
+      buyerPhone: undefined,
+      marketingOptIn: false,
+      session: {
+        services: [
+          { sessionTypeId: 49, isAddon: false },
+          { sessionTypeId: 300, isAddon: true },
+        ],
+        staffId: 55,
+        staffRequested: true,
+        startDateTime: '2026-12-10T17:00:00',
+      },
+      giftCards: bagGiftCardsToCheckout([card]),
+      redemptions: [{ barcode: 'MO000023' }],
+      promoCode: 'NAVIDAD',
+      website: '',
+    }))
+
+  it('gift cards alone (the appointment just booked at the spa): no code and no gift card balance, whatever the page still holds', () => {
+    const body = checkoutOrderBody({ ...input, session: null })
+    expect(body.session).toBeNull()
+    expect(body.locationId).toBe(1)
+    expect(body.redemptions).toEqual([])
+    expect(JSON.parse(JSON.stringify(body))).not.toHaveProperty('promoCode')
+    expect(body.giftCards).toEqual(bagGiftCardsToCheckout([card]))
   })
 })

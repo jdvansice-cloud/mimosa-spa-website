@@ -2,7 +2,7 @@
 
 import { useRef, useState } from 'react'
 import { useRouter } from 'next/navigation'
-import { useBagStore } from '@/lib/bag/store'
+import { useBagStore, type BagSession } from '@/lib/bag/store'
 import { afterReserve, BOOKED_KEY, bookedRecord, type BookedRecord } from '@/lib/bookingPanel/afterReserve'
 import { reserveOutcome, reserveRequestBody, type ReserveOutcome } from '@/lib/bookingPanel/reserveOutcome'
 import { clearStoredGiftCode, readStoredGiftCode } from '@/lib/giftshop/giftCode'
@@ -17,12 +17,14 @@ interface PayAtSpaOptions {
   locale: string
   /** 401: the session is gone (expired, other device); show the sign-in again. */
   onSignInNeeded(): void
-  /** 409 timeUnavailable: the time was taken since it went into the bag. */
-  onSlotLost(): void
+  /** 409 timeUnavailable: the time of this appointment (the bag's, as sent) was taken since it went into the bag. */
+  onSlotLost(lost: BagSession): void
   /** 409 with a reason: the rules now want this appointment paid online. */
   onMustPayOnline(): void
   /** The error line; null clears it. */
   onError(message: string | null): void
+  /** Booked: whatever the page holds for paying the appointment online (a code, gift card balances) goes. */
+  onBooked(): void
   /** Pay the gift cards left in the bag (today's submit, appointment left out). */
   payGiftCards(): Promise<void>
 }
@@ -61,7 +63,7 @@ export function usePayAtSpa(o: PayAtSpaOptions) {
           o.onSignInNeeded()
           return
         case 'slot-lost':
-          o.onSlotLost()
+          o.onSlotLost(session)
           return
         case 'pay-online':
           o.onError(outcome.message)
@@ -84,6 +86,7 @@ export function usePayAtSpa(o: PayAtSpaOptions) {
         locationId: session.locationId,
         meta: { payment: 'spa', services: session.services.length, giftCards: giftCards.length },
       })
+      o.onBooked()
       const next = afterReserve({ giftCards })
       if (next.next === 'confirmation') setLeaving(true) // before the bag empties: no "Tu bolsa está vacía" flash
       if (next.clearAppointment) clearSession()

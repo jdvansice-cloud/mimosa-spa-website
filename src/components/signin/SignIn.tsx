@@ -29,6 +29,8 @@ interface SignInProps {
   locale: string
   /** The heading of the first screen; "Confirma que eres tú" when not given. */
   title?: string
+  /** A line under the WhatsApp screen's heading (checkout says why the code); none when not given. */
+  subtitle?: string
   /**
    * Called once, with the client the server linked to the session and its
    * name as the server answered it (undefined when an open session is
@@ -74,7 +76,26 @@ async function sendJson<T>(url: string, body: unknown, fallback: string, method:
   return data as T
 }
 
-export function SignIn({ locale, title, onSignedIn }: SignInProps) {
+/**
+ * A screen's heading (focused when the screen changes), with the host's line
+ * under it when there is one. Without a line it is the heading alone, as before.
+ */
+export function ScreenHeading({ id, title, subtitle }: { id: string; title: string; subtitle?: string }) {
+  const h2 = (
+    <h2 id={`${id}-heading`} tabIndex={-1} className={HEADING}>
+      {title}
+    </h2>
+  )
+  if (!subtitle) return h2
+  return (
+    <div>
+      {h2}
+      <p className="mt-1 text-sm text-warm-gray">{subtitle}</p>
+    </div>
+  )
+}
+
+export function SignIn({ locale, title, subtitle, onSignedIn }: SignInProps) {
   const en = locale === 'en'
   const id = useId()
   const errorId = `${id}-error`
@@ -438,11 +459,7 @@ export function SignIn({ locale, title, onSignedIn }: SignInProps) {
     </p>
   ) : null
   const describedBy = error ? errorId : undefined
-  const heading = (text: string) => (
-    <h2 id={`${id}-heading`} tabIndex={-1} className={HEADING}>
-      {text}
-    </h2>
-  )
+  const heading = (text: string) => <ScreenHeading id={id} title={text} />
   const firstTitle = title ?? (en ? 'Confirm it’s you' : 'Confirma que eres tú')
   const divider = (
     <div className="flex items-center gap-3">
@@ -474,7 +491,7 @@ export function SignIn({ locale, title, onSignedIn }: SignInProps) {
   if (state.at === 'phone') {
     return (
       <form onSubmit={submitPhone} noValidate className="space-y-4">
-        {heading(firstTitle)}
+        <ScreenHeading id={id} title={firstTitle} subtitle={subtitle} />
         <div>
           <label htmlFor={`${id}-phone`} className={LABEL}>
             {en ? 'Your WhatsApp number' : 'Tu número de WhatsApp'}

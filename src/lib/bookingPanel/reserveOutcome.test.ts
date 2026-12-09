@@ -20,6 +20,11 @@ describe('reserveOutcome', () => {
   it('409 timeUnavailable: the time was taken', () =>
     expect(reserveOutcome(409, { error: 'El horario…', timeUnavailable: true })).toEqual({ kind: 'slot-lost' }))
 
+  it('409 when no therapist is free at that time any more (the booking route now flags it too): the time was taken', () =>
+    expect(
+      reserveOutcome(409, { error: 'Ese horario ya no está disponible. Por favor elige otro horario.', timeUnavailable: true }),
+    ).toEqual({ kind: 'slot-lost' }))
+
   it('409 with a reason: must pay online, with the error line', () => {
     expect(reserveOutcome(409, { error: 'Esta cita debe pagarse en línea.', reason: 'peak' })).toEqual({
       kind: 'pay-online',

@@ -66,6 +66,19 @@ describe('checkoutTotals', () => {
       dueCents: 5000,
     }))
 
+  it('gift cards alone after booking at the spa: a code and a gift card balance left in the page take nothing off', () =>
+    expect(
+      checkoutTotals({
+        choice: null,
+        servicesNetCents: 0,
+        itbmsCents: 0,
+        giftCardsCents: 5000,
+        promoDiscountCents: 2000,
+        onlineDiscountPercent: 10,
+        giftCardBalanceCents: 50000,
+      }),
+    ).toEqual({ discountCents: 0, discountKind: null, gcTenderCents: 0, atSpaCents: 0, dueCents: 5000 }))
+
   it('never below zero', () =>
     expect(checkoutTotals({ choice: 'online', ...bag, giftCardsCents: 0, ...none, promoDiscountCents: 20000 })).toMatchObject({
       dueCents: 0,
