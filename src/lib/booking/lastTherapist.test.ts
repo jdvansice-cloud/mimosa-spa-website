@@ -42,4 +42,9 @@ describe('lastTherapistFor', () => {
     const { supabase } = stub([])
     expect(await lastTherapistFor(supabase, 111, 1, now)).toBeNull()
   })
+
+  it('returns null when the latest row has no therapist name', async () => {
+    const { supabase } = stub([{ staff_id: 7, staff_name: null }])
+    expect(await lastTherapistFor(supabase, 111, 1, now)).toBeNull()
+  })
 })

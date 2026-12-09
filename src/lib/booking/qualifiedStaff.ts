@@ -4,6 +4,9 @@ import { getStaffForSessionType } from './mindbody'
 
 const CACHE_MS = 60 * 60 * 1000
 const HISTORY_DAYS = 183
+const CACHE_MAX_ENTRIES = 200
+/** The only spas the panel books: 1 = Costa del Este, 2 = San Francisco. */
+export const BOOKABLE_LOCATION_IDS = [1, 2] as const
 
 export interface QualifiedStaffDeps {
   fetchStaff?: (locationId: number, sessionTypeId: number) => Promise<PanelStaff[]>
@@ -20,7 +23,7 @@ export function resetQualifiedStaffCache(): void {
 }
 
 /** Staff with a non-cancelled appointment of this treatment at this spa since `since`. */
-async function historyStaff(
+export async function historyStaff(
   locationId: number,
   sessionTypeId: number,
   since: Date
@@ -39,13 +42,16 @@ async function historyStaff(
     .not('status', 'in', '(Cancelled,LateCancelled,NoShow)')
     .not('staff_id', 'is', null)
     .gte('start_datetime', sinceLocal)
-    .limit(5000)
+    // The fallback reads the most recent 1000 appointments of this treatment at this spa (recent therapists are the ones that matter).
+    .order('start_datetime', { ascending: false })
+    .limit(1000)
   if (error) throw new Error(error.message)
 
   const seen = new Map<number, PanelStaff>()
   for (const row of (data ?? []) as Array<{ staff_id: number | string; staff_name: string | null }>) {
     const id = Number(row.staff_id)
-    if (!seen.has(id)) seen.set(id, { id, name: row.staff_name ?? '', imageUrl: null })
+    if (!row.staff_name || seen.has(id)) continue
+    seen.set(id, { id, name: row.staff_name, imageUrl: null })
   }
   return [...seen.values()]
 }
@@ -62,6 +68,11 @@ async function staffFor(
 
   try {
     const staff = await (deps.fetchStaff ?? getStaffForSessionType)(locationId, sessionTypeId)
+    if (!cache.has(key) && cache.size >= CACHE_MAX_ENTRIES) {
+      const oldest = cache.keys().next().value
+      if (oldest !== undefined) cache.delete(oldest)
+    }
+    cache.delete(key)
     cache.set(key, { at: now.getTime(), staff })
     return staff
   } catch (error) {

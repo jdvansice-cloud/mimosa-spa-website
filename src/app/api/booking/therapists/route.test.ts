@@ -2,6 +2,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 const getQualifiedStaff = vi.fn()
 vi.mock('@/lib/booking/qualifiedStaff', () => ({
+  BOOKABLE_LOCATION_IDS: [1, 2],
   getQualifiedStaff: (...a: unknown[]) => getQualifiedStaff(...a),
 }))
 import { GET } from './route'
@@ -18,6 +19,19 @@ describe('GET /api/booking/therapists', () => {
     expect((await GET(req('sessionTypeIds=49'))).status).toBe(400)
     expect((await GET(req('locationId=1'))).status).toBe(400)
     expect(getQualifiedStaff).not.toHaveBeenCalled()
+  })
+
+  it('400 on a spa that is not bookable, and on too many treatments', async () => {
+    expect((await GET(req('locationId=3&sessionTypeIds=49'))).status).toBe(400)
+    expect((await GET(req('locationId=1&sessionTypeIds=1,2,3,4,5,6,7,8,9'))).status).toBe(400)
+    expect(getQualifiedStaff).not.toHaveBeenCalled()
+  })
+
+  it('deduplicates ids before counting and asking', async () => {
+    getQualifiedStaff.mockResolvedValue([])
+    const res = await GET(req('locationId=2&sessionTypeIds=1,1,2,3,4,5,6,7,8,8,8'))
+    expect(res.status).toBe(200)
+    expect(getQualifiedStaff).toHaveBeenCalledWith(2, [1, 2, 3, 4, 5, 6, 7, 8])
   })
 
   it('returns the staff', async () => {

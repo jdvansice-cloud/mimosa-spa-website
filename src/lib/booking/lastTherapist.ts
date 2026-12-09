@@ -25,6 +25,6 @@ export async function lastTherapistFor(
   if (error) throw new Error(error.message)
 
   const row = (data as Array<{ staff_id: number | string; staff_name: string | null }> | null)?.[0]
-  if (!row) return null
-  return { staffId: Number(row.staff_id), staffName: row.staff_name ?? '' }
+  if (!row?.staff_name) return null
+  return { staffId: Number(row.staff_id), staffName: row.staff_name }
 }
