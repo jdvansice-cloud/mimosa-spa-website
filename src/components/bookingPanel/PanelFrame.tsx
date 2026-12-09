@@ -46,8 +46,9 @@ export function PanelFrame({ open, locale, step, onClose, onBack, children }: Pa
   const mdUp = useSyncExternalStore(subscribeMd, isMdUp, () => false)
   const reduceMotion = useReducedMotion()
 
-  // On open: remember who opened it (before any step can move focus) and lock
-  // the page behind. On close: unlock and give focus back to the opener.
+  // On open: remember who opened it (a layout effect, so before the step's
+  // heading takes focus in the passive effect below) and lock the page behind.
+  // On close: unlock.
   useLayoutEffect(() => {
     if (!open) return
     const active = document.activeElement
@@ -56,6 +57,17 @@ export function PanelFrame({ open, locale, step, onClose, onBack, children }: Pa
     document.body.style.overflow = 'hidden'
     return () => {
       document.body.style.overflow = overflow
+    }
+  }, [open])
+
+  // On close: give focus back to the opener. This must be a passive cleanup: a
+  // layout cleanup runs inside React's mutation phase, and React then restores
+  // focus to what had it before the commit (the step's heading, still in the DOM
+  // while the panel animates out). Passive cleanups run after that restore.
+  // A closed-by-navigation opener is gone from the page, so it isn't focused.
+  useEffect(() => {
+    if (!open) return
+    return () => {
       const opener = openerRef.current
       openerRef.current = null
       if (opener?.isConnected) opener.focus({ preventScroll: true })
