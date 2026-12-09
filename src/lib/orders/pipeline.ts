@@ -20,6 +20,7 @@ import {
 } from '@/lib/giftshop/fulfillment'
 import { sendOrderReceipt } from './orderReceipt'
 import { centsToDollars } from './totals'
+import { internalAuthHeaders } from '@/lib/booking/internalAuth'
 import { PANAMA_TIMEZONE } from '@/lib/booking/constants'
 import { stepTimer } from '@/lib/timing'
 import type { EmitOutcome } from '@/lib/efactura/emit'
@@ -479,10 +480,11 @@ async function bookOrderServices(
   }
 
   // The book route owns slot races (retry ×3 with alternative therapists),
-  // the bookings row, and the WATI confirmation — reuse it wholesale.
+  // the bookings row, and the WATI confirmation — reuse it wholesale. It
+  // books for the client the body names only with the site's own credential.
   const res = await fetch(`${origin}/api/mindbody/book`, {
     method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
+    headers: { 'Content-Type': 'application/json', ...internalAuthHeaders() },
     body: JSON.stringify({
       clientId: Number(order.mindbody_client_id),
       locationId: order.location_id,

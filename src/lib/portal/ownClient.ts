@@ -40,6 +40,18 @@ async function linkedClientId(userId: string): Promise<number | null> {
 }
 
 /**
+ * The Mindbody client the signed-in user is linked to, for a route that acts
+ * for the caller and takes no client id from them. Null when nobody is signed
+ * in (a session opened with a password counts as nobody, see session.ts) or
+ * the account is linked to no client. Throws when the link cannot be read.
+ */
+export async function sessionClientId(): Promise<number | null> {
+  const user = await portalUser()
+  if (!user) return null
+  return linkedClientId(user.id)
+}
+
+/**
  * The one check for every portal route that reads or changes a Mindbody
  * client: the caller must be signed in (401 otherwise; a session opened with
  * a password does not count, see session.ts) and `requestedClientId`

@@ -107,6 +107,28 @@ describe('runPaidOrderPipeline on a paid order', () => {
   })
 })
 
+// The booking route books for the client a request names only when the request
+// carries the site's own credential (CRON_SECRET); the stand-in checks it too
+// whenever the secret is set, and answers 401 without it.
+describe('runPaidOrderPipeline and the booking route', () => {
+  afterEach(() => vi.unstubAllEnvs())
+
+  it("books the order's client with the site's own credential", async () => {
+    vi.stubEnv('CRON_SECRET', 'the-cron-secret')
+    const bodies: unknown[] = []
+    vi.stubGlobal('fetch', async (url: unknown, init?: RequestInit) => {
+      bodies.push(JSON.parse(String(init?.body)))
+      return bookRoute(url, init)
+    })
+    seedServiceOrder({ status: 'authorized' }, { status: 'authorized', tilopay_tpt: '6590905' })
+
+    expect(await run()).toEqual({ ok: true })
+
+    expect(world.calls[0]).toBe('book')
+    expect(bodies).toEqual([expect.objectContaining({ clientId: 100 })])
+  })
+})
+
 // The checkout callback answers the buyer once the booking and the money are
 // settled, and runs the rest after its response.
 describe('runPaidOrderPipeline asked to stop once the order is charged', () => {

@@ -1,11 +1,11 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 import { NextRequest } from 'next/server'
 import { captureLog } from '@/lib/testing/writtenLog'
+import { resetWorld, signIn, world } from '@/lib/testing/portalWorld'
 
-// Before a booking is made, the route reads the client's record in Mindbody
-// and says in the log what it found. The real route, with Mindbody replaced;
-// each request stops at the first check after that one (a service with no
-// session type). The log names the client by their Mindbody ids alone.
+// The real route, with Mindbody, WhatsApp and mail replaced. The session is
+// the portal's (the real check of who is signed in, against stand-ins for
+// Supabase); the replacement check is replaced, its own test is next to it.
 
 const mindbody = vi.hoisted(() => ({
   getClientWithCustomFields: vi.fn(),
@@ -15,6 +15,20 @@ const mindbody = vi.hoisted(() => ({
   getSessionTypes: vi.fn(),
 }))
 vi.mock('@/lib/booking/mindbody', () => mindbody)
+
+const wati = vi.hoisted(() => ({
+  isWatiConfigured: vi.fn(() => true),
+  sendBookingConfirmation: vi.fn(),
+  sendBookingChange: vi.fn(),
+}))
+vi.mock('@/lib/booking/wati', () => wati)
+vi.mock('@/lib/email/resend', () => ({ isEmailConfigured: () => false, sendEmail: vi.fn() }))
+
+const replacement = vi.hoisted(() => ({ rescheduleTarget: vi.fn() }))
+vi.mock('@/lib/booking/rescheduleTarget', () => replacement)
+
+vi.mock('@/lib/supabase/server', async () => (await import('@/lib/testing/portalWorld')).supabaseServerModule)
+vi.mock('@supabase/supabase-js', async () => (await import('@/lib/testing/portalWorld')).supabaseModule)
 
 import { POST } from './route'
 
@@ -30,14 +44,18 @@ const CLIENT = {
 const PERSONAL = ['Mariela', 'Quintero', 'mariela.quintero', 'example.com', '66124546']
 
 let caller = 0
-const book = () =>
+/** A booking request, each time from another address (the route limits attempts per address). */
+const post = (body: Record<string, unknown>, headers: Record<string, string> = {}) =>
   POST(
     new NextRequest('https://mimosa.example/api/mindbody/book', {
       method: 'POST',
-      headers: { 'x-forwarded-for': `198.51.100.${++caller}` },
-      body: JSON.stringify({ clientId: 100012345, locationId: 1, services: [{}], startDateTime: '2030-01-10T10:00:00' }),
+      headers: { 'x-forwarded-for': `198.51.100.${++caller}`, ...headers },
+      body: JSON.stringify(body),
     })
   )
+/** Stops at the first check after the client one (a service with no session type). */
+const book = () =>
+  post({ clientId: 100012345, locationId: 1, services: [{}], startDateTime: '2030-01-10T10:00:00' })
 
 let written: () => string
 const expectNothingPersonal = () => {
@@ -51,14 +69,27 @@ const expectStoppedAtTheServices = async (res: Response) => {
 
 beforeEach(() => {
   for (const fn of Object.values(mindbody)) fn.mockReset()
+  wati.sendBookingConfirmation.mockReset()
+  wati.sendBookingChange.mockReset()
+  replacement.rescheduleTarget.mockReset()
+  resetWorld()
   written = captureLog()
+  // Nothing in this file reaches the network: the route would only fetch to
+  // find a therapist, and every request here names one.
+  vi.stubGlobal('fetch', async (url: unknown) => {
+    throw new Error(`unexpected request: ${String(url)}`)
+  })
 })
 
 afterEach(() => {
   vi.restoreAllMocks()
+  vi.unstubAllEnvs()
+  vi.unstubAllGlobals()
 })
 
 describe('POST /api/mindbody/book, the check of the client', () => {
+  beforeEach(() => signIn({ linkedClientId: 100012345 }))
+
   it('logs the client it verified by their Mindbody id', async () => {
     mindbody.getClientWithCustomFields.mockResolvedValueOnce(CLIENT)
 
@@ -90,5 +121,235 @@ describe('POST /api/mindbody/book, the check of the client', () => {
     expect(written()).toContain('Client is inactive in Mindbody, attempting reactivation:')
     expect(written()).toContain('UniqueId: 100012345')
     expectNothingPersonal()
+  })
+})
+
+describe('POST /api/mindbody/book, who the booking is for', () => {
+  /** A massage on a future day with the therapist chosen, for the client the body names. */
+  const aMassage = (over: Record<string, unknown> = {}) => ({
+    clientId: 222,
+    locationId: 1,
+    locationName: 'Mimosa Costa del Este',
+    services: [{ sessionTypeId: 11, duration: 60, name: 'Masaje Relajante' }],
+    staffId: 55,
+    staffRequested: true,
+    therapistName: 'Laura',
+    startDateTime: '2030-01-10T10:00:00',
+    ...over,
+  })
+  /** The client each Mindbody booking was made for. */
+  const bookedFor = () =>
+    mindbody.addMultipleAppointments.mock.calls.flatMap(([appointments]) =>
+      (appointments as Array<{ ClientId: string }>).map((a) => a.ClientId)
+    )
+  const theSitesOwnCredential = { Authorization: 'Bearer s3cret' }
+
+  beforeEach(() => {
+    vi.stubEnv('CRON_SECRET', 's3cret')
+    // Mindbody knows every client asked for; each is Mariela's record under that id.
+    mindbody.getClientWithCustomFields.mockImplementation(async (id: string) => ({ ...CLIENT, Id: id, UniqueId: Number(id) }))
+    mindbody.addMultipleAppointments.mockResolvedValue({ success: true, appointments: [{ Id: 7001 }] })
+    mindbody.getSessionTypes.mockResolvedValue([])
+    mindbody.removeAppointment.mockResolvedValue(true)
+    wati.sendBookingConfirmation.mockResolvedValue({ result: true })
+    wati.sendBookingChange.mockResolvedValue({ result: true })
+  })
+
+  it('books for the signed-in client, whatever client the request names', async () => {
+    // The user metadata names 222 too: the browser can write it, so it is not read.
+    signIn({ linkedClientId: 111, metadataClientId: 222 })
+
+    const res = await post(aMassage({ clientId: 222 }))
+
+    expect(res.status).toBe(200)
+    expect(mindbody.getClientWithCustomFields).toHaveBeenCalledWith('111')
+    expect(mindbody.getClientWithCustomFields).not.toHaveBeenCalledWith('222')
+    expect(bookedFor()).toEqual(['111'])
+  })
+
+  it('books for the signed-in client when the request names none', async () => {
+    signIn({ linkedClientId: 111 })
+
+    const res = await post(aMassage({ clientId: undefined }))
+
+    expect(res.status).toBe(200)
+    expect(bookedFor()).toEqual(['111'])
+  })
+
+  it('refuses with 401 when nobody is signed in and there is no credential, and asks Mindbody nothing', async () => {
+    const res = await post(aMassage())
+
+    expect(res.status).toBe(401)
+    expect(await res.json()).toEqual({ error: expect.any(String) })
+    expect(mindbody.getClientWithCustomFields).not.toHaveBeenCalled()
+    expect(mindbody.addMultipleAppointments).not.toHaveBeenCalled()
+  })
+
+  it('refuses with 401 a signed-in user linked to no client', async () => {
+    signIn({ linkedClientId: null, metadataClientId: 222 })
+
+    const res = await post(aMassage())
+
+    expect(res.status).toBe(401)
+    expect(mindbody.getClientWithCustomFields).not.toHaveBeenCalled()
+  })
+
+  it('refuses with 401 a session opened with a password', async () => {
+    signIn({ linkedClientId: 111 })
+    world.sessionOpenedWith = ['pwd']
+
+    const res = await post(aMassage())
+
+    expect(res.status).toBe(401)
+    expect(mindbody.addMultipleAppointments).not.toHaveBeenCalled()
+  })
+
+  it('refuses with 401 a wrong credential', async () => {
+    const res = await post(aMassage(), { Authorization: 'Bearer guessed' })
+
+    expect(res.status).toBe(401)
+    expect(mindbody.getClientWithCustomFields).not.toHaveBeenCalled()
+  })
+
+  it('answers 500, and books nothing, when the link to the client cannot be read', async () => {
+    signIn({ linkedClientId: 111 })
+    world.profilesUnreadable = true
+
+    const res = await post(aMassage())
+
+    expect(res.status).toBe(500)
+    expect(mindbody.addMultipleAppointments).not.toHaveBeenCalled()
+  })
+
+  it('books for the client the request names when it carries the site\'s own credential (a paid order)', async () => {
+    const res = await post(aMassage({ clientId: 222 }), theSitesOwnCredential)
+
+    expect(res.status).toBe(200)
+    expect(mindbody.getClientWithCustomFields).toHaveBeenCalledWith('222')
+    expect(bookedFor()).toEqual(['222'])
+  })
+
+  it('takes the credential over a session: a paid order books for its own client', async () => {
+    signIn({ linkedClientId: 111 })
+
+    await post(aMassage({ clientId: 222 }), theSitesOwnCredential)
+
+    expect(bookedFor()).toEqual(['222'])
+  })
+
+  describe('the WhatsApp confirmation', () => {
+    it('goes to the name and phone Mindbody holds when the request sends none', async () => {
+      signIn({ linkedClientId: 111 })
+
+      const res = await post(aMassage({ clientName: undefined, clientPhone: undefined }))
+
+      expect(res.status).toBe(200)
+      expect(wati.sendBookingConfirmation).toHaveBeenCalledTimes(1)
+      expect(wati.sendBookingConfirmation.mock.calls[0][0]).toMatchObject({
+        clientName: 'Mariela Quintero',
+        clientPhone: '50766124546',
+      })
+    })
+
+    it('goes to the name and phone the request sends (a paid order sends its buyer\'s)', async () => {
+      const res = await post(
+        aMassage({ clientName: 'Ana Pérez', clientPhone: '50761112222' }),
+        theSitesOwnCredential
+      )
+
+      expect(res.status).toBe(200)
+      expect(wati.sendBookingConfirmation.mock.calls[0][0]).toMatchObject({
+        clientName: 'Ana Pérez',
+        clientPhone: '50761112222',
+      })
+    })
+
+    it('says nothing personal in the log when it falls back to Mindbody', async () => {
+      signIn({ linkedClientId: 111 })
+
+      await post(aMassage())
+
+      expectNothingPersonal()
+    })
+  })
+
+  describe('replacing an appointment', () => {
+    beforeEach(() => signIn({ linkedClientId: 111 }))
+
+    it.each([
+      ['not_yours', 403],
+      ['paid', 403],
+      ['started', 409],
+      ['not_found', 404],
+    ] as const)('refuses one that is %s with %i, before anything is booked or removed', async (reason, status) => {
+      replacement.rescheduleTarget.mockResolvedValue({ ok: false, reason })
+
+      const res = await post(aMassage({ replaceAppointmentId: '9001' }))
+
+      expect(res.status).toBe(status)
+      expect(await res.json()).toMatchObject({ error: expect.any(String), reason })
+      expect(replacement.rescheduleTarget).toHaveBeenCalledWith(expect.anything(), 9001, 111, expect.any(Date))
+      expect(mindbody.addMultipleAppointments).not.toHaveBeenCalled()
+      expect(mindbody.removeAppointment).not.toHaveBeenCalled()
+      expect(mindbody.updateClient).not.toHaveBeenCalled()
+      expect(wati.sendBookingConfirmation).not.toHaveBeenCalled()
+      expect(wati.sendBookingChange).not.toHaveBeenCalled()
+    })
+
+    it('answers 500, and books and removes nothing, when the appointment cannot be checked', async () => {
+      replacement.rescheduleTarget.mockRejectedValue(new Error('the booking of appointment 9001 could not be read: timeout'))
+
+      const res = await post(aMassage({ replaceAppointmentId: '9001' }))
+
+      expect(res.status).toBe(500)
+      expect((await res.json()).error).not.toContain('timeout')
+      expect(mindbody.addMultipleAppointments).not.toHaveBeenCalled()
+      expect(mindbody.removeAppointment).not.toHaveBeenCalled()
+    })
+
+    it('refuses an appointment id that is not a number, before anything is booked or removed', async () => {
+      const res = await post(aMassage({ replaceAppointmentId: '9001abc' }))
+
+      expect(res.status).toBe(400)
+      expect(replacement.rescheduleTarget).not.toHaveBeenCalled()
+      expect(mindbody.addMultipleAppointments).not.toHaveBeenCalled()
+      expect(mindbody.removeAppointment).not.toHaveBeenCalled()
+    })
+
+    it('checks the appointment against the signed-in client, not the one the request names', async () => {
+      replacement.rescheduleTarget.mockResolvedValue({ ok: false, reason: 'not_yours' })
+
+      await post(aMassage({ clientId: 222, replaceAppointmentId: 9001 }))
+
+      expect(replacement.rescheduleTarget).toHaveBeenCalledWith(expect.anything(), 9001, 111, expect.any(Date))
+    })
+
+    it('books the new time for its own future, unpaid appointment, then removes the old one', async () => {
+      replacement.rescheduleTarget.mockResolvedValue({
+        ok: true,
+        booking: {
+          id: 'booking-1', locationId: 1, locationName: 'Mimosa Costa del Este', appointmentStart: '2030-01-08T15:00:00-05:00',
+          services: [{ sessionTypeId: 11, name: 'Masaje Relajante', duration: 60 }],
+          staffId: 55, therapistName: 'Laura', staffRequested: true,
+        },
+      })
+
+      const res = await post(aMassage({ replaceAppointmentId: '9001' }))
+
+      expect(res.status).toBe(200)
+      expect(await res.json()).toMatchObject({ success: true, replaced: true })
+      expect(bookedFor()).toEqual(['111'])
+      expect(mindbody.removeAppointment).toHaveBeenCalledWith(9001)
+      expect(wati.sendBookingChange).toHaveBeenCalledTimes(1)
+      expect(wati.sendBookingConfirmation).not.toHaveBeenCalled()
+    })
+
+    it('does not ask about a replacement when there is none', async () => {
+      const res = await post(aMassage())
+
+      expect(res.status).toBe(200)
+      expect(replacement.rescheduleTarget).not.toHaveBeenCalled()
+      expect(mindbody.removeAppointment).not.toHaveBeenCalled()
+    })
   })
 })

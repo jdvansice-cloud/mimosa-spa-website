@@ -60,6 +60,10 @@ vi.mock('@/lib/orders/pipeline', async () => {
   }
 })
 
+// Who is signed in: the Mindbody client their account is linked to (null: nobody).
+const signedIn = vi.hoisted(() => ({ sessionClientId: vi.fn() }))
+vi.mock('@/lib/portal/ownClient', () => signedIn)
+
 import { POST } from './route'
 
 /** The route's own request for the treatment list. */
@@ -129,6 +133,8 @@ beforeEach(() => {
   state.pipelineStops = false
   state.noSenderColumn = false
   state.gcOrdersSelects = []
+  signedIn.sessionClientId.mockReset()
+  signedIn.sessionClientId.mockResolvedValue(4001)
   vi.stubGlobal('fetch', servicesRoute)
 })
 afterEach(() => vi.unstubAllGlobals())
@@ -185,6 +191,65 @@ describe('POST /api/checkout and the site-wide online discount', () => {
 // order, and stops (it throws) when the database does not answer. An error
 // with nothing in it left the buyer on the checkout page with their bag, free
 // to order again, while the orders cron went on to finish the first order.
+// A bag with an appointment is booked for the client signed in, never for a
+// client the browser names: the order's client is the one the pipeline books for.
+describe('POST /api/checkout and who an appointment is for', () => {
+  beforeEach(() => withStoredDiscount({ online_discount_active: false }))
+  const payAsSomeoneElse = () =>
+    POST(new NextRequest('https://mimosa.example/api/checkout', {
+      method: 'POST',
+      headers: { 'x-forwarded-for': `203.0.113.${++caller}` },
+      body: JSON.stringify({
+        session: { services: [{ sessionTypeId: 11 }], startDateTime: '2026-12-10T10:00:00' },
+        locationId: 1,
+        clientId: 9999,
+        buyerName: 'Ana Pérez',
+        buyerEmail: 'ana@example.com',
+      }),
+    }))
+
+  it('takes the order\'s client from the session, not from the request', async () => {
+    const res = await payAsSomeoneElse()
+
+    expect(res.status).toBe(200)
+    expect(order().mindbody_client_id).toBe('4001')
+  })
+
+  it('refuses with 401 when nobody is signed in: no order, nothing charged', async () => {
+    signedIn.sessionClientId.mockResolvedValue(null)
+
+    const res = await payAsSomeoneElse()
+
+    expect(res.status).toBe(401)
+    expect(await res.json()).toEqual({ error: expect.any(String) })
+    expect(state.tables.orders).toEqual([])
+    expect(state.cardAsks).toEqual([])
+  })
+
+  it('answers 500 when the link to the client cannot be read: no order, nothing charged', async () => {
+    signedIn.sessionClientId.mockRejectedValue(new Error('the database did not answer'))
+    const logged = vi.spyOn(console, 'error').mockImplementation(() => {})
+
+    const res = await payAsSomeoneElse()
+
+    expect(res.status).toBe(500)
+    expect(await res.json()).toEqual({ error: expect.any(String) })
+    expect(state.tables.orders).toEqual([])
+    expect(state.cardAsks).toEqual([])
+    logged.mockRestore()
+  })
+
+  it('sells gift cards without asking who is signed in, as before', async () => {
+    withTreatmentShop()
+    signedIn.sessionClientId.mockResolvedValue(null)
+
+    const res = await payForTreatmentCard()
+
+    expect(res.status).toBe(200)
+    expect(signedIn.sessionClientId).not.toHaveBeenCalled()
+  })
+})
+
 describe('POST /api/checkout for an order with nothing left for the card, when its run stops on a read', () => {
   let logged: ReturnType<typeof vi.spyOn>
   beforeEach(() => {
