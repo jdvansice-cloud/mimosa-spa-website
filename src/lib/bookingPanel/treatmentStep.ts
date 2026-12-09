@@ -18,7 +18,6 @@ export function lengthChoices(t: PanelTreatment, all: PanelTreatment[]): PanelTr
   return [...options, t].sort((a, b) => a.durationMinutes - b.durationMinutes)
 }
 
-/** The footer's total minutes and tax-exclusive price (display only; the server prices the order). */
 /**
  * Step 1 in promotion mode: the promotion's own treatments (listed under it,
  * without prices) and any extra one added with "Añadir a esa cita" (an
@@ -33,6 +32,7 @@ export function promotionTreatments(
   return split ? { included: split.included, extras: split.others } : { included: [], extras: treatments }
 }
 
+/** The footer's total minutes and tax-exclusive price (display only; the server prices the order). */
 export function panelTotals(
   treatments: PanelTreatment[],
   addons: PanelTreatment[],

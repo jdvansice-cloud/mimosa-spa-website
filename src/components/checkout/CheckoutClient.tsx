@@ -17,7 +17,7 @@ import { codeBoxFor } from '@/lib/orders/promo'
 import { SignIn } from '@/components/signin/SignIn'
 import { paymentChoices } from '@/lib/bookingPanel/paymentChoices'
 import { checkoutTotals, payButtonLabel, type PayChoice } from '@/lib/bookingPanel/checkoutTotals'
-import { appointmentIsPast, fromBagSession } from '@/lib/bookingPanel/toBagSession'
+import { appointmentClock, appointmentIsPast, fromBagSession } from '@/lib/bookingPanel/toBagSession'
 import { slotLostFor } from '@/lib/bookingPanel/slotLost'
 import { useBookingPanel } from '@/lib/bookingPanel/store'
 import { BOOKED_KEY } from '@/lib/bookingPanel/afterReserve'
@@ -66,10 +66,6 @@ export function CheckoutClient({ locale }: { locale: string }) {
   const [clientName, setClientName] = useState<string | null>(null)
   const [payChoice, setPayChoice] = useState<PayChoice | null>(null)
   const [now, setNow] = useState(currentTime)
-  useEffect(() => {
-    const t = setInterval(() => setNow(new Date()), 60_000)
-    return () => clearInterval(t)
-  }, [])
 
   const [buyerName, setBuyerName] = useState('')
   const [buyerEmail, setBuyerEmail] = useState('')
@@ -157,6 +153,8 @@ export function CheckoutClient({ locale }: { locale: string }) {
   const panel = FEATURES.bookingPanel && hasServices
   // Services switched off: today a booking must leave the bag; with the panel it is paid at the spa.
   const staleSession = !panel && !!session && !!config && !config.servicesEnabled
+  // The clock for a time that has passed runs only on the panel's checkout.
+  useEffect(() => appointmentClock(panel, () => setNow(new Date())), [panel])
 
   // booking_step_auth once the appointment's client is known here: signed in on
   // this page, or already (the panel's step 3, an open session). The panel

@@ -75,3 +75,14 @@ export function fromBagSession(s: BagSession): {
 export function appointmentIsPast(session: Pick<BagSession, 'startDateTime'>, now: Date): boolean {
   return new Date(`${session.startDateTime}-05:00`).getTime() <= now.getTime()
 }
+
+/**
+ * Checkout's clock for appointmentIsPast: `tick` every minute, only while the
+ * panel's checkout is showing (`on`). Off, nothing runs, so the checkout as it
+ * is without the panel is not drawn again every minute. Returns how to stop it.
+ */
+export function appointmentClock(on: boolean, tick: () => void): (() => void) | undefined {
+  if (!on) return undefined
+  const timer = setInterval(tick, 60_000)
+  return () => clearInterval(timer)
+}

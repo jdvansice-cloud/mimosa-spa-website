@@ -174,6 +174,11 @@ export const REFUSED_LINE = {
   es: 'Esta cita no se puede cambiar aquí',
   en: 'This appointment can’t be changed here',
 }
+/** The WhatsApp button where an appointment is changed, not booked (booking keeps "Reservar por WhatsApp"). */
+export const CHANGE_ON_WHATSAPP = {
+  es: 'Escríbenos por WhatsApp',
+  en: 'Message us on WhatsApp',
+}
 const SLOT_LOST = {
   es: 'Ese horario se acaba de ocupar. Elige otra hora.',
   en: 'That time was just taken. Choose another time.',

@@ -22,6 +22,7 @@ import {
 } from '@/lib/bookingPanel/dates'
 import {
   CHANGE_FAILED_LINE,
+  CHANGE_ON_WHATSAPP,
   addressAfterChange,
   rescheduleRequestBody,
   submitReschedule,
@@ -362,6 +363,7 @@ export function StepDateTime({ locale }: { locale: string }) {
                     ? 'Hi, I changed my appointment and the old one is still booked.'
                     : 'Hola, cambié mi cita y la anterior sigue reservada.'
                 }
+                label={en ? CHANGE_ON_WHATSAPP.en : CHANGE_ON_WHATSAPP.es}
               />
             </div>
           )}
@@ -593,6 +595,7 @@ export function StepDateTime({ locale }: { locale: string }) {
                 <WhatsAppBookingLink
                   cta="reschedule_refused"
                   message={en ? 'Hi, I would like to change my appointment.' : 'Hola, quiero cambiar mi cita.'}
+                  label={en ? CHANGE_ON_WHATSAPP.en : CHANGE_ON_WHATSAPP.es}
                 />
               </div>
             )}

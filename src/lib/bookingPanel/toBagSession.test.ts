@@ -1,5 +1,5 @@
-import { describe, it, expect } from 'vitest'
-import { toBagSession, fromBagSession, appointmentIsPast } from './toBagSession'
+import { describe, it, expect, vi, afterEach } from 'vitest'
+import { toBagSession, fromBagSession, appointmentIsPast, appointmentClock } from './toBagSession'
 import { bagDisplayTotals, type BagSession } from '@/lib/bag/store'
 import type { PanelChoice } from './types'
 
@@ -103,5 +103,40 @@ describe('appointmentIsPast', () => {
     }
     expect(appointmentIsPast(old, new Date('2026-12-10T19:59:00Z'))).toBe(false)
     expect(bagDisplayTotals({ session: old, giftCards: [] }).servicesNetCents).toBe(1000)
+  })
+})
+
+// Checkout without the panel (the live gift card checkout) must not be drawn
+// again every minute for a clock only the panel's checkout reads.
+describe('appointmentClock', () => {
+  afterEach(() => vi.useRealTimers())
+
+  it('off: starts nothing, and there is nothing to stop', () => {
+    vi.useFakeTimers()
+    const tick = vi.fn()
+
+    expect(appointmentClock(false, tick)).toBeUndefined()
+
+    expect(vi.getTimerCount()).toBe(0)
+    vi.advanceTimersByTime(5 * 60_000)
+    expect(tick).not.toHaveBeenCalled()
+  })
+
+  it('on: ticks once a minute until stopped', () => {
+    vi.useFakeTimers()
+    const tick = vi.fn()
+
+    const stop = appointmentClock(true, tick)
+    vi.advanceTimersByTime(59_999)
+    expect(tick).not.toHaveBeenCalled()
+    vi.advanceTimersByTime(1)
+    expect(tick).toHaveBeenCalledTimes(1)
+    vi.advanceTimersByTime(2 * 60_000)
+    expect(tick).toHaveBeenCalledTimes(3)
+
+    stop?.()
+    expect(vi.getTimerCount()).toBe(0)
+    vi.advanceTimersByTime(5 * 60_000)
+    expect(tick).toHaveBeenCalledTimes(3)
   })
 })

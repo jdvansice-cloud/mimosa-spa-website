@@ -7,7 +7,14 @@ import { SignIn } from '@/components/signin/SignIn'
 import { WhatsAppBookingLink } from '@/components/shared/WhatsAppBookingLink'
 import { loadPromotionForPanel, treatmentById } from '@/lib/bookingPanel/entryOptions'
 import { PROMO_STORAGE_KEY, parseReservarParams, type ReservarOpen } from '@/lib/bookingPanel/reservarParams'
-import { MULTI_VISIT_LINE, PAID_LINE, REFUSED_LINE, checkAppointment, rescheduleChoice } from '@/lib/bookingPanel/reschedule'
+import {
+  CHANGE_ON_WHATSAPP,
+  MULTI_VISIT_LINE,
+  PAID_LINE,
+  REFUSED_LINE,
+  checkAppointment,
+  rescheduleChoice,
+} from '@/lib/bookingPanel/reschedule'
 import { addonSpaId, readRememberedSpa } from '@/lib/bookingPanel/spas'
 import { useBookingPanel } from '@/lib/bookingPanel/store'
 import { GIFT_CODE_STORAGE_KEY } from '@/lib/giftshop/giftCode'
@@ -43,6 +50,17 @@ const store = (key: string, value: string | null) => {
 
 /** A spa list for the reschedule choice; null when it can't be read (nothing is guessed from it). */
 const listOrNull = (locationId: number, type: 'main' | 'addons') => loadServices(locationId, type).catch(() => null)
+
+/** The gate's WhatsApp button (a refusal, a failure): the visitor writes to change an appointment, not to book one. */
+export function ChangeOnWhatsApp({ en, cta }: { en: boolean; cta: string }) {
+  return (
+    <WhatsAppBookingLink
+      cta={cta}
+      message={en ? 'Hi, I would like to change my appointment.' : 'Hola, quiero cambiar mi cita.'}
+      label={en ? CHANGE_ON_WHATSAPP.en : CHANGE_ON_WHATSAPP.es}
+    />
+  )
+}
 
 export function ReservarParams({ locale }: { locale: string }) {
   const en = locale === 'en'
@@ -173,7 +191,6 @@ export function ReservarParams({ locale }: { locale: string }) {
     void reschedule(appointmentId, ++run.current)
   }
 
-  const waMessage = en ? 'Hi, I would like to change my appointment.' : 'Hola, quiero cambiar mi cita.'
   const loading = query.open !== null && doneKey !== key && gate === null
   const refusalLine = gate?.at === 'paid' ? PAID_LINE : gate?.at === 'multi-visit' ? MULTI_VISIT_LINE : REFUSED_LINE
 
@@ -236,7 +253,7 @@ export function ReservarParams({ locale }: { locale: string }) {
                     <p className="mb-4 text-base leading-snug text-dark">
                       {en ? refusalLine.en : refusalLine.es}
                     </p>
-                    <WhatsAppBookingLink cta="reschedule_refused" message={waMessage} />
+                    <ChangeOnWhatsApp en={en} cta="reschedule_refused" />
                   </>
                 )}
 
@@ -254,7 +271,7 @@ export function ReservarParams({ locale }: { locale: string }) {
                       {en ? 'Try again' : 'Reintentar'}
                     </button>
                     <div>
-                      <WhatsAppBookingLink cta="reschedule_error" message={waMessage} />
+                      <ChangeOnWhatsApp en={en} cta="reschedule_error" />
                     </div>
                   </>
                 )}

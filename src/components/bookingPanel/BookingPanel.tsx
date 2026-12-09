@@ -33,8 +33,8 @@ export function BookingPanel({ locale }: { locale: string }) {
   const floor: PanelStep = mode === 'reschedule' ? 3 : 1
   const shown: PanelStep = step < floor ? floor : step
 
-  // Development only: the store on window, to open the panel from the browser
-  // console before the "Reservar" buttons are wired (Task 11).
+  // Development only: the store on window (`__bookingPanel`), to open the
+  // panel in any state from the browser console while testing it.
   useEffect(() => {
     if (process.env.NODE_ENV !== 'production') {
       ;(window as unknown as Record<string, unknown>).__bookingPanel = useBookingPanel

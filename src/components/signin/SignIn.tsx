@@ -616,6 +616,7 @@ export function SignIn({ locale, title, subtitle, onSignedIn }: SignInProps) {
               value={form.firstName}
               onChange={(e) => setForm((f) => ({ ...f, firstName: e.target.value }))}
               disabled={busy}
+              aria-invalid={!!error}
               aria-describedby={describedBy}
               className={INPUT}
             />
@@ -631,6 +632,7 @@ export function SignIn({ locale, title, subtitle, onSignedIn }: SignInProps) {
               value={form.lastName}
               onChange={(e) => setForm((f) => ({ ...f, lastName: e.target.value }))}
               disabled={busy}
+              aria-invalid={!!error}
               aria-describedby={describedBy}
               className={INPUT}
             />
@@ -672,6 +674,7 @@ export function SignIn({ locale, title, subtitle, onSignedIn }: SignInProps) {
               onChange={(value) => setForm((f) => ({ ...f, phone: value }))}
               required
               disabled={busy}
+              aria-invalid={!!error}
               aria-describedby={describedBy}
             />
           </div>

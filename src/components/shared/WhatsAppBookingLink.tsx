@@ -13,6 +13,8 @@ interface WhatsAppBookingLinkProps {
   cta: string
   className?: string
   variant?: 'button' | 'link'
+  /** The words on it; defaults to "Reservar por WhatsApp". Where nothing is booked (changing an appointment), say what the visitor does there. */
+  label?: string
 }
 
 const PHONE = process.env.NEXT_PUBLIC_WHATSAPP_NUMBER || '50764049464'
@@ -23,9 +25,11 @@ export function WhatsAppBookingLink({
   cta,
   className,
   variant = 'button',
+  label,
 }: WhatsAppBookingLinkProps) {
   const t = useTranslations('whatsapp')
   const text = message || 'Hola, quiero reservar una cita.'
+  const words = label || t('bookAction')
 
   const handleClick = () => {
     track('whatsapp_click', { meta: { cta } })
@@ -44,7 +48,7 @@ export function WhatsAppBookingLink({
         )}
       >
         <MessageCircle className="h-4 w-4 text-[#25D366]" />
-        {t('bookAction')}
+        {words}
       </a>
     )
   }
@@ -63,7 +67,7 @@ export function WhatsAppBookingLink({
       )}
     >
       <MessageCircle className="h-4 w-4" />
-      {t('bookAction')}
+      {words}
     </a>
   )
 }
