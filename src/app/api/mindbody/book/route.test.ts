@@ -271,6 +271,101 @@ describe('POST /api/mindbody/book, who the booking is for', () => {
 
       expectNothingPersonal()
     })
+
+    // A signed-in visitor must not be able to send the confirmation, or a
+    // change message, to any number they like.
+    it("ignores a browser's name and phone: it goes to the client's own in Mindbody", async () => {
+      signIn({ linkedClientId: 111 })
+
+      const res = await post(aMassage({ clientName: 'Otra Persona', clientPhone: '50769990000' }))
+
+      expect(res.status).toBe(200)
+      expect(wati.sendBookingConfirmation).toHaveBeenCalledTimes(1)
+      expect(wati.sendBookingConfirmation.mock.calls[0][0]).toMatchObject({
+        clientName: 'Mariela Quintero',
+        clientPhone: '50766124546',
+      })
+      // The bookings row keeps the client's own too.
+      expect(world.tables.bookings).toEqual([
+        expect.objectContaining({ status: 'confirmed', client_name: 'Mariela Quintero', client_phone: '50766124546' }),
+      ])
+    })
+
+    it("ignores a browser's phone for the change message of a replacement too", async () => {
+      signIn({ linkedClientId: 111 })
+      replacement.rescheduleTarget.mockResolvedValue({
+        ok: true,
+        booking: {
+          id: 'booking-1', locationId: 1, locationName: 'Mimosa Costa del Este', appointmentStart: '2030-01-08T15:00:00-05:00',
+          services: [{ sessionTypeId: 11, name: 'Masaje Relajante', duration: 60 }],
+          staffId: 55, therapistName: 'Laura', staffRequested: true,
+        },
+      })
+
+      const res = await post(aMassage({ replaceAppointmentId: '9001', clientPhone: '50769990000' }))
+
+      expect(await res.json()).toMatchObject({ success: true, replaced: true })
+      expect(wati.sendBookingChange).toHaveBeenCalledTimes(1)
+      expect(wati.sendBookingChange.mock.calls[0][0]).toMatchObject({ clientPhone: '50766124546' })
+    })
+
+    it('a browser with a wrong credential is a browser: its phone is ignored', async () => {
+      vi.stubEnv('CRON_SECRET', 's3cret')
+      signIn({ linkedClientId: 111 })
+
+      await post(aMassage({ clientPhone: '50769990000' }), { Authorization: 'Bearer guessed' })
+
+      expect(wati.sendBookingConfirmation.mock.calls[0][0]).toMatchObject({ clientPhone: '50766124546' })
+    })
+  })
+
+  describe('the limit of attempts per address', () => {
+    /** A request from one fixed address. */
+    const postFrom = (ip: string, body: Record<string, unknown>, headers: Record<string, string> = {}) =>
+      POST(
+        new NextRequest('https://mimosa.example/api/mindbody/book', {
+          method: 'POST',
+          headers: { 'x-forwarded-for': ip, ...headers },
+          body: JSON.stringify(body),
+        })
+      )
+
+    it('still holds a browser to five a minute', async () => {
+      signIn({ linkedClientId: 111 })
+      const ip = '192.0.2.10'
+      for (let n = 0; n < 5; n++) expect((await postFrom(ip, aMassage())).status).toBe(200)
+
+      const sixth = await postFrom(ip, aMassage())
+
+      expect(sixth.status).toBe(429)
+      expect(sixth.headers.get('Retry-After')).toBeTruthy()
+      expect(mindbody.addMultipleAppointments).toHaveBeenCalledTimes(5)
+    })
+
+    // The reserve route and the paid-order pipeline call from the server's own
+    // address: limited per address, they all shared one bucket.
+    it("does not count the site's own calls, all from one address", async () => {
+      const ip = '192.0.2.20'
+      for (let n = 0; n < 8; n++) {
+        expect((await postFrom(ip, aMassage({ clientId: 222 }), theSitesOwnCredential)).status).toBe(200)
+      }
+      expect(mindbody.addMultipleAppointments).toHaveBeenCalledTimes(8)
+    })
+
+    it("does not let the site's own calls use up a browser's attempts from that address", async () => {
+      const ip = '192.0.2.30'
+      for (let n = 0; n < 6; n++) await postFrom(ip, aMassage({ clientId: 222 }), theSitesOwnCredential)
+      signIn({ linkedClientId: 111 })
+
+      expect((await postFrom(ip, aMassage())).status).toBe(200)
+    })
+
+    it('counts a wrong credential as a browser', async () => {
+      const ip = '192.0.2.40'
+      for (let n = 0; n < 5; n++) await postFrom(ip, aMassage(), { Authorization: 'Bearer guessed' })
+
+      expect((await postFrom(ip, aMassage(), { Authorization: 'Bearer guessed' })).status).toBe(429)
+    })
   })
 
   describe('a time that is gone', () => {
@@ -482,6 +577,51 @@ describe('POST /api/mindbody/book, who the booking is for', () => {
       await post(withAddOn({ replaceAppointmentId: '9002' }))
 
       expect(removed()).toEqual([9002, 9001])
+    })
+
+    describe("the replaced booking's row", () => {
+      /** The replaced booking's row as the database holds it, next to the new one the route writes. */
+      const replacedRow = () => world.tables.bookings.find((row) => row.id === 'booking-1')
+      beforeEach(() => {
+        world.tables.bookings = [{ id: 'booking-1', status: 'confirmed', mindbody_client_id: 111, mindbody_appointment_ids: [9001, 9002] }]
+      })
+
+      it('is marked cancelled once every appointment of it is cancelled', async () => {
+        twoAppointments()
+
+        const res = await post(withAddOn({ replaceAppointmentId: '9001' }))
+
+        expect(await res.json()).toMatchObject({ success: true, replaced: true })
+        expect(replacedRow()).toMatchObject({ status: 'cancelled' })
+        // The new booking is written as its own confirmed row.
+        expect(world.tables.bookings.filter((row) => row.id !== 'booking-1')).toEqual([
+          expect.objectContaining({ status: 'confirmed', mindbody_client_id: 111 }),
+        ])
+      })
+
+      it.each([
+        ['answers no', async () => false],
+        ['throws', async () => {
+          throw new Error('Mindbody timeout')
+        }],
+      ])('stays confirmed when the asked appointment\'s cancel %s', async (_how, answer) => {
+        twoAppointments()
+        mindbody.removeAppointment.mockImplementation(answer)
+
+        const res = await post(withAddOn({ replaceAppointmentId: '9001' }))
+
+        expect(await res.json()).toMatchObject({ success: true, replaced: false })
+        expect(replacedRow()).toEqual({ id: 'booking-1', status: 'confirmed', mindbody_client_id: 111, mindbody_appointment_ids: [9001, 9002] })
+      })
+
+      it('stays confirmed when another of its appointments cannot be cancelled', async () => {
+        twoAppointments()
+        mindbody.removeAppointment.mockImplementation(async (id: number) => id !== 9002)
+
+        await post(withAddOn({ replaceAppointmentId: '9001' }))
+
+        expect(replacedRow()).toMatchObject({ status: 'confirmed' })
+      })
     })
 
     describe('with the real replacement check over the booking row', () => {

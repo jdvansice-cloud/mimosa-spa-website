@@ -22,17 +22,13 @@ import { isInternalRequest } from '@/lib/booking/internalAuth'
 import { rescheduleTarget, type RescheduleTarget } from '@/lib/booking/rescheduleTarget'
 import { sessionClientId } from '@/lib/portal/ownClient'
 
-// Lazy-initialized Supabase client to avoid build-time errors
-let supabaseAdmin: SupabaseClient | null = null
-
-function getSupabaseAdmin() {
-  if (!supabaseAdmin) {
-    supabaseAdmin = createClient(
-      process.env.NEXT_PUBLIC_SUPABASE_URL!,
-      process.env.SUPABASE_SERVICE_ROLE_KEY!
-    )
-  }
-  return supabaseAdmin
+// Made when used, never at build time; one per use, as ordersAdminClient()
+// does (the service-role client keeps nothing between requests).
+function getSupabaseAdmin(): SupabaseClient {
+  return createClient(
+    process.env.NEXT_PUBLIC_SUPABASE_URL!,
+    process.env.SUPABASE_SERVICE_ROLE_KEY!
+  )
 }
 
 // Service type from request body
@@ -52,18 +48,24 @@ const REPLACEMENT_REFUSED: Record<Extract<RescheduleTarget, { ok: false }>['reas
 
 // POST /api/mindbody/book
 export async function POST(request: NextRequest) {
-  // Apply rate limiting first
-  const clientId_rl = getClientIdentifier(request)
-  const rateLimitResult = checkRateLimit(`book:${clientId_rl}`, RATE_LIMIT_BOOKING)
+  // A call from the site's own server (the pay-at-the-spa reserve route, a
+  // paid order) carries its credential and comes from the server's own
+  // address: counted per address, every such booking shared one bucket of
+  // five a minute. Browsers are limited per address, first, as always.
+  const internal = isInternalRequest(request)
+  if (!internal) {
+    const clientId_rl = getClientIdentifier(request)
+    const rateLimitResult = checkRateLimit(`book:${clientId_rl}`, RATE_LIMIT_BOOKING)
 
-  if (!rateLimitResult.success) {
-    return NextResponse.json(
-      { error: 'Demasiadas solicitudes. Por favor espera unos minutos.' },
-      {
-        status: 429,
-        headers: createRateLimitHeaders(rateLimitResult)
-      }
-    )
+    if (!rateLimitResult.success) {
+      return NextResponse.json(
+        { error: 'Demasiadas solicitudes. Por favor espera unos minutos.' },
+        {
+          status: 429,
+          headers: createRateLimitHeaders(rateLimitResult)
+        }
+      )
+    }
   }
 
   try {
@@ -100,7 +102,6 @@ export async function POST(request: NextRequest) {
     // linked to, whatever the body says; only the site's own server (a paid
     // order, booked for the client /api/checkout took from the session) names
     // the client in the body. Nothing is asked of Mindbody before this.
-    const internal = isInternalRequest(request)
     let clientId: unknown = bodyClientId
     if (!internal) {
       try {
@@ -207,11 +208,17 @@ export async function POST(request: NextRequest) {
       }
     }
 
-    // The confirmation goes to the name and phone the caller sends (a paid
-    // order sends its buyer's), else to the client's own in Mindbody.
+    // The confirmation (or change message) goes to the client's own name and
+    // phone in Mindbody. Only the site's own server may name others: a paid
+    // order sends its buyer's, checked by /api/checkout. A browser's body is
+    // not read for them, or a signed-in visitor could send the message to any
+    // number.
     const clientName: string | undefined =
-      bodyClientName || `${mindbodyClient.FirstName ?? ''} ${mindbodyClient.LastName ?? ''}`.trim() || undefined
-    const clientPhone: string | undefined = bodyClientPhone || mindbodyClient.MobilePhone || undefined
+      (internal ? bodyClientName : undefined) ||
+      `${mindbodyClient.FirstName ?? ''} ${mindbodyClient.LastName ?? ''}`.trim() ||
+      undefined
+    const clientPhone: string | undefined =
+      (internal ? bodyClientPhone : undefined) || mindbodyClient.MobilePhone || undefined
 
     // Warn if client has no name (but don't block - Mindbody might still work)
     if (!mindbodyClient.FirstName && !mindbodyClient.LastName) {
