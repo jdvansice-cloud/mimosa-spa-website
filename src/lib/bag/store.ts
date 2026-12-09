@@ -33,6 +33,11 @@ export interface BagSession {
   staffName?: string
   /** Panama local, no offset — widget convention. */
   startDateTime: string
+  /** The promotion this appointment was booked under (booking panel); absent on older bags. */
+  promotionId?: string
+  /** Promotion name and its treatment ids, for display only. */
+  promotionName?: string
+  promoServiceIds?: number[]
 }
 
 export interface BagGiftCard {
