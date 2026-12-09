@@ -1,6 +1,6 @@
 import { lengthOptions, lengthStem } from './lengths'
 import type { ServiceRow } from './services'
-import { appointmentPrice } from '@/lib/bag/appointmentPrice'
+import { appointmentPrice, promotionSplit } from '@/lib/bag/appointmentPrice'
 import type { PanelChoice, PanelTreatment } from './types'
 
 const MINUTES_SUFFIX = /\s*(\(|-)?\s*\d+\s*min\)?\s*$/i
@@ -19,6 +19,20 @@ export function lengthChoices(t: PanelTreatment, all: PanelTreatment[]): PanelTr
 }
 
 /** The footer's total minutes and tax-exclusive price (display only; the server prices the order). */
+/**
+ * Step 1 in promotion mode: the promotion's own treatments (listed under it,
+ * without prices) and any extra one added with "Añadir a esa cita" (an
+ * ordinary priced, removable treatment). Without a promotion, or when one of
+ * its treatments is missing, every treatment is ordinary.
+ */
+export function promotionTreatments(
+  treatments: PanelTreatment[],
+  promotion: PanelChoice['promotion'] | null | undefined,
+): { included: PanelTreatment[]; extras: PanelTreatment[] } {
+  const split = promotion ? promotionSplit(treatments, promotion.serviceIds) : null
+  return split ? { included: split.included, extras: split.others } : { included: [], extras: treatments }
+}
+
 export function panelTotals(
   treatments: PanelTreatment[],
   addons: PanelTreatment[],

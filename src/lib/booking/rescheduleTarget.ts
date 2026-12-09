@@ -15,16 +15,28 @@ export type RescheduleTarget =
         staffRequested: boolean
       }
       /**
-       * Every Mindbody appointment of that booking (the site books one per
-       * treatment and add-on), the asked one included: a replacement cancels
-       * them all. Kept out of `booking`, which the browser is sent.
+       * The Mindbody appointments a replacement cancels, the asked one first.
+       * A booking the site made (one appointment per treatment and add-on, one
+       * visit): all of them. A row the sync cron made (`MB-…`, a client's whole
+       * day, any time and spa) or a couples row: only the asked one, since the
+       * others may be another visit or the partner's treatment.
+       * Kept out of `booking`, which the browser is sent.
        */
       appointmentIds: number[]
+      /**
+       * Several separate appointments the panel would rebook as one visit: a
+       * cron row with more than one appointment, or any couples row. The panel
+       * refuses these (WhatsApp); the booking route still replaces the asked
+       * appointment alone, as it always has.
+       */
+      multiVisit: boolean
     }
   | { ok: false; reason: 'not_found' | 'not_yours' | 'started' | 'paid' }
 
 interface BookingRow {
   id: string
+  confirmation_number: string | null
+  is_couples: boolean | null
   mindbody_appointment_ids: Array<number | string> | null
   mindbody_client_id: number | string | null
   location_id: number
@@ -54,7 +66,7 @@ export async function rescheduleTarget(
 ): Promise<RescheduleTarget> {
   const { data: row, error } = await supabase
     .from('bookings')
-    .select('id, mindbody_client_id, mindbody_appointment_ids, location_id, location_name, appointment_start, services, staff_id, therapist_name, staff_requested')
+    .select('id, confirmation_number, is_couples, mindbody_client_id, mindbody_appointment_ids, location_id, location_name, appointment_start, services, staff_id, therapist_name, staff_requested')
     .contains('mindbody_appointment_ids', [appointmentId])
     .eq('status', 'confirmed')
     .limit(1)
@@ -75,15 +87,21 @@ export async function rescheduleTarget(
   if ((paidLines ?? []).length > 0) return { ok: false, reason: 'paid' }
 
   // The row was found by `appointmentId`, so it is always among them.
-  const appointmentIds = [appointmentId]
+  const allIds = [appointmentId]
   for (const raw of row.mindbody_appointment_ids ?? []) {
     const n = Number(raw)
-    if (Number.isSafeInteger(n) && n > 0 && !appointmentIds.includes(n)) appointmentIds.push(n)
+    if (Number.isSafeInteger(n) && n > 0 && !allIds.includes(n)) allIds.push(n)
   }
+  // Booked by the site itself: not a cron row (`MB-…`), not couples. A row
+  // whose origin can't be read counts as not the site's.
+  const couples = row.is_couples === true
+  const siteBooked =
+    typeof row.confirmation_number === 'string' && !row.confirmation_number.startsWith('MB-') && !couples
 
   return {
     ok: true,
-    appointmentIds,
+    appointmentIds: siteBooked ? allIds : [appointmentId],
+    multiVisit: !siteBooked && (couples || allIds.length > 1),
     booking: {
       id: row.id,
       locationId: row.location_id,

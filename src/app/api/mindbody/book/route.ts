@@ -167,7 +167,8 @@ export async function POST(request: NextRequest) {
         return NextResponse.json({ error: refused.error, reason: target.reason }, { status: refused.status })
       }
       replacedBookingId = target.booking.id
-      replacedAppointmentIds = target.appointmentIds?.length ? target.appointmentIds : [replaceId]
+      // The asked appointment first; the others only for a booking the site made (rescheduleTarget).
+      replacedAppointmentIds = [replaceId, ...(target.appointmentIds ?? []).filter((id) => id !== replaceId)]
     }
 
     // CRITICAL: Verify the client exists in Mindbody and has a name
@@ -625,26 +626,32 @@ export async function POST(request: NextRequest) {
     }
 
     // Cancel the old booking if this is a replacement (checked above: this
-    // client's, not started, not paid): every one of its appointments, as the
-    // site books one per treatment and add-on. The ids come from that booking's
-    // own row. The row is marked cancelled, and the change message sent, only
-    // when all of them are gone.
+    // client's, not started, not paid). The asked appointment first: when it
+    // can't be cancelled nothing else is. Then, for a booking the site made,
+    // its other appointments (the site books one per treatment and add-on).
+    // The ids come from that booking's own row, never from the request. The
+    // row is marked cancelled, and the change message sent, only when all of
+    // them are gone.
     let replacedOldAppointment = false
     if (replaceId !== null) {
-      let removedAll = true
-      for (const oldId of replacedAppointmentIds) {
+      // Don't fail the response on a cancel that fails: the new booking is already created.
+      const cancelOld = async (oldId: number): Promise<boolean> => {
         try {
-          if (!(await removeAppointment(oldId))) {
-            removedAll = false
-            console.warn('Could not cancel old appointment', oldId, '— new booking still confirmed')
-          }
+          if (await removeAppointment(oldId)) return true
+          console.warn('Could not cancel old appointment', oldId, '— new booking still confirmed')
         } catch (cancelErr) {
-          removedAll = false
           console.error('Error cancelling old appointment', oldId, cancelErr)
-          // Don't fail the response — new booking is already created
         }
+        return false
       }
-      replacedOldAppointment = removedAll && replacedAppointmentIds.length > 0
+      const [askedId, ...otherIds] = replacedAppointmentIds
+      if (await cancelOld(askedId)) {
+        let removedAll = true
+        for (const oldId of otherIds) {
+          if (!(await cancelOld(oldId))) removedAll = false
+        }
+        replacedOldAppointment = removedAll
+      }
       if (replacedOldAppointment) {
         // Update old booking status in Supabase (the row the check above found)
         try {

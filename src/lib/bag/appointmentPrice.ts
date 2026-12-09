@@ -42,18 +42,46 @@ const isPrice = (n: unknown): n is number => typeof n === 'number' && Number.isS
 export function appointmentPrice(items: PricedItem[], promotion?: PromotionPricing | null): AppointmentPrice {
   const sum = (xs: PricedItem[]) => xs.reduce((total, x) => total + x.priceCents, 0)
   const plain: AppointmentPrice = { promotion: null, items, subtotalCents: sum(items) }
-  if (!promotion || !isPrice(promotion.priceCents) || promotion.serviceIds.length === 0) return plain
-
-  const inPromotion = (x: PricedItem) => !x.isAddon && promotion.serviceIds.includes(x.id)
-  const included = items.filter(inPromotion)
-  if (!promotion.serviceIds.every((id) => included.some((x) => x.id === id))) return plain
-
-  const others = items.filter((x) => !inPromotion(x))
+  if (!promotion || !isPrice(promotion.priceCents)) return plain
+  const split = promotionSplit(items, promotion.serviceIds)
+  if (!split) return plain
   return {
-    promotion: { name: promotion.name, priceCents: promotion.priceCents, included: included.map((x) => x.name) },
-    items: others,
-    subtotalCents: promotion.priceCents + sum(others),
+    promotion: { name: promotion.name, priceCents: promotion.priceCents, included: split.included.map((x) => x.name) },
+    items: split.others,
+    subtotalCents: promotion.priceCents + sum(split.others),
   }
+}
+
+/**
+ * The promotion's treatments and the rest (extra treatments, add-ons), each in
+ * the appointment's order. Null when the promotion has no treatments or one of
+ * them is not in the appointment: then nothing is grouped under it. An add-on
+ * is never one of the promotion's treatments.
+ */
+export function promotionSplit<T extends { id: number; isAddon: boolean }>(
+  items: T[],
+  serviceIds: number[],
+): { included: T[]; others: T[] } | null {
+  if (serviceIds.length === 0) return null
+  const inPromotion = (x: T) => !x.isAddon && serviceIds.includes(x.id)
+  const included = items.filter(inPromotion)
+  if (!serviceIds.every((id) => included.some((x) => x.id === id))) return null
+  return { included, others: items.filter((x) => !inPromotion(x)) }
+}
+
+/**
+ * The appointment's name: "Day Spa para Mamá + Exfoliación de pies" (the
+ * promotion's name, then any extra treatment or add-on), else every item's
+ * name ("Mimosa Relax - 60 min + Parafina"). `nameOf` shortens a name.
+ */
+export function appointmentTitle<T extends { id: number; name: string; isAddon: boolean }>(
+  items: T[],
+  promotion?: { name: string; serviceIds: number[] } | null,
+  nameOf: (x: T) => string = (x) => x.name,
+): string {
+  const split = promotion?.name.trim() ? promotionSplit(items, promotion.serviceIds) : null
+  if (!split) return items.map(nameOf).join(' + ')
+  return [promotion!.name, ...split.others.map(nameOf)].join(' + ')
 }
 
 /** The bag appointment's price lines (bags saved without a promotion price total as the sum of their services). */

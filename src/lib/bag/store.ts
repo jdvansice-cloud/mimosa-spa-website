@@ -3,6 +3,7 @@
 import { create } from 'zustand'
 import { persist, createJSONStorage, type StateStorage } from 'zustand/middleware'
 import { sessionPrice } from './appointmentPrice'
+import { FEATURES } from '@/lib/nav'
 import { track } from '@/lib/track'
 import type { DeliveryMethod } from '@/lib/giftshop/delivery'
 import type { TreatmentSelection } from '@/lib/giftshop/treatmentCard'
@@ -177,8 +178,18 @@ export const useBagStore = create<BagState>()(
   )
 )
 
+/**
+ * What the bag counts. With the booking panel an appointment is one item (one
+ * visit, a promotion of five treatments included), plus the gift cards.
+ * Without it each service counts, as the live site has always shown.
+ */
+export function bagCount(s: Pick<BagState, 'session' | 'giftCards'>, panel: boolean): number {
+  const services = s.session?.services.length ?? 0
+  return (panel ? Math.min(1, services) : services) + s.giftCards.length
+}
+
 export const selectBagCount = (s: Pick<BagState, 'session' | 'giftCards'>): number =>
-  (s.session?.services.length ?? 0) + s.giftCards.length
+  bagCount(s, FEATURES.bookingPanel)
 
 /** Client-side display totals (cents). Server totals are authoritative at checkout. */
 export function bagDisplayTotals(s: Pick<BagState, 'session' | 'giftCards'>) {

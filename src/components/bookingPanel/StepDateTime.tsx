@@ -20,7 +20,13 @@ import {
   weekContaining,
   weekDates,
 } from '@/lib/bookingPanel/dates'
-import { addressAfterChange, rescheduleRequestBody, submitReschedule } from '@/lib/bookingPanel/reschedule'
+import {
+  CHANGE_FAILED_LINE,
+  addressAfterChange,
+  rescheduleRequestBody,
+  submitReschedule,
+  type RescheduleOutcome,
+} from '@/lib/bookingPanel/reschedule'
 import { LOCATION_NOTICE, useBookingPanel } from '@/lib/bookingPanel/store'
 import { STAFF_QUERY_MAX_IDS, staffQueryIds } from '@/lib/bookingPanel/therapistStep'
 import type { DayPart } from '@/lib/bookingPanel/timeGroups'
@@ -188,8 +194,15 @@ export function StepDateTime({ locale }: { locale: string }) {
     const appointmentId = s.beginReschedule()
     if (appointmentId === null) return
     setChange({ at: 'sending' })
-    const outcome = await submitReschedule(rescheduleRequestBody(choice, slot.availableStaffIds, appointmentId), en)
-    useBookingPanel.getState().endReschedule(appointmentId, outcome.kind === 'changed')
+    let outcome: RescheduleOutcome = { kind: 'error', message: en ? CHANGE_FAILED_LINE.en : CHANGE_FAILED_LINE.es }
+    try {
+      outcome = await submitReschedule(rescheduleRequestBody(choice, slot.availableStaffIds, appointmentId), en)
+    } catch {
+      // Not expected (submitReschedule answers every failure): the failure line stands.
+    } finally {
+      // Always ended, so nothing thrown can leave the panel locked until a reload.
+      useBookingPanel.getState().endReschedule(appointmentId, outcome.kind === 'changed')
+    }
     switch (outcome.kind) {
       case 'changed': {
         // The old appointment is gone: a reload of ?replace= would only be refused.
@@ -371,7 +384,7 @@ export function StepDateTime({ locale }: { locale: string }) {
 
         {location && (
           <p className="mb-3 rounded-[10px] border border-beige-300 bg-cream px-3 py-2 text-sm leading-snug text-dark">
-            {recapLine({ treatments, addons, staffName: person?.name ?? null, locationName: location.name }, locale)}
+            {recapLine({ treatments, addons, staffName: person?.name ?? null, locationName: location.name, promotion }, locale)}
           </p>
         )}
         {me?.name && (

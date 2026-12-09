@@ -46,6 +46,14 @@ describe('appointmentCheck', () => {
 
   it('403 paid: the paid line', () => expect(appointmentCheck(403, { reason: 'paid' })).toEqual({ kind: 'paid' }))
 
+  it('409 multi_visit: the "varios servicios" line (a day of visits or a couples visit)', () =>
+    expect(appointmentCheck(409, { reason: 'multi_visit' })).toEqual({ kind: 'multi-visit' }))
+
+  it('multi_visit only counts with its own status', () => {
+    expect(appointmentCheck(403, { reason: 'multi_visit' })).toEqual({ kind: 'refused' })
+    expect(appointmentCheck(200, { reason: 'multi_visit' })).toEqual({ kind: 'error' })
+  })
+
   it('other refusals: "can’t be changed here"', () => {
     expect(appointmentCheck(403, { reason: 'not_yours' })).toEqual({ kind: 'refused' })
     expect(appointmentCheck(404, { reason: 'not_found' })).toEqual({ kind: 'refused' })

@@ -180,6 +180,26 @@ describe('treatments', () => {
     expect(s().treatments).toEqual([relax60, facial])
   })
 
+  it('in promotion mode an extra treatment ("Añadir a esa cita") can be removed, the promotion\'s own never', () => {
+    s().open({
+      resume: {
+        choice: {
+          location: cde,
+          treatments: [relax60, facial, relax90],
+          addons: [],
+          staff: null,
+          promotion: { id: 'p1', name: 'Promo', serviceIds: [1, 3], priceCents: 9900 },
+        },
+      },
+    })
+    expect(s().mode).toBe('promotion')
+    s().removeTreatment(relax60.id)
+    s().removeTreatment(facial.id)
+    expect(s().treatments).toEqual([relax60, facial, relax90])
+    s().removeTreatment(relax90.id)
+    expect(s().treatments).toEqual([relax60, facial])
+  })
+
   it('toggleAddon adds and removes', () => {
     s().toggleAddon(addonA)
     expect(s().addons).toEqual([addonA])

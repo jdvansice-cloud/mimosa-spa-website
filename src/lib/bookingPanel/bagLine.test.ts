@@ -33,6 +33,26 @@ describe('bagLineView', () => {
 
   it('English', () => expect(bagLineView(session, 'en', before).when).toBe('Thursday, December 10 · 5:00 PM'))
 
+  it('a promotion by its name, then the extra treatments and add-ons', () => {
+    const promo: BagSession = {
+      ...session,
+      services: [
+        { sessionTypeId: 101, name: 'Masaje Relajante - 60 min', priceCents: 6500, durationMinutes: 60, isAddon: false },
+        { sessionTypeId: 102, name: 'Facial Express', priceCents: 3500, durationMinutes: 30, isAddon: false },
+        { sessionTypeId: 70, name: 'Exfoliacion de pies', priceCents: 1700, durationMinutes: 20, isAddon: true },
+      ],
+      promotionId: 'p-mama',
+      promotionName: 'Day Spa para Mamá',
+      promoServiceIds: [101, 102],
+      promotionPriceCents: 9900,
+    }
+    expect(bagLineView(promo, 'es', before).title).toBe('Day Spa para Mamá + Exfoliacion de pies')
+    // A bag saved without the promotion's name lists every treatment, as before.
+    expect(bagLineView({ ...promo, promotionName: undefined }, 'es', before).title).toBe(
+      'Masaje Relajante - 60 min + Facial Express + Exfoliacion de pies',
+    )
+  })
+
   it('no therapist when none was asked for, even though one is recorded', () =>
     expect(bagLineView({ ...session, staffRequested: false, staffName: undefined }, 'es', before).therapist).toBeNull())
 

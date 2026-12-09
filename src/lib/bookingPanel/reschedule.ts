@@ -27,6 +27,8 @@ export type AppointmentCheck =
   | { kind: 'sign-in' }
   /** Paid online: changed by WhatsApp in this version. */
   | { kind: 'paid' }
+  /** Several separate appointments (a day of visits, a couples visit): changed by WhatsApp. */
+  | { kind: 'multi-visit' }
   /** Not this client's, started, unknown or not an appointment number. */
   | { kind: 'refused' }
   /** The server or the connection failed: worth asking again. */
@@ -68,6 +70,7 @@ export function appointmentCheck(status: number, body: unknown): AppointmentChec
   }
   if (status === 401) return { kind: 'sign-in' }
   if (status === 403 && b.reason === 'paid') return { kind: 'paid' }
+  if (status === 409 && b.reason === 'multi_visit') return { kind: 'multi-visit' }
   if (status === 400 || status === 403 || status === 404 || status === 409) return { kind: 'refused' }
   return { kind: 'error' }
 }
@@ -163,6 +166,10 @@ export const PAID_LINE = {
   es: 'Para cambiar una cita pagada, escríbenos por WhatsApp',
   en: 'To change a paid appointment, message us on WhatsApp',
 }
+export const MULTI_VISIT_LINE = {
+  es: 'Esta cita tiene varios servicios. Escríbenos por WhatsApp y te ayudamos a cambiarla.',
+  en: 'This appointment has several services. Message us on WhatsApp and we’ll help you change it.',
+}
 export const REFUSED_LINE = {
   es: 'Esta cita no se puede cambiar aquí',
   en: 'This appointment can’t be changed here',
@@ -171,7 +178,8 @@ const SLOT_LOST = {
   es: 'Ese horario se acaba de ocupar. Elige otra hora.',
   en: 'That time was just taken. Choose another time.',
 }
-const GENERIC = {
+/** "No pudimos cambiar tu cita": any failure that is not a refusal or a lost time. */
+export const CHANGE_FAILED_LINE = {
   es: 'No pudimos cambiar tu cita. Intenta de nuevo.',
   en: 'We couldn’t change your appointment. Please try again.',
 }
@@ -193,7 +201,7 @@ export function rescheduleOutcome(status: number, body: unknown, en = false): Re
     const line = paid ? PAID_LINE : REFUSED_LINE
     return { kind: 'refused', paid, message: en ? line.en : line.es }
   }
-  const message = typeof b.error === 'string' && b.error ? b.error : en ? GENERIC.en : GENERIC.es
+  const message = typeof b.error === 'string' && b.error ? b.error : en ? CHANGE_FAILED_LINE.en : CHANGE_FAILED_LINE.es
   return { kind: 'error', message }
 }
 
@@ -210,7 +218,7 @@ export async function submitReschedule(
     })
     return rescheduleOutcome(res.status, await res.json().catch(() => null), en)
   } catch {
-    return { kind: 'error', message: en ? GENERIC.en : GENERIC.es }
+    return { kind: 'error', message: en ? CHANGE_FAILED_LINE.en : CHANGE_FAILED_LINE.es }
   }
 }
 

@@ -1,3 +1,4 @@
+import { appointmentTitle } from '@/lib/bag/appointmentPrice'
 import type { BagSession } from '@/lib/bag/store'
 import { appointmentView } from './appointmentView'
 import type { OpenOptions } from './store'
@@ -8,7 +9,7 @@ import { appointmentIsPast, fromBagSession } from './toBagSession'
 // "Cambiar" and "Quitar"; a time that has passed says "Elige otra hora".
 
 export interface BagLineView {
-  /** "Mimosa Relax - 60 min + Parafina". */
+  /** "Mimosa Relax - 60 min + Parafina"; a promotion by its name: "Day Spa para Mamá + Parafina". */
   title: string
   /** "Jueves 10 de diciembre · 5:00 pm", as checkout's summary writes it. */
   when: string
@@ -24,7 +25,10 @@ export function bagLineView(s: BagSession, locale: string, now: Date): BagLineVi
   const v = appointmentView(s, locale)
   const known = s.services.every((x) => (x.durationMinutes ?? 0) > 0)
   return {
-    title: s.services.map((x) => x.name).join(' + '),
+    title: appointmentTitle(
+      s.services.map((x) => ({ id: x.sessionTypeId, name: x.name, isAddon: !!x.isAddon })),
+      s.promotionId && s.promotionName ? { name: s.promotionName, serviceIds: s.promoServiceIds ?? [] } : null,
+    ),
     when: v.when,
     minutes: known && s.services.length > 0 ? s.services.reduce((n, x) => n + (x.durationMinutes ?? 0), 0) : null,
     spa: v.spa,

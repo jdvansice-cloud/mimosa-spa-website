@@ -140,6 +140,16 @@ describe('recapLine', () => {
       'Mimosa Relax 60 + Exfoliación · 80 min · con Ana · Costa del Este',
     )
   })
+  it('names a promotion, then any extra treatment or add-on', () => {
+    const facial: PanelTreatment = { id: 61, name: 'Facial Express', durationMinutes: 30, priceCents: 4000, isAddon: false }
+    const promotion = { id: 'p', name: 'Relax + Facial', serviceIds: [49, 61] }
+    expect(recapLine({ treatments: [relax, facial], addons: [exfo], staffName: null, locationName: 'Costa del Este', promotion }, 'es')).toBe(
+      'Relax + Facial + Exfoliación · 110 min · cualquier terapeuta · Costa del Este',
+    )
+    expect(recapLine({ treatments: [relax, facial], addons: [], staffName: 'Ana', locationName: 'Costa del Este', promotion }, 'es')).toBe(
+      'Relax + Facial · 90 min · con Ana · Costa del Este',
+    )
+  })
   it('says any therapist for the best time, in English too', () => {
     expect(recapLine({ treatments: [relax], addons: [], staffName: null, locationName: 'San Francisco' }, 'en')).toBe(
       'Mimosa Relax 60 · 60 min · any therapist · San Francisco',

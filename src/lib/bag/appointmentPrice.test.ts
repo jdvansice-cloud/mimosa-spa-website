@@ -1,6 +1,7 @@
 import { describe, it, expect } from 'vitest'
-import { appointmentPrice, sessionPrice, type PricedItem } from './appointmentPrice'
-import { bagDisplayTotals, type BagSession } from './store'
+import { appointmentPrice, appointmentTitle, promotionSplit, sessionPrice, type PricedItem } from './appointmentPrice'
+import { bagCount, bagDisplayTotals, selectBagCount, type BagSession } from './store'
+import { FEATURES } from '@/lib/nav'
 import { checkoutTotals } from '@/lib/bookingPanel/checkoutTotals'
 import { calculateCartPricing } from '@/lib/booking/pricing'
 import type { MindbodyService, PromotionWithServices } from '@/types/booking'
@@ -136,4 +137,55 @@ describe('sessionPrice and the bag totals', () => {
     })
     expect(shown).toMatchObject({ atSpaCents: 15408, dueCents: 0 })
   })
+})
+
+describe('promotionSplit', () => {
+  it('the promotion\'s treatments and the rest, in order', () =>
+    expect(promotionSplit([extra, ...DAY_SPA, addon], PROMO.serviceIds)).toEqual({ included: DAY_SPA, others: [extra, addon] }))
+
+  it('null with a treatment missing or a promotion without treatments', () => {
+    expect(promotionSplit(DAY_SPA.slice(1), PROMO.serviceIds)).toBeNull()
+    expect(promotionSplit(DAY_SPA, [])).toBeNull()
+  })
+})
+
+describe('appointmentTitle', () => {
+  const promotion = { name: 'Day Spa para Mamá', serviceIds: PROMO.serviceIds }
+
+  it('a promotion by its name, then any extra treatment or add-on', () => {
+    const pies: PricedItem = { id: 70, name: 'Exfoliacion de pies', priceCents: 1700, isAddon: true }
+    expect(appointmentTitle([...DAY_SPA, pies], promotion)).toBe('Day Spa para Mamá + Exfoliacion de pies')
+    expect(appointmentTitle(DAY_SPA, promotion)).toBe('Day Spa para Mamá')
+    expect(appointmentTitle([extra, ...DAY_SPA, addon], promotion)).toBe('Day Spa para Mamá + Mimosa Relax - 60 min + Parafina')
+  })
+
+  it('without a promotion (or a nameless one, or one missing a treatment): every name', () => {
+    expect(appointmentTitle([extra, addon])).toBe('Mimosa Relax - 60 min + Parafina')
+    expect(appointmentTitle([extra, addon], { name: ' ', serviceIds: [49] })).toBe('Mimosa Relax - 60 min + Parafina')
+    expect(appointmentTitle(DAY_SPA.slice(0, 2), promotion)).toBe('Masaje Relajante - 60 min + Facial Express')
+  })
+
+  it('shortens names with nameOf', () =>
+    expect(appointmentTitle([...DAY_SPA, addon], promotion, (x) => x.name.toUpperCase())).toBe('Day Spa para Mamá + PARAFINA'))
+})
+
+describe('bag count', () => {
+  const promoBag = session({ ...promoFields, promotionPriceCents: 12900 })
+  const card = { key: 'k', name: 'Gift card $50', amountCents: 5000 } as never
+
+  it('with the booking panel: one appointment is one item (a promotion of five included), plus the gift cards', () => {
+    expect(bagCount({ session: promoBag, giftCards: [] }, true)).toBe(1)
+    expect(bagCount({ session: promoBag, giftCards: [card, card] }, true)).toBe(3)
+    expect(bagCount({ session: null, giftCards: [card] }, true)).toBe(1)
+    expect(bagCount({ session: session({ services: [] }), giftCards: [] }, true)).toBe(0)
+  })
+
+  it('without it: each service counts, as the live site shows (BagIcon, MobileBottomNav)', () => {
+    expect(bagCount({ session: promoBag, giftCards: [] }, false)).toBe(6)
+    expect(bagCount({ session: promoBag, giftCards: [card] }, false)).toBe(7)
+    expect(bagCount({ session: null, giftCards: [card] }, false)).toBe(1)
+  })
+
+  it('selectBagCount follows the switch', () =>
+    expect(selectBagCount({ session: promoBag, giftCards: [] })).toBe(bagCount({ session: promoBag, giftCards: [] }, FEATURES.bookingPanel)))
 })

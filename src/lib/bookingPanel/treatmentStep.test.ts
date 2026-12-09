@@ -5,6 +5,7 @@ import {
   displayName,
   lengthChoices,
   panelTotals,
+  promotionTreatments,
 } from './treatmentStep'
 import type { ServiceRow } from './services'
 import type { PanelTreatment } from './types'
@@ -103,5 +104,20 @@ describe('byCategory', () => {
       ['Faciales', [2]],
       ['', [4]],
     ])
+  })
+})
+
+describe('promotionTreatments (step 1 in promotion mode)', () => {
+  const relax = t(49, 'Relax', 60, 7900)
+  const facial = t(61, 'Facial', 30, 4000)
+  const pies = t(70, 'Exfoliación de pies', 20, 1700)
+  const promotion = { id: 'p', name: 'Relax + Facial', serviceIds: [49, 61], priceCents: 9900 }
+
+  it('only the promotion\'s own treatments sit under it; an extra one is an ordinary treatment', () =>
+    expect(promotionTreatments([relax, pies, facial], promotion)).toEqual({ included: [relax, facial], extras: [pies] }))
+
+  it('without a promotion, or with one of its treatments missing, every treatment is ordinary', () => {
+    expect(promotionTreatments([relax, pies], null)).toEqual({ included: [], extras: [relax, pies] })
+    expect(promotionTreatments([relax, pies], promotion)).toEqual({ included: [], extras: [relax, pies] })
   })
 })

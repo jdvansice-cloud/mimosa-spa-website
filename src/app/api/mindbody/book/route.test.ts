@@ -377,11 +377,13 @@ describe('POST /api/mindbody/book, who the booking is for', () => {
       expect(wati.sendBookingConfirmation).not.toHaveBeenCalled()
     })
 
-    /** Ana's booking 9001 + 9002: a massage and its add-on, booked as two Mindbody appointments. */
-    const twoAppointments = () =>
+    /** Ana's booking 9001 + 9002: a massage and its add-on the site booked as two Mindbody appointments. */
+    const twoAppointments = (over: { appointmentIds?: number[]; multiVisit?: boolean } = {}) =>
       replacement.rescheduleTarget.mockResolvedValue({
         ok: true,
         appointmentIds: [9001, 9002],
+        multiVisit: false,
+        ...over,
         booking: {
           id: 'booking-1', locationId: 1, locationName: 'Mimosa Costa del Este', appointmentStart: '2030-01-08T15:00:00-05:00',
           services: [
@@ -437,10 +439,15 @@ describe('POST /api/mindbody/book, who the booking is for', () => {
       expectNothingPersonal()
     })
 
-    it('a cancellation that throws is caught and the others still go', async () => {
-      twoAppointments()
+    it('a cancellation of another appointment that throws is caught: not replaced, the rest still tried', async () => {
+      replacement.rescheduleTarget.mockResolvedValue({
+        ok: true,
+        appointmentIds: [9001, 9002, 9003],
+        multiVisit: false,
+        booking: { id: 'booking-1', locationId: 1, locationName: null, appointmentStart: '2030-01-08T15:00:00-05:00', services: [], staffId: 55, therapistName: 'Laura', staffRequested: true },
+      })
       mindbody.removeAppointment.mockImplementation(async (id: number) => {
-        if (id === 9001) throw new Error('Mindbody timeout')
+        if (id === 9002) throw new Error('Mindbody timeout')
         return true
       })
 
@@ -448,7 +455,98 @@ describe('POST /api/mindbody/book, who the booking is for', () => {
 
       expect(res.status).toBe(200)
       expect(await res.json()).toMatchObject({ success: true, replaced: false })
-      expect(removed()).toEqual([9001, 9002])
+      expect(removed()).toEqual([9001, 9002, 9003])
+      expect(wati.sendBookingChange).not.toHaveBeenCalled()
+    })
+
+    it.each([
+      ['answers no', async () => false],
+      ['throws', async () => {
+        throw new Error('Mindbody timeout')
+      }],
+    ])('when the asked appointment\'s cancel %s, nothing else is cancelled and it is not replaced', async (_how, answer) => {
+      twoAppointments()
+      mindbody.removeAppointment.mockImplementation(answer)
+
+      const res = await post(withAddOn({ replaceAppointmentId: '9001' }))
+
+      expect(res.status).toBe(200)
+      expect(await res.json()).toMatchObject({ success: true, replaced: false })
+      expect(removed()).toEqual([9001])
+      expect(wati.sendBookingChange).not.toHaveBeenCalled()
+    })
+
+    it('cancels the asked appointment first, whatever the order of the row', async () => {
+      twoAppointments({ appointmentIds: [9001, 9002] })
+
+      await post(withAddOn({ replaceAppointmentId: '9002' }))
+
+      expect(removed()).toEqual([9002, 9001])
+    })
+
+    describe('with the real replacement check over the booking row', () => {
+      /** Client 111's confirmed, future, unpaid bookings row, as the database holds it. */
+      const theRow = async (row: Record<string, unknown>) => {
+        const actual = await vi.importActual<typeof import('@/lib/booking/rescheduleTarget')>('@/lib/booking/rescheduleTarget')
+        const full: Record<string, unknown> = {
+          id: 'booking-1', status: 'confirmed', mindbody_client_id: 111, location_id: 1, location_name: 'Costa del Este',
+          appointment_start: '2030-01-08T15:00:00-05:00', services: [], staff_id: 55, therapist_name: 'Laura',
+          staff_requested: true, is_couples: false, ...row,
+        }
+        const db = {
+          from: (table: string) => {
+            let wanted: unknown[] = []
+            const q = {
+              select: () => q,
+              contains: (_col: string, values: unknown[]) => {
+                wanted = values
+                return q
+              },
+              eq: () => q,
+              limit: () => q,
+              maybeSingle: async () => ({
+                data: table === 'bookings' && wanted.every((v) => (full.mindbody_appointment_ids as unknown[]).includes(v)) ? full : null,
+                error: null,
+              }),
+              // order_items: no order line paid for it.
+              then: <T>(resolve: (v: unknown) => T, reject?: (e: unknown) => T) =>
+                Promise.resolve({ data: [], error: null }).then(resolve, reject),
+            }
+            return q
+          },
+        }
+        replacement.rescheduleTarget.mockImplementation((_db: unknown, id: number, clientId: number, now: Date) =>
+          actual.rescheduleTarget(db as never, id, clientId, now)
+        )
+      }
+
+      it('a row the sync cron made (MB-, a client\'s whole day) with three appointments: only the asked one is cancelled', async () => {
+        await theRow({ confirmation_number: 'MB-9001', mindbody_appointment_ids: [9001, 9002, 9003] })
+
+        const res = await post(aMassage({ replaceAppointmentId: '9002' }))
+
+        expect(await res.json()).toMatchObject({ success: true, replaced: true })
+        expect(removed()).toEqual([9002])
+      })
+
+      it('a couples row: only the asked one is cancelled (the partner\'s treatment stays)', async () => {
+        await theRow({ confirmation_number: 'MIM-MJ4K2Q', is_couples: true, mindbody_appointment_ids: [9001, 9002] })
+
+        const res = await post(aMassage({ replaceAppointmentId: '9001' }))
+
+        expect(await res.json()).toMatchObject({ success: true, replaced: true })
+        expect(removed()).toEqual([9001])
+      })
+
+      it('a booking the site made: all its appointments are cancelled, the asked one first', async () => {
+        await theRow({ confirmation_number: 'MIM-MJ4K2Q', mindbody_appointment_ids: [9001, 9002, 9003] })
+        mindbody.addMultipleAppointments.mockResolvedValue({ success: true, appointments: [{ Id: 7001 }, { Id: 7002 }] })
+
+        const res = await post(withAddOn({ replaceAppointmentId: '9002', replaceAppointmentIds: [7777] }))
+
+        expect(await res.json()).toMatchObject({ success: true, replaced: true })
+        expect(removed()).toEqual([9002, 9001, 9003])
+      })
     })
 
     it('does not ask about a replacement when there is none', async () => {

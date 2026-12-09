@@ -35,14 +35,22 @@ beforeEach(() => {
 
 describe('GET /api/booking/appointment/[id]', () => {
   it('answers 200 with the booking for the signed-in client own appointment', async () => {
-    target.rescheduleTarget.mockResolvedValue({ ok: true, booking: BOOKING })
+    target.rescheduleTarget.mockResolvedValue({ ok: true, booking: BOOKING, appointmentIds: [9001], multiVisit: false })
     const res = await get('9001')
     expect(res.status).toBe(200)
+    // Only the booking: neither the ids a replacement cancels nor where the row came from.
     expect(await res.json()).toEqual({ booking: BOOKING })
     const [, appointmentId, clientId, now] = target.rescheduleTarget.mock.calls[0]
     expect(appointmentId).toBe(9001)
     expect(clientId).toBe(555)
     expect(now).toBeInstanceOf(Date)
+  })
+
+  it('refuses with 409 multi_visit a day of separate appointments or a couples visit, and sends no booking', async () => {
+    target.rescheduleTarget.mockResolvedValue({ ok: true, booking: BOOKING, appointmentIds: [9001], multiVisit: true })
+    const res = await get('9001')
+    expect(res.status).toBe(409)
+    expect(await res.json()).toEqual({ reason: 'multi_visit' })
   })
 
   it('answers 401 signIn without a session and never looks the appointment up', async () => {

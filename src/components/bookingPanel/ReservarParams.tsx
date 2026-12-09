@@ -7,7 +7,7 @@ import { SignIn } from '@/components/signin/SignIn'
 import { WhatsAppBookingLink } from '@/components/shared/WhatsAppBookingLink'
 import { loadPromotionForPanel, treatmentById } from '@/lib/bookingPanel/entryOptions'
 import { PROMO_STORAGE_KEY, parseReservarParams, type ReservarOpen } from '@/lib/bookingPanel/reservarParams'
-import { PAID_LINE, REFUSED_LINE, checkAppointment, rescheduleChoice } from '@/lib/bookingPanel/reschedule'
+import { MULTI_VISIT_LINE, PAID_LINE, REFUSED_LINE, checkAppointment, rescheduleChoice } from '@/lib/bookingPanel/reschedule'
 import { addonSpaId, readRememberedSpa } from '@/lib/bookingPanel/spas'
 import { useBookingPanel } from '@/lib/bookingPanel/store'
 import { GIFT_CODE_STORAGE_KEY } from '@/lib/giftshop/giftCode'
@@ -27,6 +27,7 @@ type Gate =
   | { at: 'sign-in'; appointmentId: number }
   | { at: 'checking' }
   | { at: 'paid' }
+  | { at: 'multi-visit' }
   | { at: 'refused' }
   | { at: 'error'; appointmentId: number }
   | { at: 'promotion-failed' }
@@ -174,6 +175,7 @@ export function ReservarParams({ locale }: { locale: string }) {
 
   const waMessage = en ? 'Hi, I would like to change my appointment.' : 'Hola, quiero cambiar mi cita.'
   const loading = query.open !== null && doneKey !== key && gate === null
+  const refusalLine = gate?.at === 'paid' ? PAID_LINE : gate?.at === 'multi-visit' ? MULTI_VISIT_LINE : REFUSED_LINE
 
   return (
     <>
@@ -229,10 +231,10 @@ export function ReservarParams({ locale }: { locale: string }) {
                   </p>
                 )}
 
-                {(gate.at === 'paid' || gate.at === 'refused') && (
+                {(gate.at === 'paid' || gate.at === 'multi-visit' || gate.at === 'refused') && (
                   <>
                     <p className="mb-4 text-base leading-snug text-dark">
-                      {gate.at === 'paid' ? (en ? PAID_LINE.en : PAID_LINE.es) : en ? REFUSED_LINE.en : REFUSED_LINE.es}
+                      {en ? refusalLine.en : refusalLine.es}
                     </p>
                     <WhatsAppBookingLink cta="reschedule_refused" message={waMessage} />
                   </>

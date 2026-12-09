@@ -11,6 +11,7 @@ import {
   displayName,
   lengthChoices,
   panelTotals,
+  promotionTreatments,
 } from '@/lib/bookingPanel/treatmentStep'
 import { usdWhole } from '@/lib/money'
 import { PanelBody, PanelFooter, PanelHeading } from './PanelFrame'
@@ -59,6 +60,57 @@ export function StepTreatment({ locale }: { locale: string }) {
   ].filter((a) => !treatments.some((t) => t.id === a.id))
 
   const { minutes, priceCents } = panelTotals(treatments, addons, promotion)
+  // In promotion mode only its own treatments sit under it; extras are ordinary cards.
+  const { included, extras } = isPromotion ? promotionTreatments(treatments, promotion) : { included: [], extras: treatments }
+
+  /** A treatment's card: its lengths (not for an extra beside a promotion), price, and "Quitar". */
+  const treatmentCard = (t: (typeof treatments)[number], withLengths: boolean) => {
+    const lengths = withLengths ? lengthChoices(t, lengthsFrom) : []
+    const description = descriptionOf(t.id)
+    const name = displayName(t.name)
+    return (
+      <div key={t.id} className="mb-2 rounded-2xl border-[1.5px] border-gold-600 bg-gold-50 p-4">
+        <div className="flex items-start justify-between gap-3">
+          <h3 className="text-base font-bold text-dark">{name}</h3>
+          {treatments.length > 1 && (
+            <button
+              type="button"
+              onClick={() => removeTreatment(t.id)}
+              aria-label={en ? `Remove ${name}` : `Quitar ${name}`}
+              className="-my-2 -mr-2 min-h-[44px] shrink-0 px-2 text-xs font-bold text-gold-700 hover:underline"
+            >
+              {en ? 'Remove' : 'Quitar'}
+            </button>
+          )}
+        </div>
+        {description && <p className="mt-0.5 line-clamp-2 text-sm text-warm-gray">{description}</p>}
+        {lengths.length > 1 ? (
+          <div className="mt-3 flex gap-2" role="group" aria-label={en ? `Length of ${name}` : `Duración de ${name}`}>
+            {lengths.map((l) => {
+              const on = l.id === t.id
+              return (
+                <button
+                  key={l.id}
+                  type="button"
+                  aria-pressed={on}
+                  onClick={() => !on && setLength(toPanelTreatment(l))}
+                  className={`min-h-[44px] flex-1 rounded-xl bg-white px-2 text-sm text-dark transition-colors ${
+                    on ? 'border-[1.5px] border-gold-600 font-bold' : 'border border-beige-300 hover:border-gold-600'
+                  }`}
+                >
+                  {l.durationMinutes} min · {usdWhole(l.priceCents)}
+                </button>
+              )
+            })}
+          </div>
+        ) : (
+          <p className="mt-2 text-sm text-dark">
+            {t.durationMinutes} min · {usdWhole(t.priceCents)}
+          </p>
+        )}
+      </div>
+    )
+  }
   const addable = addableTreatments(main, treatments)
 
   const add = (r: ServiceRow) => {
@@ -91,62 +143,16 @@ export function StepTreatment({ locale }: { locale: string }) {
               )}
             </div>
             <ul className="mt-2 space-y-1 text-sm text-warm-gray">
-              {treatments.map((t) => (
+              {(included.length > 0 ? included : treatments).map((t) => (
                 <li key={t.id}>
                   {displayName(t.name)} · {t.durationMinutes} min
                 </li>
               ))}
             </ul>
           </div>
-        ) : (
-          treatments.map((t) => {
-            const lengths = lengthChoices(t, lengthsFrom)
-            const description = descriptionOf(t.id)
-            const name = displayName(t.name)
-            return (
-              <div key={t.id} className="mb-2 rounded-2xl border-[1.5px] border-gold-600 bg-gold-50 p-4">
-                <div className="flex items-start justify-between gap-3">
-                  <h3 className="text-base font-bold text-dark">{name}</h3>
-                  {treatments.length > 1 && (
-                    <button
-                      type="button"
-                      onClick={() => removeTreatment(t.id)}
-                      aria-label={en ? `Remove ${name}` : `Quitar ${name}`}
-                      className="-my-2 -mr-2 min-h-[44px] shrink-0 px-2 text-xs font-bold text-gold-700 hover:underline"
-                    >
-                      {en ? 'Remove' : 'Quitar'}
-                    </button>
-                  )}
-                </div>
-                {description && <p className="mt-0.5 line-clamp-2 text-sm text-warm-gray">{description}</p>}
-                {lengths.length > 1 ? (
-                  <div className="mt-3 flex gap-2" role="group" aria-label={en ? `Length of ${name}` : `Duración de ${name}`}>
-                    {lengths.map((l) => {
-                      const on = l.id === t.id
-                      return (
-                        <button
-                          key={l.id}
-                          type="button"
-                          aria-pressed={on}
-                          onClick={() => !on && setLength(toPanelTreatment(l))}
-                          className={`min-h-[44px] flex-1 rounded-xl bg-white px-2 text-sm text-dark transition-colors ${
-                            on ? 'border-[1.5px] border-gold-600 font-bold' : 'border border-beige-300 hover:border-gold-600'
-                          }`}
-                        >
-                          {l.durationMinutes} min · {usdWhole(l.priceCents)}
-                        </button>
-                      )
-                    })}
-                  </div>
-                ) : (
-                  <p className="mt-2 text-sm text-dark">
-                    {t.durationMinutes} min · {usdWhole(t.priceCents)}
-                  </p>
-                )}
-              </div>
-            )
-          })
-        )}
+        ) : null}
+        {/* Beside a promotion, extras keep one length (the store changes no length in promotion mode). */}
+        {isPromotion ? included.length > 0 && extras.map((t) => treatmentCard(t, false)) : extras.map((t) => treatmentCard(t, true))}
 
         {!isPromotion && (
           <div className="mt-1">

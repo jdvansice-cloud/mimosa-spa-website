@@ -12,6 +12,8 @@ const NOW = new Date('2026-12-15T12:00:00-05:00')
 /** Ana's (client 111) appointment 9001: a massage and an add-on, with the therapist she chose. */
 const BOOKING: Row = {
   id: 'booking-1',
+  confirmation_number: 'MIM-MJ4K2Q',
+  is_couples: false,
   status: 'confirmed',
   mindbody_appointment_ids: [9001, 9002],
   mindbody_client_id: 111,
@@ -112,6 +114,7 @@ describe('rescheduleTarget', () => {
     expect(await rescheduleTarget(db({ orderItems }), 9001, 111, NOW)).toEqual({
       ok: true,
       appointmentIds: [9001, 9002],
+      multiVisit: false,
       booking: {
         id: 'booking-1',
         locationId: 1,
@@ -145,6 +148,42 @@ describe('rescheduleTarget', () => {
   it('reads appointment ids handed back as text, and drops what is not an id', async () => {
     const target = await rescheduleTarget(db({ booking: { mindbody_appointment_ids: [9001, '9002', 'x', 0, 9001] } }), 9001, 111, NOW)
     expect(target).toMatchObject({ ok: true, appointmentIds: [9001, 9002] })
+  })
+
+  // A row the sync cron made is a client's whole day (any time, any spa); a
+  // couples row holds the partner's treatment. Only the site's own booking is one visit.
+  it('a row the sync cron made (MB-) cancels only the asked appointment, and with several is a multi-visit', async () => {
+    const booking = { confirmation_number: 'MB-9001', mindbody_appointment_ids: [9001, 9002, 9003] }
+    expect(await rescheduleTarget(db({ booking }), 9002, 111, NOW)).toMatchObject({
+      ok: true,
+      appointmentIds: [9002],
+      multiVisit: true,
+    })
+  })
+
+  it('a row the sync cron made with one appointment can be changed online', async () => {
+    const booking = { confirmation_number: 'MB-9001', mindbody_appointment_ids: [9001] }
+    expect(await rescheduleTarget(db({ booking }), 9001, 111, NOW)).toMatchObject({
+      ok: true,
+      appointmentIds: [9001],
+      multiVisit: false,
+    })
+  })
+
+  it('a couples row cancels only the asked appointment and is a multi-visit, whoever booked it', async () => {
+    for (const confirmation_number of ['MIM-MJ4K2Q', 'MB-9001']) {
+      const booking = { confirmation_number, is_couples: true }
+      expect(await rescheduleTarget(db({ booking }), 9001, 111, NOW)).toMatchObject({
+        ok: true,
+        appointmentIds: [9001],
+        multiVisit: true,
+      })
+    }
+  })
+
+  it('a row whose origin cannot be read counts as not the site\'s', async () => {
+    const target = await rescheduleTarget(db({ booking: { confirmation_number: null } }), 9001, 111, NOW)
+    expect(target).toMatchObject({ ok: true, appointmentIds: [9001], multiVisit: true })
   })
 
   it('reads a client id the database hands back as text', async () => {

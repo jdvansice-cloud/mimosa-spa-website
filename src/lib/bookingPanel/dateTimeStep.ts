@@ -1,4 +1,5 @@
 import { dayHasTimes, dayPartOf, groupTimes, type DayPart } from './timeGroups'
+import { appointmentTitle } from '@/lib/bag/appointmentPrice'
 import { displayName, panelTotals } from './treatmentStep'
 import type { AvailabilityDay, AvailabilitySlot, PanelTreatment } from './types'
 
@@ -86,13 +87,22 @@ function recapName(t: PanelTreatment): string {
   return !t.isAddon && short !== t.name && t.durationMinutes > 0 ? `${short} ${t.durationMinutes}` : short
 }
 
-/** Step 4's recap: "Mimosa Relax 60 + Exfoliación · 80 min · con Ana · Costa del Este". */
+/**
+ * Step 4's recap: "Mimosa Relax 60 + Exfoliación · 80 min · con Ana · Costa del Este".
+ * A promotion is named, then any extra treatment or add-on: "Day Spa para Mamá + Exfoliación · …".
+ */
 export function recapLine(
-  c: { treatments: PanelTreatment[]; addons: PanelTreatment[]; staffName: string | null; locationName: string },
+  c: {
+    treatments: PanelTreatment[]
+    addons: PanelTreatment[]
+    staffName: string | null
+    locationName: string
+    promotion?: { name: string; serviceIds: number[] } | null
+  },
   locale: string,
 ): string {
   const en = locale === 'en'
-  const names = [...c.treatments, ...c.addons].map(recapName).join(' + ')
+  const names = appointmentTitle([...c.treatments, ...c.addons], c.promotion, recapName)
   const { minutes } = panelTotals(c.treatments, c.addons)
   const who = c.staffName
     ? en ? `with ${c.staffName}` : `con ${c.staffName}`
