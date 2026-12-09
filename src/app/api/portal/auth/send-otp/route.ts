@@ -161,7 +161,14 @@ export async function POST(request: NextRequest) {
 
     if (!watiResult.result) {
       const watiError = watiResult.error || 'unknown'
-      console.error('Failed to send WhatsApp OTP:', { phone: normalizedPhone, error: watiError })
+      // The log names the client by the Mindbody id the page sent (its digits
+      // only), never by the number; WATI's reason is kept, without the number
+      // in case it repeats it.
+      const client = String(clientId).replace(/\D/g, '').slice(0, 12) || 'unknown'
+      const reason = [normalizedPhone, normalizedPhone.slice(-8)]
+        .filter((n) => n.length >= 7)
+        .reduce((text, n) => text.split(n).join('[number]'), String(watiError))
+      console.error(`Failed to send WhatsApp OTP for Mindbody client ${client}:`, { error: reason })
 
       // Invalidate the stored code so the user can retry immediately
       await serviceClient
