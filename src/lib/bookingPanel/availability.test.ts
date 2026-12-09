@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest'
-import { availabilityQuery, fillDurations, toAvailabilityDays } from './availability'
+import { availabilityQuery, durationFill, fillDurations, toAvailabilityDays } from './availability'
 import type { PanelTreatment } from './types'
 
 const relax: PanelTreatment = { id: 49, name: 'Mimosa Relax - 60 min', durationMinutes: 60, priceCents: 7900, isAddon: false }
@@ -68,5 +68,27 @@ describe('fillDurations (R2: bags saved before the panel have no minutes)', () =
     const items = [relax, { ...parafina, id: 999, durationMinutes: 0 }]
     expect(fillDurations(items, rows)).toBe(items)
     expect(fillDurations([{ ...relax, durationMinutes: 0 }], [])).toEqual([{ ...relax, durationMinutes: 0 }])
+  })
+})
+
+describe('durationFill (fix round 1: never a too-short total)', () => {
+  const rows = [relax, { ...parafina, durationMinutes: 0 }]
+  it('needs no list when every item has minutes', () => {
+    const items = [relax]
+    expect(durationFill(items, 'loading')).toEqual({ status: 'ready', items })
+    expect(durationFill(items, 'error')).toEqual({ status: 'ready', items })
+  })
+  it('waits for the list while an item reads 0', () => {
+    expect(durationFill([{ ...relax, durationMinutes: 0 }], 'loading')).toEqual({ status: 'waiting' })
+  })
+  it('fills from the list, and a row saying 0 counts as known', () => {
+    expect(durationFill([{ ...relax, durationMinutes: 0 }], rows)).toEqual({ status: 'ready', items: [relax] })
+    const addon = [{ ...parafina, durationMinutes: 0 }]
+    const r = durationFill(addon, rows)
+    expect(r.status === 'ready' && r.items).toBe(addon)
+  })
+  it('is unknown when the list failed or lacks the id', () => {
+    expect(durationFill([{ ...relax, durationMinutes: 0 }], 'error')).toEqual({ status: 'unknown' })
+    expect(durationFill([relax, { ...relax, id: 999, durationMinutes: 0 }], rows)).toEqual({ status: 'unknown' })
   })
 })

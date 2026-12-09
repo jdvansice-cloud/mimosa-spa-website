@@ -28,6 +28,28 @@ const bookable = (d: AvailabilityDay): AvailabilityDay => ({
   slots: d.slots.filter((s) => s.availableStaffIds.length > 0),
 })
 
+/**
+ * Availability doesn't know who can do a treatment. With the qualified list
+ * for the appointment's treatments and add-ons, each slot keeps only those
+ * therapists, and a slot (or day) left with nobody goes, as R8. So "El mejor
+ * horario" never offers a time only an unqualified therapist has, the bag
+ * records a qualified therapist, and a chosen person who isn't qualified has
+ * no times. `null` (the list failed, or too many treatments to ask) keeps the
+ * days as they are.
+ */
+export function qualifiedOnly(days: AvailabilityDay[], qualifiedIds: readonly number[] | null): AvailabilityDay[] {
+  if (qualifiedIds === null) return days
+  const ok = new Set(qualifiedIds)
+  const out: AvailabilityDay[] = []
+  for (const d of days) {
+    const slots = d.slots
+      .map((s) => ({ ...s, availableStaffIds: s.availableStaffIds.filter((id) => ok.has(id)) }))
+      .filter((s) => s.availableStaffIds.length > 0)
+    if (slots.length > 0) out.push({ ...d, slots })
+  }
+  return out
+}
+
 /** What step 4 shows for one seven-day page, from the loaded days and what was picked. */
 export function timeStepView(input: {
   dates: string[]

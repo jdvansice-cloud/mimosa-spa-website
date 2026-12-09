@@ -68,3 +68,28 @@ export function fillDurations(
   })
   return changed ? out : items
 }
+
+/** A spa list as the duration fill sees it: still loading, failed, or its rows. */
+export type ListState = 'loading' | 'error' | readonly Pick<PanelTreatment, 'id' | 'durationMinutes'>[]
+
+export type DurationFill =
+  /** Every item's minutes are known (`items` filled where needed; the same array when nothing changed). */
+  | { status: 'ready'; items: PanelTreatment[] }
+  /** An item needs the list and the list is still loading. */
+  | { status: 'waiting' }
+  /** An item's minutes can't be known: the list failed or lacks its id. */
+  | { status: 'unknown' }
+
+/**
+ * R2 with no guessing: an item reading 0 minutes is known once the spa list
+ * has its row (a row may say 0, e.g. an add-on that adds no time). Until every
+ * item is known, availability must not be asked (a short total offers times
+ * that are too short).
+ */
+export function durationFill(items: PanelTreatment[], list: ListState): DurationFill {
+  const gaps = items.filter((x) => x.durationMinutes <= 0)
+  if (gaps.length === 0) return { status: 'ready', items }
+  if (list === 'loading') return { status: 'waiting' }
+  if (list === 'error' || gaps.some((x) => !list.some((r) => r.id === x.id))) return { status: 'unknown' }
+  return { status: 'ready', items: fillDurations(items, list) }
+}

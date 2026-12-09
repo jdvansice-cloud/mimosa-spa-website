@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest'
-import { addToBagAction, conflictMessage, mergeIntoAppointment } from './appointmentConflict'
+import { addToBagAction, conflictMessage, mergeIntoAppointment, offeredAtSpa } from './appointmentConflict'
 import { fromBagSession } from './toBagSession'
 import type { BagSession } from '@/lib/bag/store'
 import type { PanelChoice, PanelTreatment } from './types'
@@ -51,6 +51,38 @@ describe('mergeIntoAppointment', () => {
     const existing = fromBagSession(bagSession).choice
     const merged = mergeIntoAppointment(existing, { treatments: [], addons: [{ ...relax, isAddon: true }] })
     expect(merged.addons.map((a) => a.id)).toEqual([80])
+  })
+})
+
+describe('offeredAtSpa (fix round 1: new items from another spa)', () => {
+  it('keeps only what the bag’s spa offers and says something was dropped', () => {
+    const r = offeredAtSpa({ treatments: [relax, facial], addons: [parafina, exfo] }, { main: [49, 60], addons: [81] })
+    expect(r.treatments.map((t) => t.id)).toEqual([49, 60])
+    expect(r.addons.map((a) => a.id)).toEqual([81])
+    expect(r.dropped).toBe(true)
+  })
+  it('drops nothing when everything is offered', () => {
+    const r = offeredAtSpa({ treatments: [relax], addons: [parafina] }, { main: [49], addons: [80] })
+    expect(r).toEqual({ treatments: [relax], addons: [parafina], promotion: null, dropped: false })
+  })
+  it('drops nothing of a kind whose list couldn’t be read', () => {
+    const r = offeredAtSpa({ treatments: [relax], addons: [parafina] }, { main: null, addons: null })
+    expect(r.dropped).toBe(false)
+    expect(r.treatments).toEqual([relax])
+    expect(r.addons).toEqual([parafina])
+  })
+  it('lets a promotion go when one of its treatments is dropped, else keeps it', () => {
+    const promo = { id: 'p1', name: 'Dúo', serviceIds: [49, 60] }
+    expect(offeredAtSpa({ treatments: [relax, facial], addons: [], promotion: promo }, { main: [49], addons: [] }).promotion).toBeNull()
+    expect(offeredAtSpa({ treatments: [relax, facial], addons: [exfo], promotion: promo }, { main: [49, 60], addons: [] }).promotion).toEqual(promo)
+  })
+  it('feeds the merge so the bag appointment only gains what its spa offers', () => {
+    const existing = fromBagSession(bagSession).choice
+    const offered = offeredAtSpa({ treatments: [facial], addons: [exfo] }, { main: [49, 60], addons: [80] })
+    const merged = mergeIntoAppointment(existing, offered)
+    expect(merged.treatments.map((t) => t.id)).toEqual([49, 60])
+    expect(merged.addons.map((a) => a.id)).toEqual([80])
+    expect(merged.location.id).toBe(2)
   })
 })
 

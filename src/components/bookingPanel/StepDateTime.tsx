@@ -1,10 +1,10 @@
 'use client'
 
-import { useId, useState } from 'react'
+import { useId, useRef, useState } from 'react'
 import { ChevronLeft, ChevronRight, Loader2 } from 'lucide-react'
 import { useBagStore, type BagSession } from '@/lib/bag/store'
-import { addToBagAction, mergeIntoAppointment } from '@/lib/bookingPanel/appointmentConflict'
-import { DAY_PARTS, recapLine, timeStepView } from '@/lib/bookingPanel/dateTimeStep'
+import { addToBagAction, mergeIntoAppointment, offeredAtSpa } from '@/lib/bookingPanel/appointmentConflict'
+import { DAY_PARTS, qualifiedOnly, recapLine, timeStepView } from '@/lib/bookingPanel/dateTimeStep'
 import {
   MAX_WEEKS,
   dayChip,
@@ -15,19 +15,36 @@ import {
   weekContaining,
   weekDates,
 } from '@/lib/bookingPanel/dates'
-import { useBookingPanel } from '@/lib/bookingPanel/store'
+import { LOCATION_NOTICE, useBookingPanel } from '@/lib/bookingPanel/store'
+import { STAFF_QUERY_MAX_IDS, staffQueryIds } from '@/lib/bookingPanel/therapistStep'
 import type { DayPart } from '@/lib/bookingPanel/timeGroups'
 import { fromBagSession, toBagSession } from '@/lib/bookingPanel/toBagSession'
 import { panelTotals } from '@/lib/bookingPanel/treatmentStep'
 import { usdWhole } from '@/lib/money'
 import { AppointmentConflictDialog } from './AppointmentConflictDialog'
 import { PanelBody, PanelFooter, PanelHeading } from './PanelFrame'
-import { retryAvailability, useAppointmentQuery, useAvailabilityWeek, useSignedIn } from './usePanelData'
+import {
+  loadServices,
+  retryAvailability,
+  useAppointmentQuery,
+  useAvailabilityWeek,
+  useSignedIn,
+  useTherapists,
+} from './usePanelData'
 
 // Step 4, "¿Qué día y a qué hora?": the recap, seven days from today (Panama)
 // with "›" for the next seven, Mañana / Tarde / Noche with their counts, the
 // times, and "Agregar a la bolsa". A day with no time for the chosen therapist
 // is crossed out. In reschedule mode the button is "Cambiar mi cita" (Task 11).
+// Times are kept to therapists who can do every treatment and add-on (the
+// qualified list), since availability itself doesn't know who can.
+
+/** A spa list's ids, or null when it can't be read (then nothing of its kind is dropped). */
+const offeredIds = (locationId: number, type: 'main' | 'addons') =>
+  loadServices(locationId, type).then(
+    (rows) => rows.map((r) => r.id),
+    () => null,
+  )
 
 const todayInPanama = () => panamaToday(new Date())
 const firstWeek = () => weekContaining(todayInPanama(), useBookingPanel.getState().date)
@@ -59,29 +76,48 @@ export function StepDateTime({ locale }: { locale: string }) {
   const setDate = useBookingPanel((s) => s.setDate)
   const setTime = useBookingPanel((s) => s.setTime)
   const setStaffMode = useBookingPanel((s) => s.setStaffMode)
+  const notice = useBookingPanel((s) => s.notice)
 
   const [today] = useState(todayInPanama)
   const [week, setWeek] = useState(firstWeek)
   const [part, setPart] = useState<DayPart | null>(null)
   const [conflict, setConflict] = useState<{ existing: BagSession; incoming: BagSession } | null>(null)
+  const [merging, setMerging] = useState(false)
+  // Bumped when the dialog is answered otherwise, so a slow "Añadir" read is dropped.
+  const mergeRun = useRef(0)
   const errorId = useId()
 
-  const query = useAppointmentQuery()
+  const appt = useAppointmentQuery()
+  const query = appt.query
   const dates = weekDates(today, week)
   const res = useAvailabilityWeek(query, dates[0], dates[6])
   const me = useSignedIn()
 
+  // Who can do every treatment and add-on here. Unknown (null) when the list
+  // failed or there are too many ids to ask: then times are not filtered.
+  const ids = staffQueryIds(treatments, addons)
+  const qualifiedRes = useTherapists(location?.id ?? null, ids)
+  const canAskStaff = ids.length > 0 && ids.length <= STAFF_QUERY_MAX_IDS
+  const qualifiedIds: number[] | null | undefined =
+    !canAskStaff || qualifiedRes?.status === 'error'
+      ? null
+      : qualifiedRes?.status === 'ok'
+        ? qualifiedRes.value.map((p) => p.id)
+        : undefined
+
   const person = staffMode === 'mine' ? staff : null
-  const loading = res === undefined
-  const failed = res?.status === 'error'
+  const failed = res?.status === 'error' || appt.failed
+  const loading = !failed && (res === undefined || qualifiedIds === undefined)
   const view = timeStepView({
     dates,
-    days: res?.status === 'ok' ? res.value : [],
+    days: res?.status === 'ok' && qualifiedIds !== undefined ? qualifiedOnly(res.value, qualifiedIds) : [],
     staffId: person?.id ?? null,
     date,
     time,
     part,
   })
+  // A kept therapist (bag "Cambiar", "Añadir a esa cita") may not do a treatment added since.
+  const personUnqualified = !!person && !!qualifiedIds && !qualifiedIds.includes(person.id)
   const { minutes, priceCents } = panelTotals(treatments, addons)
 
   // The arrows stay focusable at either end (aria-disabled), so focus is never dropped.
@@ -119,24 +155,48 @@ export function StepDateTime({ locale }: { locale: string }) {
   }
 
   // "Añadir a esa cita": reopen at this step with the bag appointment's choice
-  // plus the new treatments, on its spa and therapist. Its next "Agregar a la
-  // bolsa" replaces the bag appointment (entry 'bag').
-  const addToExisting = () => {
-    if (!conflict) return
+  // plus the new treatments, on its spa and therapist. New items picked at
+  // another spa keep only what the bag's spa offers (R7, with its notice).
+  // Step 4 then checks the kept therapist against the qualified list. Its next
+  // "Agregar a la bolsa" replaces the bag appointment (entry 'bag').
+  const addToExisting = async () => {
+    if (!conflict || merging) return
+    const run = ++mergeRun.current
     const s = useBookingPanel.getState()
     const existing = fromBagSession(useBagStore.getState().session ?? conflict.existing).choice
-    const merged = mergeIntoAppointment(existing, { treatments: s.treatments, addons: s.addons, promotion: s.promotion })
+    let incoming = { treatments: s.treatments, addons: s.addons, promotion: s.promotion }
+    let dropped = false
+    if (s.location?.id !== existing.location.id) {
+      setMerging(true)
+      const spaId = existing.location.id
+      const [main, extra] = await Promise.all([offeredIds(spaId, 'main'), offeredIds(spaId, 'addons')])
+      setMerging(false)
+      if (run !== mergeRun.current || !useBookingPanel.getState().isOpen) return // answered otherwise, or closed
+      const offered = offeredAtSpa(incoming, { main, addons: extra })
+      incoming = offered
+      dropped = offered.dropped
+    }
+    const merged = mergeIntoAppointment(existing, incoming)
     setConflict(null)
     setWeek(0)
     setPart(null)
     s.open({ resume: { choice: merged }, entry: 'bag', allTreatments: s.catalog })
+    if (dropped) useBookingPanel.setState({ notice: LOCATION_NOTICE })
   }
 
   const replace = () => {
     if (!conflict) return
+    mergeRun.current++
+    setMerging(false)
     const { incoming } = conflict
     setConflict(null)
     putInBag(incoming)
+  }
+
+  const cancelConflict = () => {
+    mergeRun.current++
+    setMerging(false)
+    setConflict(null)
   }
 
   const dayLabel = (d: string) => {
@@ -153,6 +213,12 @@ export function StepDateTime({ locale }: { locale: string }) {
     <>
       <PanelBody>
         <PanelHeading title={en ? 'Which day and time?' : '¿Qué día y a qué hora?'} />
+
+        {notice && (
+          <p role="status" className="mb-3 rounded-xl border border-dashed border-beige-500 bg-cream px-3 py-2.5 text-sm text-dark">
+            {notice === LOCATION_NOTICE && en ? 'We removed what this spa doesn’t offer.' : notice}
+          </p>
+        )}
 
         {location && (
           <p className="mb-3 rounded-[10px] border border-beige-300 bg-cream px-3 py-2 text-sm leading-snug text-dark">
@@ -234,7 +300,7 @@ export function StepDateTime({ locale }: { locale: string }) {
             <button
               type="button"
               aria-describedby={errorId}
-              onClick={() => retryAvailability(query, dates[0], dates[6])}
+              onClick={() => (appt.failed ? appt.retry() : retryAvailability(query, dates[0], dates[6]))}
               className="min-h-[44px] text-sm font-bold text-gold-700 hover:underline"
             >
               {en ? 'Try again' : 'Reintentar'}
@@ -247,9 +313,13 @@ export function StepDateTime({ locale }: { locale: string }) {
             {person ? (
               <>
                 <p>
-                  {en
-                    ? `${person.name} has no free times these days.`
-                    : `${person.name} no tiene horarios libres estos días.`}
+                  {personUnqualified
+                    ? en
+                      ? `${person.name} doesn’t do all of these treatments.`
+                      : `${person.name} no hace todos estos tratamientos.`
+                    : en
+                      ? `${person.name} has no free times these days.`
+                      : `${person.name} no tiene horarios libres estos días.`}
                 </p>
                 <button
                   type="button"
@@ -343,9 +413,10 @@ export function StepDateTime({ locale }: { locale: string }) {
         <AppointmentConflictDialog
           locale={locale}
           session={conflict.existing}
+          busy={merging}
           onAdd={addToExisting}
           onReplace={replace}
-          onCancel={() => setConflict(null)}
+          onCancel={cancelConflict}
         />
       )}
     </>

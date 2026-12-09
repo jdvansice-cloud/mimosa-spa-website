@@ -8,7 +8,7 @@ import { StepTreatment } from './StepTreatment'
 import { StepSpa } from './StepSpa'
 import { StepTherapist } from './StepTherapist'
 import { StepDateTime } from './StepDateTime'
-import { forgetAvailability } from './usePanelData'
+import { forgetAvailability, forgetSignedIn } from './usePanelData'
 
 // Every "Reservar" opens this panel (Task 11 wires the buttons). It renders
 // nothing while closed; open it with useBookingPanel.getState().open({...}).
@@ -39,10 +39,14 @@ export function BookingPanel({ locale }: { locale: string }) {
     }
   }, [])
 
-  // Free times change while the page stays open: each opening asks again. A
-  // layout effect, so it runs before the steps' reads (passive effects) start.
+  // Free times change while the page stays open, and the client may have
+  // signed in at checkout since: each opening asks again for availability, who
+  // is signed in and last time's therapist. A layout effect, so it runs before
+  // the steps' reads (passive effects) start.
   useLayoutEffect(() => {
-    if (isOpen) forgetAvailability()
+    if (!isOpen) return
+    forgetAvailability()
+    forgetSignedIn()
   }, [isOpen])
 
   // booking_start once per opening, then each step's event the first time it shows.

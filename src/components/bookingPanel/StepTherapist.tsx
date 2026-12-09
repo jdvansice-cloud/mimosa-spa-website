@@ -87,7 +87,8 @@ export function StepTherapist({ locale }: { locale: string }) {
 
   const ids = staffQueryIds(treatments, addons)
   const qualifiedRes = useTherapists(locationId, ids)
-  const query = useAppointmentQuery()
+  const appt = useAppointmentQuery()
+  const query = appt.query
   const week = weekDates(today, 0)
   const weekRes = useAvailabilityWeek(query, week[0], week[6])
   const loaded = useLoadedAvailability(query)
@@ -119,11 +120,12 @@ export function StepTherapist({ locale }: { locale: string }) {
     }
   }, [me])
 
+  // No booking_step_auth here: the funnel counts it after the day/time step,
+  // and checkout sends it (controller ruling, fix round 1).
   const onSignedIn = (clientId: number, clientName?: string) => {
     justSignedIn.current = true
     markSignedIn(clientId, clientName)
     setSigningIn(false)
-    track('booking_step_auth', { locale, locationId: locationId ?? undefined, meta: { where: 'panel' } })
   }
 
   const leave = () => {
@@ -140,7 +142,8 @@ export function StepTherapist({ locale }: { locale: string }) {
   const mine = staffMode === 'mine'
   const best = staffMode === 'best'
   const canGoOn = best || (mine && staff !== null)
-  const listLoading = !listReady && qualifiedRes?.status !== 'error' && weekRes?.status !== 'error'
+  const listFailed = qualifiedRes?.status === 'error' || weekRes?.status === 'error' || appt.failed
+  const listLoading = !listReady && !listFailed
 
   return (
     <>
@@ -196,7 +199,7 @@ export function StepTherapist({ locale }: { locale: string }) {
               </p>
             )}
 
-            {(qualifiedRes?.status === 'error' || weekRes?.status === 'error') && (
+            {listFailed && (
               <div className="py-1">
                 <p id={listErrorId} role="alert" className="text-sm text-red-700">
                   {en ? 'We couldn’t load the therapists.' : 'No pudimos cargar la lista de terapeutas.'}
@@ -207,6 +210,7 @@ export function StepTherapist({ locale }: { locale: string }) {
                   onClick={() => {
                     if (qualifiedRes?.status === 'error' && locationId !== null) retryTherapists(locationId, ids)
                     if (weekRes?.status === 'error') retryAvailability(query, week[0], week[6])
+                    if (appt.failed) appt.retry()
                   }}
                   className="min-h-[44px] text-sm font-bold text-gold-700 hover:underline"
                 >

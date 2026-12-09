@@ -1,6 +1,7 @@
 import { describe, it, expect } from 'vitest'
-import { recapLine, timeStepView } from './dateTimeStep'
-import type { AvailabilityDay, PanelTreatment } from './types'
+import { qualifiedOnly, recapLine, timeStepView } from './dateTimeStep'
+import { toBagSession } from './toBagSession'
+import type { AvailabilityDay, PanelChoice, PanelTreatment } from './types'
 
 const dates = ['2026-12-10', '2026-12-11', '2026-12-12', '2026-12-13', '2026-12-14', '2026-12-15', '2026-12-16']
 
@@ -85,6 +86,49 @@ describe('timeStepView', () => {
     expect(v.anyTimes).toBe(false)
     expect(v.shownDate).toBeNull()
     expect(v.part).toBeNull()
+  })
+})
+
+describe('qualifiedOnly (fix round 1)', () => {
+  it('keeps the days as they are without a qualified list', () => {
+    expect(qualifiedOnly(days, null)).toBe(days)
+  })
+
+  it('keeps only qualified therapists in each slot and drops slots and days left empty', () => {
+    expect(qualifiedOnly(days, [7])).toEqual([
+      {
+        date: '2026-12-10',
+        slots: [
+          { time: '13:00', availableStaffIds: [7] },
+          { time: '15:00', availableStaffIds: [7] },
+          { time: '18:00', availableStaffIds: [7] },
+        ],
+      },
+      { date: '2026-12-14', slots: [{ time: '14:00', availableStaffIds: [7] }] },
+    ])
+  })
+
+  it('"El mejor horario" never offers a time only an unqualified therapist has, and the bag gets a qualified one', () => {
+    // 09:00 and 11-Dec 10:00 have only therapist 3, who can't do the treatment.
+    const v = timeStepView({ ...base, days: qualifiedOnly(days, [7, 12]), date: '2026-12-10', time: '13:00' })
+    expect(v.open['2026-12-11']).toBe(false)
+    expect(v.groups.manana).toEqual([])
+    expect(v.slot).toEqual({ time: '13:00', availableStaffIds: [7] })
+    const choice: PanelChoice = {
+      location: { id: 1, name: 'Costa del Este' },
+      treatments: [{ id: 49, name: 'Mimosa Relax - 60 min', durationMinutes: 60, priceCents: 7900, isAddon: false }],
+      addons: [],
+      staff: null,
+      date: '2026-12-10',
+      time: '13:00',
+    }
+    expect(toBagSession(choice, v.slot!.availableStaffIds).staffId).toBe(7)
+  })
+
+  it('a chosen therapist who isn’t qualified has no times (so "Ver con cualquier terapeuta" shows)', () => {
+    const v = timeStepView({ ...base, days: qualifiedOnly(days, [7]), staffId: 3 })
+    expect(v.anyTimes).toBe(false)
+    expect(Object.values(v.open).every((open) => !open)).toBe(true)
   })
 })
 

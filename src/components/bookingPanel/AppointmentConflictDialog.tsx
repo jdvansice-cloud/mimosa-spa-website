@@ -1,6 +1,7 @@
 'use client'
 
 import { useEffect, useId, useRef, type KeyboardEvent } from 'react'
+import { Loader2 } from 'lucide-react'
 import type { BagSession } from '@/lib/bag/store'
 import { conflictMessage } from '@/lib/bookingPanel/appointmentConflict'
 
@@ -13,12 +14,14 @@ interface Props {
   locale: string
   /** The appointment already in the bag. */
   session: BagSession
+  /** "Añadir a esa cita" is reading the bag spa's lists. */
+  busy?: boolean
   onAdd(): void
   onReplace(): void
   onCancel(): void
 }
 
-export function AppointmentConflictDialog({ locale, session, onAdd, onReplace, onCancel }: Props) {
+export function AppointmentConflictDialog({ locale, session, busy = false, onAdd, onReplace, onCancel }: Props) {
   const en = locale === 'en'
   const ref = useRef<HTMLDivElement>(null)
   const messageId = useId()
@@ -68,8 +71,11 @@ export function AppointmentConflictDialog({ locale, session, onAdd, onReplace, o
           <button
             type="button"
             onClick={onAdd}
-            className="min-h-[48px] rounded-xl bg-gold px-4 text-base font-bold text-dark shadow-sm transition-colors hover:bg-gold-600"
+            aria-disabled={busy}
+            aria-busy={busy}
+            className="flex min-h-[48px] items-center justify-center gap-2 rounded-xl bg-gold px-4 text-base font-bold text-dark shadow-sm transition-colors hover:bg-gold-600 aria-disabled:cursor-wait"
           >
+            {busy && <Loader2 aria-hidden className="h-4 w-4 animate-spin" />}
             {en ? 'Add to that appointment' : 'Añadir a esa cita'}
           </button>
           <button

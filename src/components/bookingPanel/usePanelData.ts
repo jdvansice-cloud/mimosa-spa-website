@@ -4,9 +4,10 @@ import { useEffect, useMemo, useSyncExternalStore } from 'react'
 import { getClient } from '@/lib/supabase/client'
 import {
   availabilityQuery,
-  fillDurations,
+  durationFill,
   toAvailabilityDays,
   type AvailabilityQuery,
+  type ListState,
 } from '@/lib/bookingPanel/availability'
 import { createResourceCache, type Resource } from '@/lib/bookingPanel/resourceCache'
 import { toServiceRows, type ServiceRow } from '@/lib/bookingPanel/services'
@@ -274,12 +275,34 @@ export function forgetAvailability(): void {
 }
 
 /**
- * The appointment's availability question once its minutes are known. R2: a
- * choice reopened from a bag saved before the panel can carry 0 minutes; they
- * are filled from the spa's lists by id (written back to the panel, so the bag
- * gets them too) before availability is asked. Null until then.
+ * Each opening asks again who is signed in and for last time's therapist:
+ * the client may have signed in (or out) at checkout since the panel last read them.
  */
-export function useAppointmentQuery(): AvailabilityQuery | null {
+export function forgetSignedIn(): void {
+  cache.forget(ME)
+  forgetLastTherapists()
+}
+
+export interface AppointmentQuery {
+  /** The availability question; null while minutes are being filled, or when they can't be (`failed`). */
+  query: AvailabilityQuery | null
+  /** Some minutes can't be known (a spa list failed or lacks an id): show the error, never a short total. */
+  failed: boolean
+  /** Read the spa lists again. */
+  retry(): void
+}
+
+const listState = (r: Resource<ServiceRow[]> | undefined): ListState =>
+  r === undefined ? 'loading' : r.status === 'error' ? 'error' : r.value
+
+/**
+ * The appointment's availability question once every item's minutes are
+ * known. R2: a choice reopened from a bag saved before the panel can carry 0
+ * minutes; they are filled from the spa's lists by id (written back to the
+ * panel, so the bag gets them too) before availability is asked. An item the
+ * lists can't account for fails the step instead of asking with a short total.
+ */
+export function useAppointmentQuery(): AppointmentQuery {
   const locationId = useBookingPanel((s) => s.location?.id ?? null)
   const treatments = useBookingPanel((s) => s.treatments)
   const addons = useBookingPanel((s) => s.addons)
@@ -289,19 +312,33 @@ export function useAppointmentQuery(): AvailabilityQuery | null {
   const spa = locationId !== null ? [locationId] : []
   const main = useServiceLists(missingMain ? spa : [], 'main')[locationId ?? -1]
   const extra = useServiceLists(missingAddon ? spa : [], 'addons')[locationId ?? -1]
-  const rows = useMemo(
-    () => [main, extra].flatMap((r) => (r?.status === 'ok' ? r.value : [])),
-    [main, extra],
-  )
-  const fillable = fillDurations(treatments, rows) !== treatments || fillDurations(addons, rows) !== addons
+
+  const t = durationFill(treatments, listState(main))
+  const a = durationFill(addons, listState(extra))
+  const filledT = t.status === 'ready' ? t.items : null
+  const filledA = a.status === 'ready' ? a.items : null
+  const pending = filledT !== null && filledA !== null && (filledT !== treatments || filledA !== addons)
 
   useEffect(() => {
-    if (!fillable) return
+    if (!pending) return
     const s = useBookingPanel.getState()
-    useBookingPanel.setState({ treatments: fillDurations(s.treatments, rows), addons: fillDurations(s.addons, rows) })
-  }, [fillable, rows])
+    const nt = durationFill(s.treatments, listState(main))
+    const na = durationFill(s.addons, listState(extra))
+    if (nt.status === 'ready' && na.status === 'ready') {
+      useBookingPanel.setState({ treatments: nt.items, addons: na.items })
+    }
+  }, [pending, main, extra])
 
-  // Wait for the lists (answered or failed) and for the filled minutes to be written.
-  const answered = (!missingMain || main !== undefined) && (!missingAddon || extra !== undefined)
-  return answered && !fillable ? availabilityQuery(locationId, treatments, addons) : null
+  // Ask only once every minute is known and written back.
+  const ready = filledT !== null && filledA !== null && !pending
+  const query = ready ? availabilityQuery(locationId, treatments, addons) : null
+  return {
+    query,
+    failed: t.status === 'unknown' || a.status === 'unknown' || (ready && query === null),
+    retry: () => {
+      if (locationId === null) return
+      if (missingMain) retryServices(locationId, 'main')
+      if (missingAddon) retryServices(locationId, 'addons')
+    },
+  }
 }
