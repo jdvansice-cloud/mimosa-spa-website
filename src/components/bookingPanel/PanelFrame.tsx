@@ -226,10 +226,12 @@ interface PanelFooterProps {
   /** Defaults to "Siguiente". */
   nextLabel?: string
   nextDisabled?: boolean
+  /** The id of a line about the main button (an error it should be read with). */
+  nextDescribedBy?: string
 }
 
 /** The bar fixed at the bottom: the summary line, Atrás and the step's main button. */
-export function PanelFooter({ locale, summary, onBack, onNext, nextLabel, nextDisabled }: PanelFooterProps) {
+export function PanelFooter({ locale, summary, onBack, onNext, nextLabel, nextDisabled, nextDescribedBy }: PanelFooterProps) {
   const en = locale === 'en'
   return (
     <div className="shrink-0 border-t border-beige-300 bg-white px-4 pb-[max(0.75rem,env(safe-area-inset-bottom))] pt-3">
@@ -253,6 +255,7 @@ export function PanelFooter({ locale, summary, onBack, onNext, nextLabel, nextDi
           type="button"
           onClick={onNext}
           disabled={nextDisabled}
+          aria-describedby={nextDescribedBy}
           className="min-h-[48px] flex-1 rounded-xl bg-gold px-4 text-base font-bold text-dark shadow-sm transition-colors hover:bg-gold-600 disabled:cursor-not-allowed disabled:bg-gold-100 disabled:text-warm-gray-400 disabled:shadow-none"
         >
           {nextLabel ?? (en ? 'Next' : 'Siguiente')}

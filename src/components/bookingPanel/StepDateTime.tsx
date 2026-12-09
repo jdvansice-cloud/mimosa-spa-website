@@ -1,9 +1,14 @@
 'use client'
 
-import { useId, useRef, useState } from 'react'
+import { useEffect, useId, useRef, useState } from 'react'
+import { usePathname } from 'next/navigation'
 import { ChevronLeft, ChevronRight, Loader2 } from 'lucide-react'
+import { SignIn } from '@/components/signin/SignIn'
+import { WhatsAppBookingLink } from '@/components/shared/WhatsAppBookingLink'
 import { useBagStore, type BagSession } from '@/lib/bag/store'
 import { addToBagAction, mergeIntoAppointment, offeredAtSpa } from '@/lib/bookingPanel/appointmentConflict'
+import { appointmentView, type AppointmentView } from '@/lib/bookingPanel/appointmentView'
+import { showBagAfterAdd } from '@/lib/bookingPanel/bagLine'
 import { DAY_PARTS, qualifiedOnly, recapLine, timeStepView } from '@/lib/bookingPanel/dateTimeStep'
 import {
   MAX_WEEKS,
@@ -15,16 +20,19 @@ import {
   weekContaining,
   weekDates,
 } from '@/lib/bookingPanel/dates'
+import { rescheduleRequestBody, submitReschedule } from '@/lib/bookingPanel/reschedule'
 import { LOCATION_NOTICE, useBookingPanel } from '@/lib/bookingPanel/store'
 import { STAFF_QUERY_MAX_IDS, staffQueryIds } from '@/lib/bookingPanel/therapistStep'
 import type { DayPart } from '@/lib/bookingPanel/timeGroups'
 import { fromBagSession, toBagSession } from '@/lib/bookingPanel/toBagSession'
 import { panelTotals } from '@/lib/bookingPanel/treatmentStep'
 import { usdWhole } from '@/lib/money'
+import { track } from '@/lib/track'
 import { AppointmentConflictDialog } from './AppointmentConflictDialog'
 import { PanelBody, PanelFooter, PanelHeading } from './PanelFrame'
 import {
   loadServices,
+  markSignedIn,
   retryAvailability,
   useAppointmentQuery,
   useAvailabilityWeek,
@@ -35,7 +43,9 @@ import {
 // Step 4, "¿Qué día y a qué hora?": the recap, seven days from today (Panama)
 // with "›" for the next seven, Mañana / Tarde / Noche with their counts, the
 // times, and "Agregar a la bolsa". A day with no time for the chosen therapist
-// is crossed out. In reschedule mode the button is "Cambiar mi cita" (Task 11).
+// is crossed out. In reschedule mode the button is "Cambiar mi cita": it books
+// the new time through the booking route with the old appointment to replace,
+// and the confirmation shows here (no bag, no payment).
 // Times are kept to therapists who can do every treatment and add-on (the
 // qualified list), since availability itself doesn't know who can.
 
@@ -55,13 +65,24 @@ const PART_LABEL: Record<DayPart, { es: string; en: string }> = {
   noche: { es: 'Noche', en: 'Evening' },
 }
 
-/** The bag takes the appointment; the panel closes and the bag opens on it. */
-function putInBag(session: BagSession) {
+/** The bag takes the appointment; the panel closes and the bag opens on it (not over checkout). */
+function putInBag(session: BagSession, openBag: boolean) {
   const bag = useBagStore.getState()
   bag.setSession(session)
   useBookingPanel.getState().close()
-  bag.openBag()
+  if (openBag) bag.openBag()
 }
+
+/** "Cambiar mi cita": where the request stands. */
+type Change =
+  | { at: 'idle' }
+  | { at: 'sending' }
+  /** The session was gone: SignIn here, then the button again. */
+  | { at: 'sign-in' }
+  | { at: 'slot-lost'; message: string }
+  | { at: 'refused'; message: string }
+  | { at: 'error'; message: string }
+  | { at: 'changed'; appointment: AppointmentView; oldCancelled: boolean }
 
 export function StepDateTime({ locale }: { locale: string }) {
   const en = locale === 'en'
@@ -86,6 +107,12 @@ export function StepDateTime({ locale }: { locale: string }) {
   // Bumped when the dialog is answered otherwise, so a slow "Añadir" read is dropped.
   const mergeRun = useRef(0)
   const errorId = useId()
+  const changeLineId = useId()
+  const pathname = usePathname()
+  const [change, setChange] = useState<Change>({ at: 'idle' })
+  const sending = useRef(false)
+  const changeLine = useRef<HTMLDivElement>(null)
+  const doneRef = useRef<HTMLDivElement>(null)
 
   const appt = useAppointmentQuery()
   const query = appt.query
@@ -128,20 +155,81 @@ export function StepDateTime({ locale }: { locale: string }) {
     setPart(null)
   }
 
+  // A new pick answers "time taken" or a failed try; a refusal or a needed sign-in stays.
+  const clearChangeLine = () => {
+    if (change.at === 'slot-lost' || change.at === 'error') setChange({ at: 'idle' })
+  }
+
   const pickDay = (d: string) => {
     if (!view.open[d]) return
     setDate(d)
     setPart(null)
+    clearChangeLine()
   }
 
   const pickTime = (t: string) => {
     if (!view.shownDate) return
     if (useBookingPanel.getState().date !== view.shownDate) setDate(view.shownDate)
     setTime(t)
+    clearChangeLine()
   }
 
+  // "Cambiar mi cita": once at a time; the client comes from the session on the server.
+  const changeAppointment = async () => {
+    if (sending.current) return
+    const s = useBookingPanel.getState()
+    const choice = s.choice()
+    const slot = view.slot
+    if (!choice || !slot || s.replaceAppointmentId === null) return
+    sending.current = true
+    setChange({ at: 'sending' })
+    const outcome = await submitReschedule(rescheduleRequestBody(choice, slot.availableStaffIds, s.replaceAppointmentId), en)
+    sending.current = false
+    switch (outcome.kind) {
+      case 'changed':
+        track('booking_completed', {
+          locale,
+          locationId: choice.location.id,
+          meta: { reschedule: true, services: choice.treatments.length + choice.addons.length },
+        })
+        setChange({
+          at: 'changed',
+          appointment: appointmentView(toBagSession(choice, slot.availableStaffIds), locale),
+          oldCancelled: outcome.oldCancelled,
+        })
+        return
+      case 'sign-in':
+        setChange({ at: 'sign-in' })
+        return
+      case 'slot-lost':
+        // The taken time goes: the week is asked again and another time is picked.
+        setTime(null)
+        retryAvailability(query, dates[0], dates[6])
+        setChange({ at: 'slot-lost', message: outcome.message })
+        return
+      case 'refused':
+      case 'error':
+        setChange({ at: outcome.kind, message: outcome.message })
+        return
+    }
+  }
+
+  // The line about "Cambiar mi cita" sits at the end of the step: bring it into
+  // view. The confirmation's heading takes focus.
+  useEffect(() => {
+    if (change.at === 'idle' || change.at === 'sending') return
+    if (change.at === 'changed') {
+      doneRef.current?.querySelector<HTMLElement>('[data-panel-heading]')?.focus({ preventScroll: true })
+      return
+    }
+    changeLine.current?.scrollIntoView?.({ block: 'nearest' })
+  }, [change.at])
+
   const add = () => {
-    if (mode === 'reschedule') return // "Cambiar mi cita" is wired in Task 11
+    if (mode === 'reschedule') {
+      void changeAppointment()
+      return
+    }
     const s = useBookingPanel.getState()
     const choice = s.choice()
     if (!choice || !view.slot) return
@@ -151,7 +239,7 @@ export function StepDateTime({ locale }: { locale: string }) {
       setConflict({ existing, incoming })
       return
     }
-    putInBag(incoming)
+    putInBag(incoming, showBagAfterAdd(pathname))
   }
 
   // "Añadir a esa cita": reopen at this step with the bag appointment's choice
@@ -190,7 +278,7 @@ export function StepDateTime({ locale }: { locale: string }) {
     setMerging(false)
     const { incoming } = conflict
     setConflict(null)
-    putInBag(incoming)
+    putInBag(incoming, showBagAfterAdd(pathname))
   }
 
   const cancelConflict = () => {
@@ -207,7 +295,59 @@ export function StepDateTime({ locale }: { locale: string }) {
   }
 
   const nextLabel =
-    mode === 'reschedule' ? (en ? 'Change my appointment' : 'Cambiar mi cita') : en ? 'Add to bag' : 'Agregar a la bolsa'
+    mode !== 'reschedule'
+      ? en ? 'Add to bag' : 'Agregar a la bolsa'
+      : change.at === 'sending'
+        ? en ? 'Changing your appointment…' : 'Cambiando tu cita…'
+        : en ? 'Change my appointment' : 'Cambiar mi cita'
+  const changeBlocked = change.at === 'sending' || change.at === 'refused' || change.at === 'sign-in'
+  const changeWarned = change.at === 'slot-lost' || change.at === 'error' || change.at === 'refused'
+
+  if (change.at === 'changed') {
+    const a = change.appointment
+    return (
+      <>
+        <PanelBody>
+          <div ref={doneRef}>
+            <PanelHeading
+              title={en ? 'Done, your appointment was changed' : 'Listo, cambiamos tu cita'}
+              sub={en ? 'Your new appointment:' : 'Tu nueva cita:'}
+            />
+          </div>
+          <div className="rounded-xl border border-beige-300 bg-cream px-3 py-2.5 text-sm text-dark">
+            <p className="font-medium">{a.when}</p>
+            <p className="mt-0.5 text-warm-gray">
+              {a.spa}
+              {a.therapist ? ` · ${en ? 'with' : 'con'} ${a.therapist}` : ''}
+            </p>
+            <ul className="mt-1.5 text-warm-gray">
+              {a.treatments.map((t, i) => (
+                <li key={`${i}-${t}`}>{t}</li>
+              ))}
+            </ul>
+          </div>
+          {!change.oldCancelled && (
+            <div role="alert" className="mt-3 rounded-xl border border-amber-300 bg-amber-50 px-3 py-2.5 text-sm text-amber-900">
+              <p className="mb-2">
+                {en
+                  ? 'Your new appointment is booked, but we couldn’t cancel the old one. Message us on WhatsApp and we’ll cancel it.'
+                  : 'Tu nueva cita quedó reservada, pero no pudimos cancelar la anterior. Escríbenos por WhatsApp y la cancelamos.'}
+              </p>
+              <WhatsAppBookingLink
+                cta="reschedule_old_not_cancelled"
+                message={
+                  en
+                    ? 'Hi, I changed my appointment and the old one is still booked.'
+                    : 'Hola, cambié mi cita y la anterior sigue reservada.'
+                }
+              />
+            </div>
+          )}
+        </PanelBody>
+        <PanelFooter locale={locale} onNext={() => useBookingPanel.getState().close()} nextLabel={en ? 'Done' : 'Listo'} />
+      </>
+    )
+  }
 
   return (
     <>
@@ -395,6 +535,52 @@ export function StepDateTime({ locale }: { locale: string }) {
             </div>
           </>
         )}
+
+        {mode === 'reschedule' && (
+          <div ref={changeLine} className="mt-4 empty:hidden">
+            {change.at === 'sign-in' && (
+              <div className="rounded-2xl border border-beige-300 bg-white p-4">
+                <SignIn
+                  locale={locale}
+                  subtitle={
+                    en
+                      ? 'Your session ended. Confirm it’s you to change your appointment.'
+                      : 'Tu sesión se cerró. Confirma que eres tú para cambiar tu cita.'
+                  }
+                  onSignedIn={(clientId, clientName) => {
+                    markSignedIn(clientId, clientName)
+                    setChange({ at: 'idle' })
+                  }}
+                />
+              </div>
+            )}
+            {change.at === 'slot-lost' && (
+              <p
+                id={changeLineId}
+                role="alert"
+                className="rounded-xl border border-amber-300 bg-amber-50 px-3 py-2.5 text-sm text-amber-900"
+              >
+                {change.message}
+              </p>
+            )}
+            {change.at === 'refused' && (
+              <div className="rounded-xl border border-dashed border-beige-500 bg-cream px-3 py-2.5 text-sm text-dark">
+                <p id={changeLineId} role="alert" className="mb-2">
+                  {change.message}
+                </p>
+                <WhatsAppBookingLink
+                  cta="reschedule_refused"
+                  message={en ? 'Hi, I would like to change my appointment.' : 'Hola, quiero cambiar mi cita.'}
+                />
+              </div>
+            )}
+            {change.at === 'error' && (
+              <p id={changeLineId} role="alert" className="text-sm text-red-700">
+                {change.message}
+              </p>
+            )}
+          </div>
+        )}
       </PanelBody>
       <PanelFooter
         locale={locale}
@@ -407,7 +593,8 @@ export function StepDateTime({ locale }: { locale: string }) {
         }}
         onNext={add}
         nextLabel={nextLabel}
-        nextDisabled={!view.slot}
+        nextDisabled={!view.slot || (mode === 'reschedule' && changeBlocked)}
+        nextDescribedBy={mode === 'reschedule' && changeWarned ? changeLineId : undefined}
       />
       {conflict && (
         <AppointmentConflictDialog
