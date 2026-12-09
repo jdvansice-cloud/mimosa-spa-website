@@ -1,25 +1,41 @@
 'use client'
 
-import { useCallback, useEffect, useMemo, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import Link from 'next/link'
 import { useTranslations } from 'next-intl'
 import { Calendar, Gift, Loader2, ShoppingBag, Tag, X } from 'lucide-react'
 import { bagDisplayTotals, useBagStore } from '@/lib/bag/store'
 import { bagGiftCardsToCheckout } from '@/lib/bag/checkoutPayload'
 import { track } from '@/lib/track'
-import { GIFT_SHOP_PATH } from '@/lib/nav'
+import { FEATURES, GIFT_SHOP_PATH } from '@/lib/nav'
 import { readBuyerDraft, writeBuyerDraft } from '@/lib/bag/buyerDraft'
 import { PhoneInput } from '@/components/shared/PhoneInput'
 import { usd as money, usdWhole } from '@/lib/money'
 import { formatTreatmentNames } from '@/lib/giftcards/treatments'
 import { codeBoxFor } from '@/lib/orders/promo'
+import { SignIn } from '@/components/signin/SignIn'
+import { paymentChoices } from '@/lib/bookingPanel/paymentChoices'
+import { checkoutTotals, payButtonLabel, type PayChoice } from '@/lib/bookingPanel/checkoutTotals'
+import { appointmentIsPast, fromBagSession } from '@/lib/bookingPanel/toBagSession'
+import { useBookingPanel } from '@/lib/bookingPanel/store'
+import { BOOKED_KEY } from '@/lib/bookingPanel/afterReserve'
+import { PaymentChoice } from './PaymentChoice'
+import { AppointmentLine } from './AppointmentLine'
+import { BookedSummary } from './BookedSummary'
+import { usePayAtSpa } from './usePayAtSpa'
 
 interface CheckoutConfig {
   enabled: boolean
   onlineDiscountActive: boolean
   onlineDiscountPercent: number
   servicesEnabled?: boolean
+  allowPayAtSpa?: boolean
+  peakPrepayRequired?: boolean
+  peakDays?: number[]
 }
+
+const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/
+const currentTime = () => new Date()
 
 interface AppliedGc {
   barcode: string
@@ -31,8 +47,10 @@ interface AppliedGc {
  *  - Bags with services require the verified Mindbody client (the widget's
  *    auth step already ran — we read /api/portal/client-id like ConfirmStep).
  *  - Gift-card-only bags check out as guests.
- * Payment is ALWAYS prepay here (Tilopay authorize → book → capture);
- * "paga en el spa" lives in the booking widget, not on this page.
+ * Payment is prepay here (Tilopay authorize → book → capture). With the
+ * booking panel on, a bag holding an appointment signs in here (SignIn) and
+ * chooses: pay online now (the same path) or at the spa (usePayAtSpa books it
+ * through /api/checkout/reserve; gift cards beside it are then paid alone).
  */
 export function CheckoutClient({ locale }: { locale: string }) {
   const en = locale === 'en'
@@ -42,6 +60,14 @@ export function CheckoutClient({ locale }: { locale: string }) {
   const [config, setConfig] = useState<CheckoutConfig | null>(null)
   const [clientId, setClientId] = useState<number | null>(null)
   const [clientChecked, setClientChecked] = useState(false)
+  // Booking panel: the name SignIn gave (R9), the payment choice, the clock for a time that has passed.
+  const [clientName, setClientName] = useState<string | null>(null)
+  const [payChoice, setPayChoice] = useState<PayChoice | null>(null)
+  const [now, setNow] = useState(currentTime)
+  useEffect(() => {
+    const t = setInterval(() => setNow(new Date()), 60_000)
+    return () => clearInterval(t)
+  }, [])
 
   const [buyerName, setBuyerName] = useState('')
   const [buyerEmail, setBuyerEmail] = useState('')
@@ -124,7 +150,23 @@ export function CheckoutClient({ locale }: { locale: string }) {
   }, [])
 
   const hasServices = !!session && session.services.length > 0
-  const staleSession = !!session && !!config && !config.servicesEnabled
+  // The booking panel's checkout: sign-in here, then pay online or at the spa.
+  const panel = FEATURES.bookingPanel && hasServices
+  // Services switched off: today a booking must leave the bag; with the panel it is paid at the spa.
+  const staleSession = !panel && !!session && !!config && !config.servicesEnabled
+
+  // booking_step_auth once the appointment's client is known here: signed in on
+  // this page, or already (the panel's step 3, an open session). The panel
+  // leaves this event to checkout so the funnel counts it once.
+  const authTracked = useRef(false)
+  const trackAuth = useCallback(
+    (via: 'checkout' | 'session') => {
+      if (authTracked.current) return
+      authTracked.current = true
+      track('booking_step_auth', { locale, locationId: session?.locationId, meta: { via } })
+    },
+    [locale, session?.locationId]
+  )
 
   // Auto-apply the gift card the recipient arrived with (/reservar?gc=SERIAL)
   const [gcAutoTried, setGcAutoTried] = useState(false)
@@ -167,11 +209,24 @@ export function CheckoutClient({ locale }: { locale: string }) {
       .then(r => (r.ok ? r.json() : null))
       .then(d => {
         const id = d?.clientId ?? d?.mindbodyClientId ?? null
-        setClientId(typeof id === 'number' ? id : id ? Number(id) : null)
+        const known = typeof id === 'number' ? id : id ? Number(id) : null
+        setClientId(known)
+        if (known && panel) trackAuth('session')
       })
       .catch(() => setClientId(null))
       .finally(() => setClientChecked(true))
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- asked once per bag kind, as before the panel
   }, [mounted, hasServices])
+
+  const onSignedIn = useCallback(
+    (id: number, name?: string) => {
+      setClientId(id)
+      setClientName(name ?? null)
+      setError(null)
+      trackAuth('checkout')
+    },
+    [trackAuth]
+  )
 
   // Prefill buyer fields for signed-in clients.
   useEffect(() => {
@@ -195,23 +250,44 @@ export function CheckoutClient({ locale }: { locale: string }) {
   }, [clientId])
 
   const totals = bagDisplayTotals({ session, giftCards })
-  const servicesInclusiveCents = totals.servicesNetCents + totals.itbmsCents
 
-  // Display-side discount: promo (server preview) wins over the automatic
-  // online discount — mirrors the server rule in POST /api/checkout.
-  const autoDiscountCents = useMemo(() => {
-    if (promo || !config?.onlineDiscountActive || !hasServices) return 0
-    return Math.round((servicesInclusiveCents * config.onlineDiscountPercent) / 100)
-  }, [promo, config, hasServices, servicesInclusiveCents])
-
-  const discountCents = promo?.discountCents ?? autoDiscountCents
-  const orderTotalCents = Math.max(0, totals.totalCents - discountCents)
-  const serviceDueCents = Math.max(0, servicesInclusiveCents - discountCents)
-  const gcTenderCents = Math.min(
-    appliedGcs.reduce((s, g) => s + g.balanceCents, 0),
-    serviceDueCents
+  // Booking panel: the choices the rules allow for this appointment, and the one taken.
+  const choices = useMemo(
+    () =>
+      panel && session && config
+        ? paymentChoices({
+            checkoutEnabled: config.enabled,
+            servicesEnabled: !!config.servicesEnabled,
+            allowPayAtSpa: config.allowPayAtSpa ?? true,
+            peakPrepayRequired: !!config.peakPrepayRequired,
+            peakDays: config.peakDays ?? [5, 6, 0],
+            appointmentDate: session.startDateTime.slice(0, 10),
+            isPromotion: !!session.promotionId,
+          })
+        : null,
+    [panel, session, config]
   )
-  const cardDueCents = orderTotalCents - gcTenderCents
+  const choice: PayChoice | null = choices
+    ? payChoice && choices[payChoice]
+      ? payChoice
+      : choices.preselected
+    : null
+
+  // Display-side totals follow the choice: online (and today's checkout) as the
+  // server charges, a code winning over the online discount; at the spa only
+  // the gift cards (checkoutTotals).
+  const shown = checkoutTotals({
+    choice,
+    servicesNetCents: totals.servicesNetCents,
+    itbmsCents: totals.itbmsCents,
+    giftCardsCents: totals.giftCardsCents,
+    promoDiscountCents: promo?.discountCents ?? null,
+    onlineDiscountPercent: config?.onlineDiscountActive ? config.onlineDiscountPercent : 0,
+    giftCardBalanceCents: appliedGcs.reduce((s, g) => s + g.balanceCents, 0),
+  })
+  const discountCents = shown.discountCents
+  const gcTenderCents = shown.gcTenderCents
+  const cardDueCents = shown.dueCents
 
   const promoItemsPayload = useMemo(
     () => [
@@ -312,12 +388,27 @@ export function CheckoutClient({ locale }: { locale: string }) {
     }
   }, [gcInput, appliedGcs, hasServices, en])
 
-  const submit = useCallback(async () => {
+  // `giftCardsOnly`: the appointment was just booked to be paid at the spa, so
+  // only the gift cards are paid — no appointment, no code (none applies to a
+  // gift card) and no gift card paying for treatments.
+  const submit = useCallback(async (opts?: { giftCardsOnly?: boolean }) => {
+    const giftCardsOnly = !!opts?.giftCardsOnly
+    const orderSession = giftCardsOnly ? null : session
     setError(null)
     setSlotLost(false)
     if (!buyerName.trim() || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(buyerEmail)) {
       setError(en ? 'Enter your name and a valid email.' : 'Ingresa tu nombre y un correo válido.')
       return
+    }
+    if (orderSession) {
+      // This order books its own appointment: an earlier pay-at-the-spa booking
+      // must not show on its thank-you page. (Gift cards alone keep it: they may
+      // be the retry of the cards that went beside that booking.)
+      try {
+        sessionStorage.removeItem(BOOKED_KEY)
+      } catch {
+        // storage unavailable — nothing stored either
+      }
     }
     setSubmitting(true)
     try {
@@ -326,26 +417,26 @@ export function CheckoutClient({ locale }: { locale: string }) {
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           locale,
-          locationId: session?.locationId ?? 1,
+          locationId: orderSession?.locationId ?? 1,
           clientId: clientId ?? undefined,
           buyerName,
           buyerEmail,
           buyerPhone: buyerPhone || undefined,
           marketingOptIn,
-          session: session
+          session: orderSession
             ? {
-                services: session.services.map(s => ({
+                services: orderSession.services.map(s => ({
                   sessionTypeId: s.sessionTypeId,
                   isAddon: !!s.isAddon,
                 })),
-                staffId: session.staffId,
-                staffRequested: !!session.staffRequested,
-                startDateTime: session.startDateTime,
+                staffId: orderSession.staffId,
+                staffRequested: !!orderSession.staffRequested,
+                startDateTime: orderSession.startDateTime,
               }
             : null,
           giftCards: bagGiftCardsToCheckout(giftCards),
-          redemptions: appliedGcs.map(g => ({ barcode: g.barcode })),
-          promoCode: promo?.code,
+          redemptions: giftCardsOnly ? [] : appliedGcs.map(g => ({ barcode: g.barcode })),
+          promoCode: giftCardsOnly ? undefined : promo?.code,
           website: '',
         }),
       })
@@ -377,7 +468,54 @@ export function CheckoutClient({ locale }: { locale: string }) {
     }
   }, [buyerName, buyerEmail, buyerPhone, marketingOptIn, session, giftCards, appliedGcs, promo, clientId, locale, clearBag, en])
 
-  if (!mounted || !config) {
+  const payAtSpa = usePayAtSpa({
+    locale,
+    onSignInNeeded: () => setClientId(null),
+    onSlotLost: () => setSlotLost(true),
+    onMustPayOnline: () => {
+      if (choices?.online) setPayChoice('online')
+    },
+    onError: setError,
+    payGiftCards: () => submit({ giftCardsOnly: true }),
+  })
+
+  // A new appointment in the bag (the panel replaced it) is a new time: the
+  // lost flag and its error belong to the old one.
+  const appointmentKey = session
+    ? `${session.locationId}|${session.startDateTime}|${session.staffId ?? ''}|${session.services.map(s => s.sessionTypeId).join(',')}`
+    : ''
+  const [seenAppointment, setSeenAppointment] = useState(appointmentKey)
+  if (seenAppointment !== appointmentKey) {
+    setSeenAppointment(appointmentKey)
+    setSlotLost(false)
+    setError(null)
+  }
+
+  const appointmentProblem = panel && session ? (slotLost ? 'lost' : appointmentIsPast(session, now) ? 'past' : null) : null
+  const needsNewTime = appointmentProblem !== null
+
+  // "Elige otra hora": the panel at step 4 on this appointment, no time chosen.
+  // Its "Agregar a la bolsa" replaces the bag appointment (entry 'bag').
+  const chooseAnotherTime = () => {
+    if (!session) return
+    const { choice: resumed, date } = fromBagSession(session)
+    useBookingPanel.getState().open({ resume: { choice: resumed, date }, entry: 'bag' })
+  }
+
+  const pay = () => {
+    if (choice !== 'spa') {
+      void submit()
+      return
+    }
+    // The cards are paid right after booking: their buyer details are checked first.
+    if (giftCards.length > 0 && (!buyerName.trim() || !EMAIL_RE.test(buyerEmail))) {
+      setError(en ? 'Enter your name and a valid email.' : 'Ingresa tu nombre y un correo válido.')
+      return
+    }
+    void payAtSpa.reserve()
+  }
+
+  if (!mounted || !config || payAtSpa.leaving || (panel && !clientChecked)) {
     return (
       <div className="flex min-h-[50vh] items-center justify-center">
         <Loader2 className="h-6 w-6 animate-spin text-gold" />
@@ -385,7 +523,9 @@ export function CheckoutClient({ locale }: { locale: string }) {
     )
   }
 
-  if (!config.enabled) {
+  // Online payment off: a bag with an appointment still goes on (pay at the spa),
+  // and so does the page that just booked one (its confirmation stays in view).
+  if (!config.enabled && !panel && !payAtSpa.booked) {
     return (
       <EmptyState
         icon={<ShoppingBag className="h-10 w-10 text-gray-300" />}
@@ -421,6 +561,16 @@ export function CheckoutClient({ locale }: { locale: string }) {
     )
   }
 
+  // The appointment is booked for the signed-in client: sign in here (WhatsApp
+  // first). Also shown again when the reserve route finds the session gone.
+  if (panel && clientChecked && !clientId) {
+    return (
+      <div className="mx-auto max-w-md rounded-2xl bg-white p-6 shadow-card">
+        <SignIn locale={locale} onSignedIn={onSignedIn} />
+      </div>
+    )
+  }
+
   if (hasServices && clientChecked && !clientId) {
     return (
       <EmptyState
@@ -440,6 +590,12 @@ export function CheckoutClient({ locale }: { locale: string }) {
     <div className="mx-auto grid max-w-4xl gap-8 lg:grid-cols-[1fr_360px]">
       {/* Left: identity + payment options */}
       <div className="space-y-6">
+        {/* Booked at the spa, and the gift cards beside it did not go through: the appointment stays. */}
+        {payAtSpa.booked && (
+          <div className="rounded-2xl bg-white px-6 pt-6 shadow-card">
+            <BookedSummary locale={locale} record={payAtSpa.booked} />
+          </div>
+        )}
         <section className="rounded-2xl bg-white p-6 shadow-card">
           {staleSession && (
             <div className="mb-4 rounded-lg border border-amber-300 bg-amber-50 p-4 text-sm text-dark" role="alert">
@@ -503,7 +659,23 @@ export function CheckoutClient({ locale }: { locale: string }) {
           </div>
         </section>
 
-        {hasServices && (
+        {choices && choice && (
+          <PaymentChoice
+            locale={locale}
+            choices={choices}
+            selected={choice}
+            onSelect={setPayChoice}
+            peakDays={config.peakDays ?? [5, 6, 0]}
+            onlineDiscountPercent={config.onlineDiscountActive && !promo ? config.onlineDiscountPercent : 0}
+            giftCards={{ count: giftCards.length, cents: totals.giftCardsCents }}
+            bookingAs={clientName}
+            locationId={session?.locationId}
+            disabled={submitting || payAtSpa.reserving}
+          />
+        )}
+
+        {/* Gift card balances and codes pay online: not when the appointment is paid at the spa. */}
+        {hasServices && choice !== 'spa' && (
           <section className="rounded-2xl bg-white p-6 shadow-card">
             <h2 className="mb-1 flex items-center gap-2 text-lg font-display font-semibold text-dark">
               <Gift className="h-5 w-5 text-gold" />
@@ -548,7 +720,7 @@ export function CheckoutClient({ locale }: { locale: string }) {
           </section>
         )}
 
-        {(codeBox.shown || promo) && (
+        {(codeBox.shown || promo) && choice !== 'spa' && (
         <section className="rounded-2xl bg-white p-6 shadow-card">
           {!promoOpen && !promo ? (
             <button
@@ -598,7 +770,7 @@ export function CheckoutClient({ locale }: { locale: string }) {
           )}
         </section>
         )}
-        {codeBox.giftCardNote && (
+        {codeBox.giftCardNote && choice !== 'spa' && (
           <p className="px-2 text-xs text-gray-500">{tShop('noCodeOnGiftCards')}</p>
         )}
       </div>
@@ -610,6 +782,14 @@ export function CheckoutClient({ locale }: { locale: string }) {
             ? en ? 'Your gift cards' : 'Tus gift cards'
             : en ? 'Summary' : 'Resumen'}
         </h2>
+        {panel && session && (
+          <AppointmentLine
+            locale={locale}
+            session={session}
+            problem={appointmentProblem}
+            onChooseTime={chooseAnotherTime}
+          />
+        )}
         <dl className="space-y-2 text-sm">
           {session?.services.map((s, i) => (
             <div key={i} className="flex justify-between text-warm-gray">
@@ -621,6 +801,12 @@ export function CheckoutClient({ locale }: { locale: string }) {
             <div className="flex justify-between text-warm-gray">
               <dt>ITBMS (7%)</dt>
               <dd>{money(totals.itbmsCents)}</dd>
+            </div>
+          )}
+          {shown.atSpaCents > 0 && (
+            <div className="flex justify-between text-xs text-warm-gray">
+              <dt>{en ? 'Paid at the spa on the day of your visit' : 'Se paga en el spa el día de tu visita'}</dt>
+              <dd className="shrink-0">{money(shown.atSpaCents)}</dd>
             </div>
           )}
           {giftCards.map(g => (
@@ -665,7 +851,7 @@ export function CheckoutClient({ locale }: { locale: string }) {
           </div>
         </dl>
 
-        {slotLost && (
+        {slotLost && !panel && (
           <div className="mt-4 rounded-lg bg-amber-50 p-3 text-xs text-amber-800">
             {en
               ? 'That time was just taken — you were not charged. '
@@ -675,17 +861,21 @@ export function CheckoutClient({ locale }: { locale: string }) {
             </Link>
           </div>
         )}
-        {error && <p className="mt-4 text-xs text-red-600">{error}</p>}
+        {error && (
+          <p id="checkout-error" role="alert" className="mt-4 text-xs text-red-600">
+            {error}
+          </p>
+        )}
 
         <button
-          onClick={submit}
-          disabled={submitting || staleSession || (hasServices && !clientChecked)}
-          className="mt-4 flex w-full items-center justify-center gap-2 rounded-lg bg-gold px-6 py-3 text-base font-semibold text-dark shadow-sm transition-colors hover:bg-gold-600 disabled:opacity-60"
+          type="button"
+          onClick={pay}
+          disabled={submitting || payAtSpa.reserving || staleSession || needsNewTime || (hasServices && !clientChecked)}
+          aria-describedby={error ? 'checkout-error' : undefined}
+          className="mt-4 flex min-h-[44px] w-full items-center justify-center gap-2 rounded-lg bg-gold px-6 py-3 text-base font-semibold text-dark shadow-sm transition-colors hover:bg-gold-600 disabled:opacity-60"
         >
-          {submitting && <Loader2 className="h-4 w-4 animate-spin" />}
-          {cardDueCents > 0
-            ? en ? `Pay ${money(cardDueCents)}` : `Pagar ${money(cardDueCents)}`
-            : en ? 'Complete order' : 'Completar pedido'}
+          {(submitting || payAtSpa.reserving) && <Loader2 className="h-4 w-4 animate-spin" />}
+          {payButtonLabel({ dueCents: cardDueCents, choice, needsNewTime }, en)}
         </button>
         <p className="mt-3 text-center text-[11px] text-warm-gray">
           {cardDueCents > 0 && (
