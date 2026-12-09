@@ -4,6 +4,7 @@
 // ===========================================
 
 import type { MindbodyTokenResponse } from '@/types/booking'
+import type { PanelStaff } from '@/lib/bookingPanel/types'
 import { ITBM_TAX_RATE, PROGRAM_NAMES as SHARED_PROGRAM_NAMES } from './constants'
 import { fieldNamesForLog, mindbodyBodyForLog, mindbodyPathForLog } from './mindbodyLog'
 
@@ -844,6 +845,38 @@ export async function getStaff(locationId?: number) {
   console.log('Filtered staff (appointment providers):', filteredStaff.length)
 
   return filteredStaff
+}
+
+/**
+ * Appointment staff at one spa who can do one treatment (Mindbody filters
+ * `/staff/staff` by `sessionTypeId`; checked against the live API Dec 9 2026).
+ */
+export async function getStaffForSessionType(
+  locationId: number,
+  sessionTypeId: number
+): Promise<PanelStaff[]> {
+  interface StaffResponse {
+    StaffMembers?: Array<{
+      Id: number
+      FirstName: string
+      LastName: string
+      DisplayName?: string | null
+      ImageUrl?: string | null
+      AppointmentTrn?: boolean
+    }>
+  }
+
+  const response = await mindbodyRequest<StaffResponse>('/staff/staff', {
+    params: { locationIds: locationId, sessionTypeId },
+  })
+
+  return (response.StaffMembers || [])
+    .filter(s => s.AppointmentTrn !== false)
+    .map(s => ({
+      id: s.Id,
+      name: s.DisplayName || `${s.FirstName} ${s.LastName}`.trim(),
+      imageUrl: s.ImageUrl ?? null,
+    }))
 }
 
 // Get available staff for specific services by checking bookable items
