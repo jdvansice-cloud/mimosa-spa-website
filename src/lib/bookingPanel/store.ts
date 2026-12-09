@@ -1,0 +1,190 @@
+import { create } from 'zustand'
+import { lengthStem } from './lengths'
+import type { PanelChoice, PanelStaff, PanelTreatment } from './types'
+
+export type PanelMode = 'book' | 'promotion' | 'reschedule'
+export type PanelStep = 1 | 2 | 3 | 4
+export type PanelEntry = 'menu' | 'promotion' | 'reservar' | 'reschedule' | 'bag'
+
+export interface OpenOptions {
+  treatment?: PanelTreatment
+  /** Every bookable treatment, so the treatment step can offer other lengths. */
+  allTreatments?: PanelTreatment[]
+  promotion?: NonNullable<PanelChoice['promotion']> & { treatments: PanelTreatment[] }
+  reschedule?: { appointmentId: number; choice: Omit<PanelChoice, 'date' | 'time'> }
+  /** Re-open a choice at step 4 (bag "Cambiar", "Elige otra hora", add to an appointment). */
+  resume?: { choice: Omit<PanelChoice, 'date' | 'time'>; date?: string; time?: string }
+  /** Where the panel was opened from, for analytics. */
+  entry?: PanelEntry
+}
+
+export const LOCATION_NOTICE = 'Quitamos lo que no se ofrece en este spa.'
+
+interface PanelState {
+  isOpen: boolean
+  mode: PanelMode
+  step: PanelStep
+  entry: PanelEntry
+  catalog: PanelTreatment[]
+  location: PanelChoice['location'] | null
+  treatments: PanelTreatment[]
+  addons: PanelTreatment[]
+  promotion: PanelChoice['promotion'] | null
+  staffMode: 'mine' | 'best' | null
+  staff: PanelStaff | null
+  date: string | null
+  time: string | null
+  notice: string | null
+  replaceAppointmentId: number | null
+
+  open(o: OpenOptions): void
+  close(): void
+  goTo(step: PanelStep): void
+  next(): void
+  back(): void
+  setLength(t: PanelTreatment): void
+  addTreatment(t: PanelTreatment): void
+  toggleAddon(a: PanelTreatment): void
+  setLocation(l: PanelChoice['location'], offeredIds: number[]): void
+  setStaffMode(m: 'mine' | 'best'): void
+  setStaff(s: PanelStaff | null): void
+  setDate(d: string): void
+  setTime(t: string | null): void
+  choice(): PanelChoice | null
+}
+
+const fresh = {
+  mode: 'book' as PanelMode,
+  step: 1 as PanelStep,
+  entry: 'menu' as PanelEntry,
+  catalog: [] as PanelTreatment[],
+  location: null as PanelChoice['location'] | null,
+  treatments: [] as PanelTreatment[],
+  addons: [] as PanelTreatment[],
+  promotion: null as PanelChoice['promotion'] | null,
+  staffMode: null as 'mine' | 'best' | null,
+  staff: null as PanelStaff | null,
+  date: null as string | null,
+  time: null as string | null,
+  notice: null as string | null,
+  replaceAppointmentId: null as number | null,
+}
+
+export const useBookingPanel = create<PanelState>()((set, get) => ({
+  isOpen: false,
+  ...fresh,
+
+  open: (o) => {
+    const base = {
+      ...fresh,
+      isOpen: true,
+      entry: o.entry ?? 'menu',
+      catalog: o.allTreatments ?? [],
+    }
+    if (o.resume) {
+      const c = o.resume.choice
+      set({
+        ...base,
+        mode: c.promotion ? 'promotion' : 'book',
+        step: 4,
+        location: c.location,
+        treatments: c.treatments,
+        addons: c.addons,
+        promotion: c.promotion ?? null,
+        staffMode: c.staff ? 'mine' : 'best',
+        staff: c.staff,
+        date: o.resume.date ?? null,
+        time: o.resume.time ?? null,
+      })
+      return
+    }
+    if (o.reschedule) {
+      const c = o.reschedule.choice
+      set({
+        ...base,
+        mode: 'reschedule',
+        step: 3,
+        location: c.location,
+        treatments: c.treatments,
+        addons: c.addons,
+        promotion: c.promotion ?? null,
+        staffMode: c.staff ? 'mine' : 'best',
+        staff: c.staff,
+        replaceAppointmentId: o.reschedule.appointmentId,
+      })
+      return
+    }
+    if (o.promotion) {
+      const { treatments, ...promotion } = o.promotion
+      set({ ...base, mode: 'promotion', treatments, promotion })
+      return
+    }
+    set({ ...base, treatments: o.treatment ? [o.treatment] : [] })
+  },
+
+  close: () => set({ isOpen: false }),
+
+  goTo: (step) => set({ step }),
+  next: () => set((s) => ({ step: Math.min(4, s.step + 1) as PanelStep })),
+  back: () =>
+    set((s) => ({ step: Math.max(s.mode === 'reschedule' ? 3 : 1, s.step - 1) as PanelStep })),
+
+  setLength: (t) =>
+    set((s) => {
+      if (s.mode === 'promotion') return {}
+      const stem = lengthStem(t.name)
+      return {
+        treatments: s.treatments.map((x) =>
+          !x.isAddon && lengthStem(x.name) === stem ? t : x,
+        ),
+      }
+    }),
+
+  addTreatment: (t) =>
+    set((s) => {
+      if (s.mode === 'promotion' || s.treatments.some((x) => x.id === t.id)) return {}
+      return { treatments: [...s.treatments, t] }
+    }),
+
+  toggleAddon: (a) =>
+    set((s) => ({
+      addons: s.addons.some((x) => x.id === a.id)
+        ? s.addons.filter((x) => x.id !== a.id)
+        : [...s.addons, a],
+    })),
+
+  setLocation: (l, offeredIds) =>
+    set((s) => {
+      if (s.location?.id === l.id) return {}
+      if (!s.location) return { location: l }
+      const addons = s.addons.filter((a) => offeredIds.includes(a.id))
+      return {
+        location: l,
+        addons,
+        staff: null,
+        staffMode: null,
+        date: null,
+        time: null,
+        notice: addons.length < s.addons.length ? LOCATION_NOTICE : null,
+      }
+    }),
+
+  setStaffMode: (m) => set((s) => ({ staffMode: m, staff: m === 'best' ? null : s.staff })),
+  setStaff: (staff) => set({ staff }),
+  setDate: (date) => set({ date, time: null }),
+  setTime: (time) => set({ time }),
+
+  choice: () => {
+    const s = get()
+    if (!s.location || !s.date || !s.time || s.treatments.length === 0) return null
+    return {
+      location: s.location,
+      treatments: s.treatments,
+      addons: s.addons,
+      staff: s.staffMode === 'mine' ? s.staff : null,
+      date: s.date,
+      time: s.time,
+      ...(s.promotion ? { promotion: s.promotion } : {}),
+    }
+  },
+}))
