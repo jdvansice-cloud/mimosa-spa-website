@@ -1,9 +1,10 @@
 'use client'
 
-import { useMemo, useSyncExternalStore } from 'react'
+import { useEffect, useMemo, useSyncExternalStore } from 'react'
 import Link from 'next/link'
 import { Calendar, Check, MapPin, MessageCircle, User } from 'lucide-react'
 import { BOOKED_KEY, parseBooked, type BookedRecord } from '@/lib/bookingPanel/afterReserve'
+import { sendBookingConversion } from '@/lib/bookingPanel/adsConversion'
 import { appointmentView } from '@/lib/bookingPanel/appointmentView'
 import { getWhatsAppUrl } from '@/lib/utils'
 import { track } from '@/lib/track'
@@ -42,6 +43,18 @@ export function BookedSummary({
   const raw = useSyncExternalStore(subscribe, readStored, notReadYet)
   const stored = useMemo(() => (raw === undefined ? undefined : parseBooked(raw)), [raw])
   const booked = record ?? stored
+
+  // Google Ads hears of each booking once, as it does from the booking widget.
+  useEffect(() => {
+    if (!booked) return
+    let storage: Storage | undefined
+    try {
+      storage = window.sessionStorage
+    } catch {
+      storage = undefined
+    }
+    sendBookingConversion(booked, { gtag: window.gtag, storage })
+  }, [booked])
 
   if (booked === undefined) return null
   if (!booked) {
