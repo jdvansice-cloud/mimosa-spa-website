@@ -3,6 +3,7 @@
 - **Date:** 2026-09-19
 - **Status:** approved in brainstorming (option A, UX set approved; 2026-10-05: regular treatments with an admin couples flag, duration first, one treatment each), pending implementation plan
 - **Depends on:** the booking widget as deployed on 2026-09-19 and the widget copy fixes in the gift-card plan (Task 11)
+- **2026-12-09:** the booking widget this was written for has been replaced by the booking panel. The booking part is re-designed in `2026-12-09-couples-in-booking-panel-design.md`, which carries these decisions over; the couples pages part (§4.6, §6.3, §7) still stands as the next step.
 
 ## 1. Goal
 
