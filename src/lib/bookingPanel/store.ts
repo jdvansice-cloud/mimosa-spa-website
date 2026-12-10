@@ -143,6 +143,7 @@ export const useBookingPanel = create<PanelState>()((set, get) => ({
         step: 4,
         ...(companion
           ? {
+              couplesUnlocked: true,
               companion,
               couplesMinutes: isCouplesLength(mine?.durationMinutes) ? mine.durationMinutes : null,
               companionSame: companion.id === mine?.id,

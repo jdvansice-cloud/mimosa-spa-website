@@ -644,6 +644,21 @@ describe('couples state', () => {
     expect(s().couplesUnlocked).toBe(true)
   })
 
+  it('open({ resume }) with a couples choice unlocks the switch ("Para mí" stays offered after a reload)', () => {
+    useBookingPanel.setState({ couplesUnlocked: false })
+    s().open({
+      resume: { choice: { location: cde, treatments: [relax60], addons: [], staff: null, couples: { companion: facial } } },
+      entry: 'bag',
+    })
+    expect(s().couplesUnlocked).toBe(true)
+  })
+
+  it('open({ resume }) with a single choice leaves the switch as it was', () => {
+    useBookingPanel.setState({ couplesUnlocked: false })
+    s().open({ resume: { choice: { location: cde, treatments: [relax60], addons: [], staff: null } }, entry: 'bag' })
+    expect(s().couplesUnlocked).toBe(false)
+  })
+
   it('open({ resume }) with a couples choice restores couples mode at step 4', () => {
     s().open({
       resume: {
