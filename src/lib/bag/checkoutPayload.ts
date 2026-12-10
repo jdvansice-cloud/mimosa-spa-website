@@ -34,6 +34,9 @@ export function checkoutOrderBody(i: CheckoutOrderInput) {
           staffId: s.staffId,
           staffRequested: !!s.staffRequested,
           startDateTime: s.startDateTime,
+          // A couples appointment is paid at the spa only: marked so the
+          // paid-order route refuses it (checkout never offers it online).
+          ...(s.couples ? { couples: true } : {}),
         }
       : null,
     giftCards: bagGiftCardsToCheckout(i.giftCards),

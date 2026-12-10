@@ -97,6 +97,18 @@ describe('checkoutOrderBody', () => {
       website: '',
     }))
 
+  it('a single appointment carries no couples key', () =>
+    expect(checkoutOrderBody({ ...input, session }).session).not.toHaveProperty('couples'))
+
+  it('a couples appointment is marked (the paid-order route refuses it), its services the booker’s as before', () => {
+    const relax = { sessionTypeId: 101, name: 'Mimosa Relax - 60 min', priceCents: 7900, durationMinutes: 60 }
+    const body = checkoutOrderBody({
+      ...input,
+      session: { ...session, services: [relax], staffId: undefined, staffRequested: false, couples: { companionService: relax } },
+    })
+    expect(body.session).toMatchObject({ couples: true, services: [{ sessionTypeId: 101, isAddon: false }] })
+  })
+
   it('gift cards alone (the appointment just booked at the spa): no code and no gift card balance, whatever the page still holds', () => {
     const body = checkoutOrderBody({ ...input, session: null })
     expect(body.session).toBeNull()

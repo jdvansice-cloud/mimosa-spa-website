@@ -28,6 +28,21 @@ describe('choicesFor (the appointment’s payment choices, as checkout shows the
   })
 })
 
+describe('choicesFor a couples appointment (R3: the bag and checkout agree)', () => {
+  const couples = { couples: { companionService: { sessionTypeId: 101, name: 'Mimosa Relax - 60 min', priceCents: 7900 } } }
+  it('a day where singles could pay online: the spa only, reason couples', () => {
+    expect(choicesFor(weekday, open)).toMatchObject({ online: true, spa: true })
+    const c = choicesFor({ ...weekday, ...couples }, open)
+    expect(c.spa).toBe(true)
+    expect(c.online).toBe(false)
+    expect(c.reason).toBe('couples')
+    expect(bagWording({ choices: c, giftCards: 0 }, false)).toMatchObject({ button: 'Reservar', note: 'Pagas en el spa. No se cobra nada ahora.' })
+  })
+  it('a peak day too', () => expect(choicesFor({ ...saturday, ...couples }, open)).toMatchObject({ online: false, spa: true, reason: 'couples' }))
+  it('no couples field: a single appointment, as today', () =>
+    expect(choicesFor({ ...weekday, couples: undefined }, open)).toEqual(choicesFor(weekday, open)))
+})
+
 describe('bagWording (the bag’s and checkout’s words)', () => {
   const spaOnly = choicesFor(weekday, null)
   const both = choicesFor(weekday, open)

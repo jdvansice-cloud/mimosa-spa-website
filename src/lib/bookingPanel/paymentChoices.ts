@@ -10,9 +10,11 @@ export interface PaymentRulesInput {
   /** YYYY-MM-DD, the appointment's day in Panama. */
   appointmentDate: string
   isPromotion: boolean
+  /** Two people side by side (spec 2026-12-09 couples §8.3): always paid at the spa. Absent: a single appointment. */
+  isCouples?: boolean
 }
 
-export type PaymentReason = 'online_off' | 'promotion' | 'peak' | 'spa_not_allowed' | null
+export type PaymentReason = 'online_off' | 'promotion' | 'couples' | 'peak' | 'spa_not_allowed' | null
 
 export interface PaymentChoices {
   online: boolean
@@ -27,6 +29,7 @@ const ONLY_ONLINE = (reason: PaymentReason): PaymentChoices => ({ online: true, 
 export function paymentChoices(i: PaymentRulesInput): PaymentChoices {
   if (!i.checkoutEnabled || !i.servicesEnabled) return ONLY_SPA('online_off')
   if (i.isPromotion) return ONLY_SPA('promotion')
+  if (i.isCouples) return ONLY_SPA('couples')
   const weekday = new Date(`${i.appointmentDate}T12:00:00`).getDay()
   if (i.peakPrepayRequired && i.peakDays.includes(weekday)) return ONLY_ONLINE('peak')
   if (!i.allowPayAtSpa) return ONLY_ONLINE('spa_not_allowed')

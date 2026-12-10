@@ -11,6 +11,10 @@ describe('reasonLine', () => {
     expect(reasonLine('promotion', [5, 6, 0], false)).toBe('Las promociones se pagan en el spa.')
     expect(reasonLine('promotion', [5, 6, 0], true)).toBe('Promotions are paid at the spa.')
   })
+  it('couples', () => {
+    expect(reasonLine('couples', [5, 6, 0], false)).toBe('La cita en pareja se paga en el spa.')
+    expect(reasonLine('couples', [5, 6, 0], true)).toBe('A couples appointment is paid at the spa.')
+  })
   it('no line for the other reasons', () => {
     expect(reasonLine('online_off', [5, 6, 0], false)).toBeNull()
     expect(reasonLine('spa_not_allowed', [5, 6, 0], false)).toBeNull()

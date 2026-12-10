@@ -26,10 +26,56 @@ export interface BookedRecord {
   at: string
   /** The companion's first name of a couples booking, for the confirmation page only (session storage). */
   companionName?: string
+  /** The booker's first name beside it, when checkout knew it (couples only; "Tú" otherwise). */
+  bookerName?: string
 }
 
-export function bookedRecord(confirmationNumber: string, session: BagSession, now: Date, companionName?: string): BookedRecord {
-  return { confirmationNumber, session, at: now.toISOString(), ...(companionName ? { companionName } : {}) }
+/** A single booking's record is exactly as before couples: no names in it. */
+export function bookedRecord(
+  confirmationNumber: string,
+  session: BagSession,
+  now: Date,
+  companionName?: string,
+  bookerName?: string,
+): BookedRecord {
+  return {
+    confirmationNumber,
+    session,
+    at: now.toISOString(),
+    ...(companionName ? { companionName } : {}),
+    ...(companionName && bookerName ? { bookerName } : {}),
+  }
+}
+
+/** "Juan" from "  Juan Pérez "; undefined when there is no name. */
+export function firstName(name: string | null | undefined): string | undefined {
+  const first = (name ?? '').trim().split(/\s+/)[0]
+  return first || undefined
+}
+
+export interface CouplesPeople {
+  /** "{booker} y {companion}"; null when the companion's name was not kept. */
+  names: string | null
+  /** One line per person: the booker's treatment, then the companion's (`who` null without names). */
+  lines: Array<{ who: string | null; treatment: string }>
+}
+
+/** The confirmation of a couples booking: who is coming and each one's treatment. Null for a single booking. */
+export function couplesPeople(record: BookedRecord, en: boolean): CouplesPeople | null {
+  const s = record.session
+  if (!s.couples) return null
+  const own = s.services.find((x) => !x.isAddon) ?? s.services[0]
+  const treatments = [own?.name ?? '', s.couples.companionService.name]
+  const companion = record.companionName?.trim()
+  if (!companion) return { names: null, lines: treatments.map((treatment) => ({ who: null, treatment })) }
+  const booker = record.bookerName?.trim() || (en ? 'You' : 'Tú')
+  return {
+    names: `${booker} ${en ? 'and' : 'y'} ${companion}`,
+    lines: [
+      { who: booker, treatment: treatments[0] },
+      { who: companion, treatment: treatments[1] },
+    ],
+  }
 }
 
 /** The stored record, or null when the key is missing or does not hold one. */
@@ -55,8 +101,19 @@ export function parseBooked(raw: string | null): BookedRecord | null {
   if (!sessionOk || typeof r.confirmationNumber !== 'string' || typeof r.at !== 'string') return null
   return {
     confirmationNumber: r.confirmationNumber,
-    session: s as BagSession,
+    session: withReadableCouples(s as BagSession),
     at: r.at,
     ...(typeof r.companionName === 'string' ? { companionName: r.companionName } : {}),
+    ...(typeof r.bookerName === 'string' ? { bookerName: r.bookerName } : {}),
   }
+}
+
+/** A stored couples part is kept only when its treatment can be read (the pages list it); otherwise it is dropped. */
+function withReadableCouples(s: BagSession): BagSession {
+  if (s.couples === undefined) return s
+  const companion = (s.couples as { companionService?: { name?: unknown } } | null)?.companionService
+  if (companion && typeof companion === 'object' && typeof companion.name === 'string') return s
+  const rest = { ...s }
+  delete rest.couples
+  return rest
 }

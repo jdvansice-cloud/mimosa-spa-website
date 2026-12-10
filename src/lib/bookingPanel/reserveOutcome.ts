@@ -12,6 +12,8 @@ export interface ReserveRequestBody {
   startDateTime: string
   promotion?: { id: string }
   giftCode?: string
+  /** A couples appointment: the companion's name (typed at checkout) and treatment; `services` is the booker's. */
+  couples?: { companionName: string; companionService: { sessionTypeId: number; name: string } }
 }
 
 /**
@@ -19,8 +21,14 @@ export interface ReserveRequestBody {
  * id only (R6: the route loads it); no discount, client, name or phone is
  * sent (the client comes from the session, and paying at the spa takes no
  * online discount).
+ *
+ * A couples appointment always goes with its `couples` part, so it can never be
+ * booked as one person's: no therapist is sent or asked for (the route pairs
+ * two), and a missing name goes empty for the route to refuse. The companion's
+ * treatment goes by id and name only (the route reads its length itself).
  */
-export function reserveRequestBody(session: BagSession, giftCode: string | null): ReserveRequestBody {
+export function reserveRequestBody(session: BagSession, giftCode: string | null, companionName?: string): ReserveRequestBody {
+  const couples = session.couples
   return {
     locationId: session.locationId,
     locationName: session.locationName,
@@ -29,11 +37,19 @@ export function reserveRequestBody(session: BagSession, giftCode: string | null)
       name: s.name,
       ...(s.durationMinutes ? { duration: s.durationMinutes } : {}),
     })),
-    ...(session.staffId !== undefined ? { staffId: session.staffId } : {}),
-    staffRequested: !!session.staffRequested,
+    ...(session.staffId !== undefined && !couples ? { staffId: session.staffId } : {}),
+    staffRequested: !couples && !!session.staffRequested,
     startDateTime: session.startDateTime,
     ...(session.promotionId ? { promotion: { id: session.promotionId } } : {}),
     ...(giftCode ? { giftCode } : {}),
+    ...(couples
+      ? {
+          couples: {
+            companionName: companionName ?? '',
+            companionService: { sessionTypeId: couples.companionService.sessionTypeId, name: couples.companionService.name },
+          },
+        }
+      : {}),
   }
 }
 
@@ -45,7 +61,8 @@ export type ReserveOutcome =
   | { kind: 'slot-lost' }
   /** The rules now say this appointment is paid online (settings changed since the page loaded). */
   | { kind: 'pay-online'; reason: string; message: string }
-  | { kind: 'error'; message: string }
+  /** `field`: the error belongs under that field (the companion's name), not in the page's error line. */
+  | { kind: 'error'; message: string; field?: 'companionName' }
 
 const GENERIC = {
   es: 'No pudimos completar la reserva. Intenta de nuevo.',
@@ -74,6 +91,23 @@ export function reserveOutcome(status: number, body: unknown, en = false): Reser
     return {
       kind: 'error',
       message: en ? 'This promotion is no longer available.' : 'La promoción ya no está disponible.',
+    }
+  }
+  // A couples appointment the route no longer accepts as it is (a treatment
+  // unticked or changed since): it is changed from the bag.
+  if (status === 400 && b.error === 'couples_invalid') {
+    return {
+      kind: 'error',
+      message: en
+        ? 'This couples appointment is no longer available as chosen. Change it from your bag.'
+        : 'Esta cita en pareja ya no está disponible así. Cámbiala desde tu bolsa.',
+    }
+  }
+  if (status === 400 && b.error === 'companion_name') {
+    return {
+      kind: 'error',
+      message: en ? "Enter your companion's name" : 'Escribe el nombre de tu acompañante',
+      field: 'companionName',
     }
   }
   const message = typeof b.error === 'string' && b.error ? b.error : en ? GENERIC.en : GENERIC.es

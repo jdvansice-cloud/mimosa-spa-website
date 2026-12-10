@@ -141,3 +141,67 @@ describe('reserveRequestBody', () => {
     expect(body.staffRequested).toBe(false)
   })
 })
+
+describe('a couples appointment (two people side by side, paid at the spa)', () => {
+  const relax = { sessionTypeId: 101, name: 'Mimosa Relax - 60 min', priceCents: 7900, durationMinutes: 60 }
+  const couplesSession: BagSession = {
+    locationId: 1,
+    locationName: 'Costa del Este',
+    services: [relax],
+    staffRequested: false,
+    startDateTime: '2030-01-11T15:00:00',
+    couples: { companionService: { ...relax } },
+  }
+
+  it('sends the booker’s treatment, no therapist, and the companion’s name and treatment apart', () => {
+    const body = reserveRequestBody(couplesSession, null, 'María')
+    expect(body.services).toEqual([{ sessionTypeId: 101, name: 'Mimosa Relax - 60 min', duration: 60 }])
+    expect(body).not.toHaveProperty('staffId')
+    expect(body.staffRequested).toBe(false)
+    expect(body.couples).toEqual({ companionName: 'María', companionService: { sessionTypeId: 101, name: 'Mimosa Relax - 60 min' } })
+  })
+
+  it('a therapist left on a couples appointment is never sent, nor asked for', () => {
+    const body = reserveRequestBody({ ...couplesSession, staffId: 100000064, staffRequested: true, staffName: 'Yessenia' }, null, 'María')
+    expect(body).not.toHaveProperty('staffId')
+    expect(body.staffRequested).toBe(false)
+  })
+
+  it('without a name it still goes as a couples appointment (the route refuses it; never booked as one person)', () =>
+    expect(reserveRequestBody(couplesSession, null).couples).toEqual({
+      companionName: '',
+      companionService: { sessionTypeId: 101, name: 'Mimosa Relax - 60 min' },
+    }))
+
+  it('the gift code rides along as for any booking', () =>
+    expect(reserveRequestBody(couplesSession, 'MO000023', 'María').giftCode).toBe('MO000023'))
+
+  it('a single appointment has no couples key, even when a name is passed', () => {
+    expect(reserveRequestBody(session, null)).not.toHaveProperty('couples')
+    expect(reserveRequestBody(session, null, 'María')).not.toHaveProperty('couples')
+  })
+
+  it('400 couples_invalid: the stale couples appointment line', () => {
+    expect(reserveOutcome(400, { error: 'couples_invalid' })).toEqual({
+      kind: 'error',
+      message: 'Esta cita en pareja ya no está disponible así. Cámbiala desde tu bolsa.',
+    })
+    expect(reserveOutcome(400, { error: 'couples_invalid' }, true)).toEqual({
+      kind: 'error',
+      message: 'This couples appointment is no longer available as chosen. Change it from your bag.',
+    })
+  })
+
+  it('400 companion_name: the field’s own error, marked for the field', () => {
+    expect(reserveOutcome(400, { error: 'companion_name' })).toMatchObject({
+      kind: 'error',
+      message: 'Escribe el nombre de tu acompañante',
+      field: 'companionName',
+    })
+    expect(reserveOutcome(400, { error: 'companion_name' }, true)).toMatchObject({
+      kind: 'error',
+      message: "Enter your companion's name",
+      field: 'companionName',
+    })
+  })
+})

@@ -14,9 +14,13 @@ export interface CheckoutRulesConfig {
   peakDays?: number[]
 }
 
-/** The appointment's payment choices, filled in as checkout fills them; settings not read yet count as online payment off. */
+/**
+ * The appointment's payment choices, filled in as checkout fills them; settings
+ * not read yet count as online payment off. A couples appointment is always
+ * paid at the spa (the bag and checkout both read it here, so they agree).
+ */
 export function choicesFor(
-  session: { startDateTime: string; promotionId?: string },
+  session: { startDateTime: string; promotionId?: string; couples?: unknown },
   config: CheckoutRulesConfig | null,
 ): PaymentChoices {
   return paymentChoices({
@@ -27,6 +31,7 @@ export function choicesFor(
     peakDays: config?.peakDays ?? [5, 6, 0],
     appointmentDate: session.startDateTime.slice(0, 10),
     isPromotion: !!session.promotionId,
+    isCouples: !!session.couples,
   })
 }
 
