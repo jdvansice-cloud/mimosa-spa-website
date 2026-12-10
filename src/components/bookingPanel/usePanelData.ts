@@ -90,7 +90,7 @@ function loadRecommended(): Promise<number[]> {
 
 // The same `{ ids }` answer as the recommended route's.
 const COUPLES = 'couples'
-function loadCouplesTreatments(): Promise<number[]> {
+export function loadCouplesTreatments(): Promise<number[]> {
   return cache.load(COUPLES, async () => toRecommendedIds(await getJson('/api/booking/couples-treatments')))
 }
 
