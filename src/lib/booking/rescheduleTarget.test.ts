@@ -115,6 +115,7 @@ describe('rescheduleTarget', () => {
       ok: true,
       appointmentIds: [9001, 9002],
       multiVisit: false,
+      sitePair: false,
       booking: {
         id: 'booking-1',
         locationId: 1,
@@ -179,6 +180,39 @@ describe('rescheduleTarget', () => {
         multiVisit: true,
       })
     }
+  })
+
+  // A pair the site made (couples spec §7): a MIM- number, is_couples, two
+  // appointments and a seat on each of its two services.
+  const PAIR: Row = {
+    confirmation_number: 'MIM-MJ4K2Q',
+    is_couples: true,
+    mindbody_appointment_ids: [9001, 9002],
+    services: [
+      { sessionTypeId: 11, name: 'Mimosa Relax - 60 min', duration: 60, seat: 'booker', therapistName: 'Laura' },
+      { sessionTypeId: 22, name: 'Piedras Calientes - 60 min', duration: 60, seat: 'companion', therapistName: 'Ana' },
+    ],
+  }
+
+  it('says a pair the site made is one, whichever of its two appointments is asked', async () => {
+    for (const id of [9001, 9002]) {
+      expect(await rescheduleTarget(db({ booking: PAIR }), id, 111, NOW)).toMatchObject({ ok: true, sitePair: true, multiVisit: true })
+    }
+  })
+
+  it('a couples row the sync cron made (MB-) is not a pair the site made', async () => {
+    const target = await rescheduleTarget(db({ booking: { ...PAIR, confirmation_number: 'MB-9001' } }), 9001, 111, NOW)
+    expect(target).toMatchObject({ ok: true, sitePair: false })
+  })
+
+  it('an older couples row the site made, with no seats on its services, is not a pair the site made', async () => {
+    const services = [{ sessionTypeId: 11, name: 'Masaje en pareja', duration: 60 }, { sessionTypeId: 11, name: 'Masaje en pareja', duration: 60 }]
+    const target = await rescheduleTarget(db({ booking: { ...PAIR, services } }), 9001, 111, NOW)
+    expect(target).toMatchObject({ ok: true, sitePair: false })
+  })
+
+  it('a single booking is not a pair', async () => {
+    expect(await rescheduleTarget(db(), 9001, 111, NOW)).toMatchObject({ ok: true, sitePair: false })
   })
 
   it('a row whose origin cannot be read counts as not the site\'s', async () => {

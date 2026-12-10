@@ -1,4 +1,5 @@
 import type { SupabaseClient } from '@supabase/supabase-js'
+import { sitePairIds } from './couples'
 
 /** The appointment a client asked to replace, as the site booked it, when they may replace it. */
 export type RescheduleTarget =
@@ -30,6 +31,12 @@ export type RescheduleTarget =
        * appointment alone, as it always has.
        */
       multiVisit: boolean
+      /**
+       * One of the two appointments of a couples booking the site made
+       * (sitePairIds: an MIM- number, is_couples, a seat on each service).
+       * The booking route refuses to replace half of one; changed by WhatsApp.
+       */
+      sitePair: boolean
     }
   | { ok: false; reason: 'not_found' | 'not_yours' | 'started' | 'paid' }
 
@@ -102,6 +109,7 @@ export async function rescheduleTarget(
     ok: true,
     appointmentIds: siteBooked ? allIds : [appointmentId],
     multiVisit: !siteBooked && (couples || allIds.length > 1),
+    sitePair: sitePairIds(row) !== null,
     booking: {
       id: row.id,
       locationId: row.location_id,
