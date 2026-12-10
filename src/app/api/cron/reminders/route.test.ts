@@ -174,6 +174,26 @@ describe('GET /api/cron/reminders, the run that checks Mindbody', () => {
     expect(wati.sendBookingReminder).toHaveBeenCalledWith(expect.objectContaining({ appointmentId: '777002' }))
   })
 
+  it('reminds a pair whose two appointments are both there, with the link of the first', async () => {
+    tables.current.bookings = [pair()]
+    mindbodyHas(777001, 777002)
+
+    const res = await run()
+
+    expect(await res.json()).toEqual({ sent: 1, emailed: 0, failed: 0, cancelled: 0 })
+    expect(wati.sendBookingReminder).toHaveBeenCalledWith(expect.objectContaining({ appointmentId: '777001' }))
+  })
+
+  it('reminds a pair whose second appointment is gone, with the link of the first', async () => {
+    tables.current.bookings = [pair()]
+    mindbodyHas(777001)
+
+    const res = await run()
+
+    expect(await res.json()).toEqual({ sent: 1, emailed: 0, failed: 0, cancelled: 0 })
+    expect(wati.sendBookingReminder).toHaveBeenCalledWith(expect.objectContaining({ appointmentId: '777001' }))
+  })
+
   it('marks a pair cancelled and sends nothing when both appointments are gone', async () => {
     tables.current.bookings = [pair()]
     mindbodyHas(123)

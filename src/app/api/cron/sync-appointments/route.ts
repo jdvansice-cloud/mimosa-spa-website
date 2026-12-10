@@ -392,6 +392,14 @@ export async function GET(request: NextRequest) {
       const live = liveById.get(firstId)
       if (!live) continue // vanished → handled by cancellation phase
 
+      // A pair the site made moves only when both appointments are live and
+      // at the same new time; one moved alone, the row stays as it was.
+      const pairIds = sitePairIds(booking as unknown as Parameters<typeof sitePairIds>[0])
+      if (pairIds) {
+        const other = liveById.get(pairIds[0] === firstId ? pairIds[1] : pairIds[0])
+        if (!other || new Date(`${other.StartDateTime}-05:00`).getTime() !== new Date(`${live.StartDateTime}-05:00`).getTime()) continue
+      }
+
       const liveStartIso = `${live.StartDateTime}-05:00`
       const storedMs = new Date(booking.appointment_start as string).getTime()
       const liveMs = new Date(liveStartIso).getTime()
