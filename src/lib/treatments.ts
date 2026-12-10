@@ -60,6 +60,16 @@ async function getAllVisibleTreatments(): Promise<TreatmentRow[]> {
   }
 }
 
+/**
+ * The treatments starred as recommended in the admin ("top pick") among the visible
+ * ones, in the menu's order: the booking panel's "Nuestras recomendaciones". Throws when
+ * the menu cannot be read, so "not read" is never taken for "nothing starred".
+ */
+export async function topPickIdsOrThrow(): Promise<number[]> {
+  const all = await readAllVisibleTreatments()
+  return all.filter((row) => row.is_top_pick === true).map((row) => row.mindbody_service_id)
+}
+
 /** One visible treatment by its Mindbody service id; null when hidden, unknown or the menu could not be read. */
 export async function getVisibleTreatmentById(id: number): Promise<TreatmentRow | null> {
   const all = await getAllVisibleTreatments()

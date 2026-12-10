@@ -28,12 +28,24 @@ describe('GET /api/booking/promotions', () => {
     m.promotions.mockReset()
   })
 
-  it('sends the active promotions with only what the panel’s list shows', async () => {
+  it('sends the active promotions with what the panel’s list and details show', async () => {
     m.promotions.mockResolvedValue([promo])
     const res = await GET()
     expect(res.status).toBe(200)
     expect(await res.json()).toEqual({
-      promotions: [{ id: 'p1', titleEs: 'Day Spa para Mamá', titleEn: null, priceCents: 12900, durationMinutes: 120, bookableOnline: true }],
+      promotions: [
+        {
+          id: 'p1',
+          titleEs: 'Day Spa para Mamá',
+          titleEn: null,
+          priceCents: 12900,
+          durationMinutes: 120,
+          bookableOnline: true,
+          descriptionEs: 'Texto',
+          descriptionEn: '',
+          includes: ['Relax'],
+        },
+      ],
     })
   })
 
