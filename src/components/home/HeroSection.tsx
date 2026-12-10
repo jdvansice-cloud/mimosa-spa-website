@@ -1,6 +1,7 @@
 'use client'
 
 import Link from 'next/link'
+import type { ReactNode } from 'react'
 import { useTranslations, useLocale } from 'next-intl'
 import { Calendar, ChevronDown } from 'lucide-react'
 import { motion } from 'framer-motion'
@@ -13,9 +14,13 @@ const bookingButtonStyles = "inline-flex items-center justify-center font-semibo
 
 interface HeroSectionProps {
   heroImage?: string
+  /** The redesigned homepage: a short photo, the booking strip right below it. */
+  compact?: boolean
+  /** The Google rating line (a server component), shown in the compact hero. */
+  rating?: ReactNode
 }
 
-export function HeroSection({ heroImage }: HeroSectionProps) {
+export function HeroSection({ heroImage, compact, rating }: HeroSectionProps) {
   const t = useTranslations('home.hero')
   const locale = useLocale()
 
@@ -27,6 +32,37 @@ export function HeroSection({ heroImage }: HeroSectionProps) {
   }
 
   const backgroundImage = heroImage || 'https://images.unsplash.com/photo-1544161515-4ab6ce6db874?q=80&w=2070'
+
+  if (compact) {
+    return (
+      <section data-sticky-hide className="relative h-[300px] md:h-[55vh] flex items-center justify-center overflow-hidden bg-dark">
+        <div
+          className="absolute inset-0 bg-cover bg-[position:65%_center] bg-no-repeat"
+          style={{ backgroundImage: `url('${backgroundImage}')` }}
+        />
+        <div className="absolute inset-0 bg-gradient-to-b from-dark/60 via-dark/50 to-dark/70" />
+        <div className="relative z-10 container-spa text-center text-white motion-safe:animate-slide-up">
+          <span className="text-gold text-xs sm:text-sm tracking-[0.3em] uppercase font-medium drop-shadow-lg">
+            Mimosa Spa Retreat
+          </span>
+          <h1
+            className="mt-3 text-3xl md:text-5xl font-display font-semibold leading-tight text-balance"
+            style={{ textShadow: '2px 2px 8px rgba(0,0,0,0.5)' }}
+          >
+            {t('title')}
+          </h1>
+          <Link
+            href={`/${locale}/menu`}
+            onClick={() => reportHeroClick(locale, { hero: 'booking', button: 'menu' })}
+            className="mt-4 inline-block text-sm md:text-base text-white underline underline-offset-4 hover:text-gold transition-colors"
+          >
+            {t('allTreatments')} →
+          </Link>
+          {rating && <div className="mt-4 flex justify-center">{rating}</div>}
+        </div>
+      </section>
+    )
+  }
 
   return (
     <section className="relative min-h-[90vh] flex items-center justify-center overflow-hidden">

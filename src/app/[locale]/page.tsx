@@ -17,11 +17,9 @@ import { buildPageMetadata } from '@/lib/seo'
 import { FEATURES } from '@/lib/nav'
 import { GiftHero } from '@/components/home/GiftHero'
 import { RatingBadge } from '@/components/proof/RatingBadge'
-import { homeGiftHero } from '@/lib/home/giftHero'
-import { getShopSettings } from '@/lib/giftshop/data'
-import { treatmentCardsEnabled } from '@/lib/giftshop/treatmentOptions'
-import { isTilopayConfigured } from '@/lib/payments/tilopay'
-import { isCheckoutEnabled } from '@/lib/orders/checkoutEnabled'
+import { BookDirectStrip } from '@/components/home/BookDirectStrip'
+import { currentGiftHero } from '@/lib/home/currentGiftHero'
+import { getStripTreatments, getStripPromotions } from '@/lib/home/strip'
 
 // Revalidate hourly; tagged caches (site-images/settings/treatments) refresh sooner on admin edits.
 export const revalidate = 3600
@@ -45,19 +43,8 @@ export default async function HomePage({ params }: { params: Promise<{ locale: s
     getTranslations({ locale, namespace: 'home.locations' }),
   ])
 
-  // During a gift season the first screen sells gift cards (the owner picks the
-  // campaign in the shop admin). The settings are read only once the shop is launched.
-  const shop = FEATURES.giftShop ? await getShopSettings() : null
-  const gift = await homeGiftHero({
-    launched: FEATURES.giftShop,
-    shopEnabled: !!shop?.shop_enabled,
-    paymentsReady: isTilopayConfigured(),
-    bag: FEATURES.bag,
-    checkoutEnabled: isCheckoutEnabled,
-    occasion: shop?.occasion_slug,
-    treatmentCards: FEATURES.bag && treatmentCardsEnabled(shop),
-    now: new Date(),
-  })
+  // During a gift season the first screen sells gift cards (see currentGiftHero).
+  const gift = await currentGiftHero()
 
   // Fetch all managed images for home page
   const images = await getSiteImages([
@@ -70,6 +57,82 @@ export default async function HomePage({ params }: { params: Promise<{ locale: s
     'location_costa_del_este',
     'location_san_francisco',
   ])
+
+  if (FEATURES.homeRedesign) {
+    const [treatments, promotions, tGift] = await Promise.all([
+      getStripTreatments(),
+      getStripPromotions(),
+      getTranslations({ locale, namespace: 'home.giftHero' }),
+    ])
+    const giftSteps = gift
+      ? [gift.treatments ? tGift('step1Treatments') : tGift('step1Amount'), tGift('step2'), tGift('step3')]
+      : undefined
+
+    return (
+      <div className="flex flex-col">
+        <JsonLd
+          data={daySpaNodes(settings, {
+            costaDelEste: tLoc('costaDelEste.address'),
+            sanFrancisco: tLoc('sanFrancisco.address'),
+          })}
+        />
+
+        {gift ? (
+          <GiftHero
+            compact
+            season={gift.season}
+            treatments={gift.treatments}
+            image={images.giftcards_banner}
+            rating={<RatingBadge tone="light" />}
+          />
+        ) : (
+          <HeroSection compact heroImage={images.hero_banner} rating={<RatingBadge tone="light" />} />
+        )}
+
+        <BookDirectStrip locale={locale} treatments={treatments} promotions={promotions} panelOn={FEATURES.bookingPanel} />
+
+        <ReviewsStrip className="bg-white" />
+
+        <section className="section bg-cream">
+          <div className="container-spa">
+            <FeaturedCategories images={{
+              body: images.category_body_treatments,
+              facial: images.category_facial_treatments,
+              packages: images.category_packages,
+              promotions: images.category_promotions,
+            }} />
+          </div>
+        </section>
+
+        {(FEATURES.parejas || FEATURES.giftShop) && (
+          <section className="section bg-cream pt-0">
+            <div className="container-spa">
+              <GiftingCouplesSection giftSteps={giftSteps} />
+            </div>
+          </section>
+        )}
+
+        <FirstVisitBanner />
+
+        <section className="section bg-cream">
+          <div className="container-spa">
+            <LocationsSection
+              images={{
+                costaDelEste: images.location_costa_del_este,
+                sanFrancisco: images.location_san_francisco,
+              }}
+              ratings={{
+                costaDelEste: aggregateRating(settings).cde,
+                sanFrancisco: aggregateRating(settings).sfc,
+              }}
+            />
+          </div>
+        </section>
+
+        <BookingCTA />
+      </div>
+    )
+  }
 
   return (
     <div className="flex flex-col">

@@ -24,7 +24,7 @@ const COPY = {
 }
 
 // Homepage feature cards for the two FY2027 growth levers.
-export async function GiftingCouplesSection() {
+export async function GiftingCouplesSection({ giftSteps }: { giftSteps?: string[] } = {}) {
   const locale = await getLocale()
   const c = COPY[locale === 'en' ? 'en' : 'es']
   const images = await getSiteImages(['category_parejas', 'category_giftcards'])
@@ -48,11 +48,13 @@ export async function GiftingCouplesSection() {
 
   return (
     <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
-      {cards.map((card) => (
+      {cards.map((card) => {
+        const withSteps = !!giftSteps && card.href.endsWith(GIFT_CARDS_PATH)
+        const tile = (
         <Link
           key={card.href}
           href={card.href}
-          className="group relative h-64 md:h-80 rounded-2xl overflow-hidden shadow-card"
+          className={`${withSteps ? 'block ' : ''}group relative h-64 md:h-80 rounded-2xl overflow-hidden shadow-card`}
         >
           <Image
             src={card.image}
@@ -70,7 +72,24 @@ export async function GiftingCouplesSection() {
             </span>
           </div>
         </Link>
-      ))}
+        )
+        if (!withSteps) return tile
+        return (
+          <div key={card.href}>
+            {tile}
+            <ol className="mt-4 grid grid-cols-1 gap-3 text-sm text-dark">
+              {giftSteps.map((step, i) => (
+                <li key={step} className="flex items-center gap-3">
+                  <span className="flex h-7 w-7 flex-shrink-0 items-center justify-center rounded-full bg-gold text-dark font-semibold">
+                    {i + 1}
+                  </span>
+                  <span>{step}</span>
+                </li>
+              ))}
+            </ol>
+          </div>
+        )
+      })}
     </div>
   )
 }
