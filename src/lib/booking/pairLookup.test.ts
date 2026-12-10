@@ -1,6 +1,6 @@
 import { describe, it, expect } from 'vitest'
 import type { SupabaseClient } from '@supabase/supabase-js'
-import { pairIdsFor } from './pairLookup'
+import { siteBookingRowFor } from './pairLookup'
 
 function client(result: { data: unknown; error: unknown }, seen: unknown[] = []) {
   const chain: Record<string, unknown> = {}
@@ -12,26 +12,22 @@ function client(result: { data: unknown; error: unknown }, seen: unknown[] = [])
   return { from: (t: string) => { seen.push(['from', t]); return chain } } as unknown as SupabaseClient
 }
 
-const PAIR = {
+const ROW = {
   confirmation_number: 'MIM-ABC', is_couples: true, mindbody_appointment_ids: [11, 12],
-  services: [{ seat: 'booker' }, { seat: 'companion' }],
+  services: [{ seat: 'booker' }, { seat: 'companion' }], status: 'confirmed',
 }
 
-describe('pairIdsFor', () => {
-  it('gives both ids of a pair the site made, and looks the id up as a number', async () => {
+describe('siteBookingRowFor', () => {
+  it('gives the confirmed row holding the id, looked up as a number', async () => {
     const seen: unknown[] = []
-    expect(await pairIdsFor(client({ data: PAIR, error: null }, seen), 11)).toEqual([11, 12])
+    expect(await siteBookingRowFor(client({ data: ROW, error: null }, seen), 11)).toEqual(ROW)
     expect(seen).toContainEqual(['contains', 'mindbody_appointment_ids', [11]])
     expect(seen).toContainEqual(['eq', 'status', 'confirmed'])
   })
-  it('gives null for an MB- row holding the id', async () => {
-    const row = { ...PAIR, confirmation_number: 'MB-1', services: [{}, {}] }
-    expect(await pairIdsFor(client({ data: row, error: null }), 11)).toBeNull()
-  })
   it('gives null when no row holds it', async () => {
-    expect(await pairIdsFor(client({ data: null, error: null }), 11)).toBeNull()
+    expect(await siteBookingRowFor(client({ data: null, error: null }), 11)).toBeNull()
   })
   it('rejects when the read fails', async () => {
-    await expect(pairIdsFor(client({ data: null, error: { message: 'down' } }), 11)).rejects.toBeTruthy()
+    await expect(siteBookingRowFor(client({ data: null, error: { message: 'down' } }), 11)).rejects.toBeTruthy()
   })
 })

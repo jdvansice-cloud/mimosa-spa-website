@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { removeAppointment } from '@/lib/booking/mindbody'
-import { pairIdsFor } from '@/lib/booking/pairLookup'
+import { linkActions } from '@/lib/booking/couples'
+import { siteBookingRowFor } from '@/lib/booking/pairLookup'
 import { ordersAdminClient } from '@/lib/orders/pipeline'
 
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
@@ -28,20 +29,38 @@ export async function GET(request: NextRequest) {
 
     const askedId = parseInt(appointmentId)
 
-    // A pair the site made (couples): the link acts on both appointments.
+    // A confirmed booking the site made: the link acts on every appointment of it.
     // Any other row, or a failed lookup, keeps the single action.
-    let pair: [number, number] | null = null
+    let actions: { required: number[]; others: number[] } | null = null
+    let confirmationNumber: string | null = null
     try {
-      if (Number.isFinite(askedId)) pair = await pairIdsFor(ordersAdminClient(), askedId)
+      const row = Number.isFinite(askedId) ? await siteBookingRowFor(ordersAdminClient(), askedId) : null
+      actions = linkActions(row, askedId)
+      confirmationNumber = row?.confirmation_number ?? null
     } catch {
       console.error('Cita link: the pair lookup failed', { appointmentId: askedId })
     }
 
-    let success = await removeAppointment(askedId)
-    if (pair) {
-      const other = pair[0] === askedId ? pair[1] : pair[0]
-      const otherDone = await removeAppointment(other)
-      success = success && otherDone
+    const required = actions ? actions.required : [askedId]
+    let success = true
+    for (const id of required) {
+      if (!(await removeAppointment(id))) {
+        success = false
+        break
+      }
+    }
+    if (success && actions) {
+      for (const id of actions.others) {
+        let done = false
+        try {
+          done = await removeAppointment(id)
+        } catch {
+          done = false
+        }
+        if (!done) {
+          console.error('Cita link: another appointment of the booking was not done', { appointmentId: id, confirmationNumber })
+        }
+      }
     }
 
     if (!success) {

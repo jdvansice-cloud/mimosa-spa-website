@@ -54,18 +54,57 @@ export interface PairRowLike {
   services: unknown
 }
 
-/** Both appointment ids of a pair the site made (§7), else null. */
-export function sitePairIds(row: PairRowLike | null | undefined): [number, number] | null {
+function idNumbers(ids: unknown): number[] | null {
+  if (!Array.isArray(ids)) return null
+  const nums = ids.map((v) => (typeof v === 'number' ? v : typeof v === 'string' && /^\d+$/.test(v.trim()) ? Number(v) : NaN))
+  return nums.every((n) => Number.isFinite(n)) ? nums : null
+}
+
+/** A couples row the site made (MIM-, is_couples, 2 or 4 ids, one service per id, every service with a seat, both seats, the same count per seat): each seat's ids in row order, its treatment first. Null otherwise. */
+export function siteCouplesSeats(row: PairRowLike | null | undefined): { booker: number[]; companion: number[] } | null {
   if (!row) return null
   if (typeof row.confirmation_number !== 'string' || !row.confirmation_number.startsWith('MIM-')) return null
   if (row.is_couples !== true) return null
-  const ids = row.mindbody_appointment_ids
-  if (!Array.isArray(ids) || ids.length !== 2) return null
-  const nums = ids.map((v) => (typeof v === 'number' ? v : typeof v === 'string' && /^\d+$/.test(v.trim()) ? Number(v) : NaN))
-  if (!nums.every((n) => Number.isFinite(n))) return null
+  const nums = idNumbers(row.mindbody_appointment_ids)
+  if (!nums || (nums.length !== 2 && nums.length !== 4)) return null
   const svc = row.services
-  if (!Array.isArray(svc) || svc.length !== 2) return null
-  const seats = svc.map((s) => (s && typeof s === 'object' ? (s as { seat?: unknown }).seat : undefined))
-  if (!(seats.includes('booker') && seats.includes('companion'))) return null
-  return [nums[0], nums[1]]
+  if (!Array.isArray(svc) || svc.length !== nums.length) return null
+  const booker: number[] = []
+  const companion: number[] = []
+  for (let i = 0; i < nums.length; i++) {
+    const seat = svc[i] && typeof svc[i] === 'object' ? (svc[i] as { seat?: unknown }).seat : undefined
+    if (seat === 'booker') booker.push(nums[i])
+    else if (seat === 'companion') companion.push(nums[i])
+    else return null
+  }
+  if (booker.length === 0 || booker.length !== companion.length) return null
+  return { booker, companion }
+}
+
+/** The two treatments [booker, companion] of such a row (the first id of each seat); null otherwise. */
+export function sitePairIds(row: PairRowLike | null | undefined): [number, number] | null {
+  const seats = siteCouplesSeats(row)
+  return seats ? [seats.booker[0], seats.companion[0]] : null
+}
+
+/** What a cita link does: `required` must succeed (the asked id, then for two the other seat's treatment), `others` are attempted and only logged when they fail. Null when the row is not a confirmed MIM- row holding `askedId`. */
+export function linkActions(
+  row: (PairRowLike & { status?: string }) | null | undefined,
+  askedId: number,
+): { required: number[]; others: number[] } | null {
+  if (!row) return null
+  if (typeof row.confirmation_number !== 'string' || !row.confirmation_number.startsWith('MIM-')) return null
+  if (row.status !== 'confirmed') return null
+  const ids = idNumbers(row.mindbody_appointment_ids)
+  if (!ids || !ids.includes(askedId)) return null
+  const required = [askedId]
+  if (row.is_couples === true) {
+    const seats = siteCouplesSeats(row)
+    if (!seats) return null
+    const mine = seats.booker.includes(askedId) ? seats.booker : seats.companion
+    const other = mine === seats.booker ? seats.companion : seats.booker
+    if (mine[0] !== askedId) required.push(mine[0])
+    required.push(other[0])
+  }
+  return { required, others: ids.filter((id) => !required.includes(id)) }
 }
