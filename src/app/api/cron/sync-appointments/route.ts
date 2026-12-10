@@ -6,6 +6,7 @@ import { sendBookingCancellation, sendBookingConfirmation, sendBookingChange, is
 import { sendEmail, isEmailConfigured } from '@/lib/email/resend'
 import { bookingCancellationEmail, bookingConfirmationEmail, bookingChangeEmail } from '@/lib/email/templates/booking'
 import { isSendableWhatsAppNumber } from '@/lib/portal/phones'
+import { sitePairIds } from '@/lib/booking/couples'
 
 // Real /appointment/staffappointments shape (no nested Client/Location/
 // SessionType objects — flat ids only)
@@ -117,7 +118,7 @@ export async function GET(request: NextRequest) {
 
   const { data: upcoming } = await supabase
     .from('bookings')
-    .select('id, client_name, client_phone, client_email, location_id, location_name, appointment_start, mindbody_appointment_ids, services, therapist_name, staff_requested, is_couples')
+    .select('id, client_name, client_phone, client_email, location_id, location_name, appointment_start, mindbody_appointment_ids, services, therapist_name, staff_requested, is_couples, confirmation_number')
     .eq('status', 'confirmed')
     .gte('appointment_start', nowIso)
     .lte('appointment_start', horizon)
@@ -128,7 +129,10 @@ export async function GET(request: NextRequest) {
       const firstId = (booking.mindbody_appointment_ids as number[] | null)?.[0]
       if (!firstId) continue
       if (!okLocations.has(booking.location_id as number)) continue
-      if (liveIds.has(firstId)) continue
+      // A pair the site made is gone only when neither appointment is live;
+      // every other row is judged by its first id, as always.
+      const pairIds = sitePairIds(booking as unknown as Parameters<typeof sitePairIds>[0])
+      if (pairIds ? pairIds.some(id => liveIds.has(id)) : liveIds.has(firstId)) continue
 
       // Appointment removed in Mindbody → cancelled. Flip status exactly once
       // (guarded update) and notify the customer at that transition.

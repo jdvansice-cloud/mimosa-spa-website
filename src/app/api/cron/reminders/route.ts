@@ -5,6 +5,7 @@ import { getStaffAppointments } from '@/lib/booking/mindbody'
 import { sendEmail, isEmailConfigured } from '@/lib/email/resend'
 import { bookingReminderEmail } from '@/lib/email/templates/booking'
 import { isSendableWhatsAppNumber } from '@/lib/portal/phones'
+import { sitePairIds } from '@/lib/booking/couples'
 
 /**
  * GET /api/cron/reminders
@@ -32,7 +33,7 @@ export async function GET(request: NextRequest) {
 
   let query = supabase
     .from('bookings')
-    .select('id, client_name, client_phone, client_email, location_id, location_name, appointment_start, reminder_sent, mindbody_appointment_ids, services, is_couples')
+    .select('id, client_name, client_phone, client_email, location_id, location_name, appointment_start, reminder_sent, mindbody_appointment_ids, services, is_couples, confirmation_number')
 
   if (forceBookingId) {
     // Manual test: bypass time window + reminder_sent check
@@ -108,9 +109,9 @@ export async function GET(request: NextRequest) {
     mindbody_appointment_ids?: number[] | null
     services?: Array<{ name?: string; therapistName?: string | null }> | null
     is_couples?: boolean | null
-  }, dateStr: string, timeStr: string): Promise<boolean> => {
+  }, dateStr: string, timeStr: string, linkId?: number): Promise<boolean> => {
     if (!isEmailConfigured() || !booking.client_email) return false
-    const aptId = (booking.mindbody_appointment_ids as number[] | null)?.[0]
+    const aptId = linkId ?? (booking.mindbody_appointment_ids as number[] | null)?.[0]
     const mail = bookingReminderEmail({
       clientName: booking.client_name || 'Cliente',
       locationName: booking.location_name || 'Mimosa Spa Retreat',
@@ -137,11 +138,16 @@ export async function GET(request: NextRequest) {
   for (const booking of bookings) {
     // Appointment no longer exists in Mindbody → it was cancelled there.
     const firstId = (booking.mindbody_appointment_ids as number[] | null)?.[0]
+    // A pair the site made is gone only when neither appointment is live, and
+    // its links carry the first one that is. Every other row: its first id.
+    const pairIds = sitePairIds(booking as unknown as Parameters<typeof sitePairIds>[0])
+    const linkId = pairIds ? (pairIds.find(id => liveAppointmentIds.has(id)) ?? pairIds[0]) : firstId
+    const isGone = pairIds ? !pairIds.some(id => liveAppointmentIds.has(id)) : !!firstId && !liveAppointmentIds.has(firstId)
     if (
       !forceBookingId &&
       firstId &&
       verifiedLocations.has(booking.location_id as number) &&
-      !liveAppointmentIds.has(firstId)
+      isGone
     ) {
       await supabase
         .from('bookings')
@@ -171,14 +177,13 @@ export async function GET(request: NextRequest) {
     // type for "no phone", a digit missing): the reminder goes by email. The
     // sender is not asked: it would refuse, and that is no error.
     if (!isSendableWhatsAppNumber(booking.client_phone)) {
-      if (await sendReminderEmail(booking, dateStr, timeStr)) { emailed++ } else { failed++ }
+      if (await sendReminderEmail(booking, dateStr, timeStr, linkId)) { emailed++ } else { failed++ }
       continue
     }
 
     // Use first Mindbody appointment ID for confirm/cancel button URLs.
     // UUID fallback is intentionally removed — parseInt(UUID) → NaN → broken link.
-    const mindbodyIds = booking.mindbody_appointment_ids as number[] | null
-    const firstMindbodyId = mindbodyIds?.[0]
+    const firstMindbodyId = linkId
 
     if (!firstMindbodyId) {
       console.warn(`Booking ${booking.id} has no Mindbody appointment IDs — skipping reminder`)
@@ -207,7 +212,7 @@ export async function GET(request: NextRequest) {
       sent++
     } else {
       console.error('Reminder failed for booking', booking.id, JSON.stringify(result))
-      if (await sendReminderEmail(booking, dateStr, timeStr)) { emailed++ } else { failed++ }
+      if (await sendReminderEmail(booking, dateStr, timeStr, linkId)) { emailed++ } else { failed++ }
     }
   }
 
