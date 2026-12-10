@@ -1,4 +1,5 @@
 import { beforeEach, describe, expect, it } from 'vitest'
+import { FEATURES } from '../nav'
 import { selectBackLocked, useBookingPanel } from './store'
 import type { PanelStaff, PanelTreatment } from './types'
 
@@ -30,14 +31,14 @@ beforeEach(() => {
 describe('open from the homepage', () => {
   const choice = { location: cde, treatments: [relax60], addons: [], staff: null }
 
-  it('a card opens step 1 with entry home', () => {
+  it('a card opens the treatment step with entry home', () => {
     s().open({ treatment: relax60, entry: 'home' })
-    expect(s()).toMatchObject({ step: 1, entry: 'home', askedTime: null })
+    expect(s()).toMatchObject({ step: 'treatment', entry: 'home', askedTime: null })
   })
 
-  it('a time chip opens step 4 and remembers the asked time', () => {
+  it('a time chip opens the time step and remembers the asked time', () => {
     s().open({ resume: { choice, date: '2026-12-11', time: '10:00' }, entry: 'home' })
-    expect(s()).toMatchObject({ step: 4, entry: 'home', date: '2026-12-11', time: '10:00' })
+    expect(s()).toMatchObject({ step: 'time', entry: 'home', date: '2026-12-11', time: '10:00' })
     expect(s().askedTime).toEqual({ date: '2026-12-11', time: '10:00' })
   })
 
@@ -71,7 +72,7 @@ describe('open from the homepage', () => {
 describe('open', () => {
   it('book mode starts at step 1 with the treatment and catalog', () => {
     s().open({ treatment: relax60, allTreatments: [relax60, relax90], entry: 'reservar' })
-    expect(s()).toMatchObject({ isOpen: true, mode: 'book', step: 1, entry: 'reservar' })
+    expect(s()).toMatchObject({ isOpen: true, mode: 'book', step: 'treatment', entry: 'reservar' })
     expect(s().treatments).toEqual([relax60])
     expect(s().catalog).toEqual([relax60, relax90])
   })
@@ -96,7 +97,7 @@ describe('open', () => {
       promotion: { id: 'p1', name: 'Promo', serviceIds: [1, 3], treatments: [relax60, facial] },
     })
     expect(s().mode).toBe('promotion')
-    expect(s().step).toBe(1)
+    expect(s().step).toBe('treatment')
     expect(s().treatments).toEqual([relax60, facial])
     expect(s().promotion).toEqual({ id: 'p1', name: 'Promo', serviceIds: [1, 3] })
   })
@@ -121,10 +122,10 @@ describe('open', () => {
         choice: { location: cde, treatments: [relax60], addons: [], staff: ana },
       },
     })
-    expect(s()).toMatchObject({ mode: 'reschedule', step: 3, replaceAppointmentId: 99, staffMode: 'mine' })
+    expect(s()).toMatchObject({ mode: 'reschedule', step: 'staff', replaceAppointmentId: 99, staffMode: 'mine' })
     expect(s().staff).toEqual(ana)
     s().back()
-    expect(s().step).toBe(3)
+    expect(s().step).toBe('staff')
   })
 
   it('resume opens at step 4 with the choice, date and time', () => {
@@ -137,7 +138,7 @@ describe('open', () => {
       },
     })
     expect(s()).toMatchObject({
-      step: 4,
+      step: 'time',
       mode: 'book',
       entry: 'bag',
       staffMode: 'mine',
@@ -159,7 +160,7 @@ describe('open', () => {
         },
       },
     })
-    expect(s()).toMatchObject({ mode: 'promotion', staffMode: 'best', step: 4, date: null, time: null })
+    expect(s()).toMatchObject({ mode: 'promotion', staffMode: 'best', step: 'time', date: null, time: null })
     expect(s().promotion).toEqual({ id: 'p', name: 'P', serviceIds: [1] })
   })
 
@@ -172,13 +173,28 @@ describe('open', () => {
 })
 
 describe('steps', () => {
-  it('next stops at 4 and back stops at 1', () => {
+  it('next stops at the last step and back at the first', () => {
     for (let i = 0; i < 6; i++) s().next()
-    expect(s().step).toBe(4)
+    expect(s().step).toBe('time')
     for (let i = 0; i < 6; i++) s().back()
-    expect(s().step).toBe(1)
-    s().goTo(3)
-    expect(s().step).toBe(3)
+    expect(s().step).toBe('treatment')
+    s().goTo('staff')
+    expect(s().step).toBe('staff')
+  })
+
+  it('with the add-on switch on, a single booking goes through the add-on step', () => {
+    const f = FEATURES as { addonsStep: boolean }
+    f.addonsStep = true
+    try {
+      s().next()
+      expect(s().step).toBe('addons')
+      s().next()
+      expect(s().step).toBe('spa')
+      s().back()
+      expect(s().step).toBe('addons')
+    } finally {
+      f.addonsStep = false
+    }
   })
 })
 
@@ -364,7 +380,7 @@ describe('"Cambiar mi cita": one send, and none after the change', () => {
       reschedule: { appointmentId: 99, choice: { location: cde, treatments: [relax60], addons: [addonA], staff: ana } },
       entry: 'reschedule',
     })
-    s().goTo(4)
+    s().goTo('time')
     s().setDate('2026-12-20')
     s().setTime('10:00')
   }
@@ -380,8 +396,8 @@ describe('"Cambiar mi cita": one send, and none after the change', () => {
     atStep4()
     expect(s().beginReschedule()).toBe(99)
     s().back() // locked while sending
-    expect(s().step).toBe(4)
-    s().goTo(3)
+    expect(s().step).toBe('time')
+    s().goTo('staff')
     s().next()
     expect(s().beginReschedule()).toBeNull()
   })
@@ -410,9 +426,9 @@ describe('"Cambiar mi cita": one send, and none after the change', () => {
     expect(s().beginReschedule()).toBeNull()
     expect(selectBackLocked(s())).toBe(true)
     s().back()
-    expect(s().step).toBe(4)
+    expect(s().step).toBe('time')
     // Even a step 4 shown afresh, with the old appointment answered "replaced: false".
-    s().goTo(3)
+    s().goTo('staff')
     s().next()
     expect(s().beginReschedule()).toBeNull()
   })
@@ -425,7 +441,7 @@ describe('"Cambiar mi cita": one send, and none after the change', () => {
     s().endReschedule(99, false)
     expect(selectBackLocked(s())).toBe(false)
     s().back()
-    expect(s().step).toBe(3)
+    expect(s().step).toBe('staff')
   })
 
   it('an answer for another send changes nothing', () => {
@@ -592,11 +608,11 @@ describe('couples state', () => {
 
   it('next and back skip step 3 in couples mode', () => {
     s().open({ couples: {} })
-    s().goTo(2)
+    s().goTo('spa')
     s().next()
-    expect(s().step).toBe(4)
+    expect(s().step).toBe('time')
     s().back()
-    expect(s().step).toBe(2)
+    expect(s().step).toBe('spa')
   })
 
   it('choice() in couples mode needs the companion, then holds mine, no add-ons, no staff and the companion', () => {
@@ -617,7 +633,7 @@ describe('couples state', () => {
 
   it('open({ couples }) opens couples mode at step 1 and unlocks it', () => {
     s().open({ couples: {} })
-    expect(s()).toMatchObject({ mode: 'couples', step: 1, couplesUnlocked: true, treatments: [], companion: null })
+    expect(s()).toMatchObject({ mode: 'couples', step: 'treatment', couplesUnlocked: true, treatments: [], companion: null })
   })
 
   it('open({ couples }) with a 60 or 90 minute treatment picks it for both', () => {
@@ -653,12 +669,12 @@ describe('couples state', () => {
     it('the companion stale: step 1, the companion and the time cleared, the booker kept', () => {
       resume()
       s().dropStaleCouples({ mine: false, companion: true })
-      expect(s()).toMatchObject({ mode: 'couples', step: 1, treatments: [relax60], companion: null, companionSame: false, date: null, time: null })
+      expect(s()).toMatchObject({ mode: 'couples', step: 'treatment', treatments: [relax60], companion: null, companionSame: false, date: null, time: null })
     })
     it('the booker stale: step 1, the booker cleared, the companion kept', () => {
       resume()
       s().dropStaleCouples({ mine: true, companion: false })
-      expect(s()).toMatchObject({ mode: 'couples', step: 1, treatments: [], companion: facial, date: null, time: null })
+      expect(s()).toMatchObject({ mode: 'couples', step: 'treatment', treatments: [], companion: facial, date: null, time: null })
     })
     it('the same treatment on both sides, stale: both cleared', () => {
       s().open({
@@ -667,7 +683,7 @@ describe('couples state', () => {
       })
       expect(s().companionSame).toBe(true)
       s().dropStaleCouples({ mine: true, companion: true })
-      expect(s()).toMatchObject({ step: 1, treatments: [], companion: null, companionSame: false })
+      expect(s()).toMatchObject({ step: 'treatment', treatments: [], companion: null, companionSame: false })
     })
   })
 
@@ -697,7 +713,7 @@ describe('couples state', () => {
     })
     expect(s()).toMatchObject({
       mode: 'couples',
-      step: 4,
+      step: 'time',
       treatments: [relax60],
       companion: facial,
       couplesMinutes: 60,

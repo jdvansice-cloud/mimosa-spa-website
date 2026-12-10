@@ -1,10 +1,12 @@
 import { create } from 'zustand'
 import { isCouplesLength, type CouplesLength } from '../booking/couples'
 import { lengthStem } from './lengths'
+import { FEATURES } from '../nav'
+import { stepAfter, stepBefore, type PanelStep } from './steps'
 import type { PanelChoice, PanelStaff, PanelTreatment } from './types'
 
 export type PanelMode = 'book' | 'promotion' | 'reschedule' | 'couples'
-export type PanelStep = 1 | 2 | 3 | 4
+export type { PanelStep }
 /** Where the panel was opened from; 'button' = a site-wide Reservar button (header, hero, sticky bar, homepage section). */
 export type PanelEntry = 'menu' | 'promotion' | 'reservar' | 'reschedule' | 'bag' | 'home' | 'button'
 
@@ -16,7 +18,7 @@ export interface OpenOptions {
   reschedule?: { appointmentId: number; choice: Omit<PanelChoice, 'date' | 'time'> }
   /** The /reservar?couples=1 entry: two people, side by side. A treatment of 60 or 90 minutes is picked for both. */
   couples?: { treatment?: PanelTreatment }
-  /** Re-open a choice at step 4 (bag "Cambiar", "Elige otra hora", add to an appointment). */
+  /** Re-open a choice at the day and time step (bag "Cambiar", "Elige otra hora", add to an appointment). */
   resume?: { choice: Omit<PanelChoice, 'date' | 'time'>; date?: string; time?: string }
   /** Where the panel was opened from, for analytics. */
   entry?: PanelEntry
@@ -67,7 +69,7 @@ interface PanelState {
   /** The "Para mí / Para dos" switch; does nothing in promotion or reschedule mode. */
   setParty(party: 'one' | 'two', eligible: readonly PanelTreatment[]): void
   setCouplesMinutes(m: CouplesLength): void
-  /** Couples mode: a pick is no longer offered for two. Back to step 1 with that pick (and the time) cleared. */
+  /** Couples mode: a pick is no longer offered for two. Back to the treatment step with that pick (and the time) cleared. */
   dropStaleCouples(stale: { mine: boolean; companion: boolean }): void
   pickMine(t: PanelTreatment): void
   pickCompanion(t: PanelTreatment | 'same'): void
@@ -75,7 +77,7 @@ interface PanelState {
   addTreatment(t: PanelTreatment): void
   /**
    * Take a treatment out of the appointment; never the last one. In promotion
-   * mode only an extra one (added from step 1's list or with "Añadir a esa
+   * mode only an extra one (added from the treatment step's list or with "Añadir a esa
    * cita"), never the promotion's own.
    */
   removeTreatment(id: number): void
@@ -98,7 +100,7 @@ interface PanelState {
 
 const fresh = {
   mode: 'book' as PanelMode,
-  step: 1 as PanelStep,
+  step: 'treatment' as PanelStep,
   entry: 'menu' as PanelEntry,
   catalog: [] as PanelTreatment[],
   location: null as PanelChoice['location'] | null,
@@ -142,7 +144,7 @@ export const useBookingPanel = create<PanelState>()((set, get) => ({
       set({
         ...base,
         mode: companion ? 'couples' : c.promotion ? 'promotion' : 'book',
-        step: 4,
+        step: 'time' as PanelStep,
         ...(companion
           ? {
               couplesUnlocked: true,
@@ -180,7 +182,7 @@ export const useBookingPanel = create<PanelState>()((set, get) => ({
       set({
         ...base,
         mode: 'reschedule',
-        step: 3,
+        step: 'staff' as PanelStep,
         location: c.location,
         treatments: c.treatments,
         addons: c.addons,
@@ -202,14 +204,12 @@ export const useBookingPanel = create<PanelState>()((set, get) => ({
   close: () => set({ isOpen: false, askedTime: null }),
 
   goTo: (step) => set({ step }),
-  // Couples mode has no step 3 (no therapist choice): 2 <-> 4.
-  next: () =>
-    set((s) => ({ step: (s.mode === 'couples' && s.step === 2 ? 4 : Math.min(4, s.step + 1)) as PanelStep })),
+  // The order lives in steps.ts (couples have no therapist step; the add-on step follows the switch).
+  next: () => set((s) => ({ step: stepAfter(s.mode, s.step, FEATURES.addonsStep) })),
   back: () =>
     set((s) => {
       if (rescheduleLocked(s)) return {}
-      if (s.mode === 'couples' && s.step === 4) return { step: 2 as PanelStep }
-      return { step: Math.max(s.mode === 'reschedule' ? 3 : 1, s.step - 1) as PanelStep }
+      return { step: stepBefore(s.mode, s.step, FEATURES.addonsStep) }
     }),
 
   setParty: (party, eligible) =>
@@ -245,7 +245,7 @@ export const useBookingPanel = create<PanelState>()((set, get) => ({
     set((s) => {
       if (s.mode !== 'couples') return {}
       return {
-        step: 1 as PanelStep,
+        step: 'treatment' as PanelStep,
         treatments: stale.mine ? [] : s.treatments,
         companion: stale.companion ? null : s.companion,
         companionSame: stale.mine || stale.companion ? false : s.companionSame,
@@ -367,7 +367,7 @@ export const useBookingPanel = create<PanelState>()((set, get) => ({
       if (s.rescheduleSending !== appointmentId) return {}
       if (!changed) return { rescheduleSending: null }
       // The old appointment is replaced: nothing is left to send again, even
-      // from a step 4 shown afresh. A panel opened since for something else is
+      // from a day and time step shown afresh. A panel opened since for something else is
       // left as it is.
       const same = s.mode === 'reschedule' && s.replaceAppointmentId === appointmentId
       return { rescheduleSending: null, ...(same ? { replaceAppointmentId: null, rescheduled: true } : {}) }

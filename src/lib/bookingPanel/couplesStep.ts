@@ -1,14 +1,8 @@
 import { COUPLES_LENGTHS, couplePairs, isCouplesLength, type CouplesLength } from '../booking/couples'
 import type { Resource } from './resourceCache'
 import type { ServiceRow } from './services'
-import type { PanelMode, PanelStep } from './store'
+import type { PanelMode } from './store'
 import type { AvailabilityDay, PanelStaff, PanelTreatment } from './types'
-
-/** The step the header shows: couples mode has three (1, 2, then 4 shown as 3); every other mode shows the step of four. */
-export function panelStepNumber(mode: PanelMode, step: PanelStep): { n: number; of: number } {
-  if (mode === 'couples') return { n: step === 4 ? 3 : step, of: 3 }
-  return { n: step, of: 4 }
-}
 
 /** Main treatments (not add-ons) of exactly 60 or 90 minutes whose id is ticked. */
 export function couplesEligible(main: readonly ServiceRow[], tickedIds: readonly number[]): ServiceRow[] {
