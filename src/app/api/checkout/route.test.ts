@@ -548,3 +548,53 @@ describe('POST /api/checkout and the sender name ("De parte de")', () => {
     for (const row of state.tables.order_items) expect(row).not.toHaveProperty('gc_from_name')
   })
 })
+
+// A couples appointment is always paid at the spa (spec 2026-12-09 couples
+// §8.5): checkout never offers it online, and this route refuses one sent by hand.
+describe('POST /api/checkout and an appointment for two', () => {
+  const pay = (order: Record<string, unknown>) =>
+    POST(new NextRequest('https://mimosa.example/api/checkout', {
+      method: 'POST',
+      headers: { 'x-forwarded-for': `203.0.113.${++caller}` },
+      body: JSON.stringify({ locationId: 1, buyerName: 'Ana Pérez', buyerEmail: 'ana@example.com', website: '', ...order }),
+    }))
+
+  it('refuses it with 400 reason couples: no order written, nothing charged', async () => {
+    withStoredDiscount({ online_discount_active: false })
+
+    const res = await pay({
+      session: { services: [{ sessionTypeId: 11, isAddon: false }], staffRequested: false, startDateTime: '2026-12-10T10:00:00', couples: true },
+    })
+
+    expect(res.status).toBe(400)
+    expect(await res.json()).toEqual({ error: 'La cita en pareja se paga en el spa.', reason: 'couples' })
+    expect(state.tables.orders).toEqual([])
+    expect(state.tables.order_items).toEqual([])
+    expect(state.cardAsks).toEqual([])
+    expect(state.paidWithoutCard).toEqual([])
+  })
+
+  it('still sells gift cards alone right after a booking at the spa (session null)', async () => {
+    withTreatmentShop()
+
+    const res = await pay({
+      session: null,
+      giftCards: [{ selection: { treatments: [{ id: 101, qty: 2 }, { id: 201, qty: 1 }] }, expectedTotalCents: 23005,
+        recipientName: 'Luis', recipientEmail: 'luis@example.com', deliveryMethod: 'email' }],
+    })
+
+    expect(res.status).toBe(200)
+    expect(state.cardAsks).toEqual([23005])
+  })
+
+  it('still sells one person\'s appointment paid online (couples false or absent)', async () => {
+    withStoredDiscount({ online_discount_active: false })
+
+    const res = await pay({
+      session: { services: [{ sessionTypeId: 11 }], startDateTime: '2026-12-10T10:00:00', couples: false },
+    })
+
+    expect(res.status).toBe(200)
+    expect(state.cardAsks).toEqual([10000])
+  })
+})
