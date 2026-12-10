@@ -40,21 +40,24 @@ export interface SlotDay {
 // Build blocked periods AND free blocks from schedule items in one pass
 export function freeItemsFromSchedule(
   scheduleItems: ScheduleStaff[],
-  o: { locationId: number; firstServiceId: number; trackResources: boolean }
+  o: { locationId: number; firstServiceId: number; trackResources: boolean },
+  // Optional accumulators filled as the loop goes: if a later staff record throws,
+  // the caller still holds what the earlier staff produced (as the route always did).
+  acc?: { items: FreeItem[]; staffBlockedPeriods: Map<number, TimeBlock[]>; resourceBusyPeriods: Map<number, TimeBlock[]> }
 ): {
   items: FreeItem[]
   staffBlockedPeriods: Map<number, TimeBlock[]>
   resourceBusyPeriods: Map<number, TimeBlock[]>
   staffDebug: StaffDebug[]
 } {
-  const items: FreeItem[] = []
-  const staffBlockedPeriods = new Map<number, TimeBlock[]>()
+  const items: FreeItem[] = acc?.items ?? []
+  const staffBlockedPeriods = acc?.staffBlockedPeriods ?? new Map<number, TimeBlock[]>()
 
   // Resource-aware (Phase 1A): per-resource busy periods extracted from
   // Appointments[].Resources[] returned by scheduleitems. Legacy appointments
   // booked without ResourceIds have empty Resources arrays and won't
   // contribute here — a known transition-period gap, see PRD §6.1.
-  const resourceBusyPeriods = new Map<number, TimeBlock[]>()
+  const resourceBusyPeriods = acc?.resourceBusyPeriods ?? new Map<number, TimeBlock[]>()
 
   // Debug: per-staff info for the route's response
   const staffDebug: StaffDebug[] = []

@@ -20,7 +20,6 @@ import { GET } from './route'
 const req = (q: string) => new NextRequest(`http://x/api/mindbody/availability?${q}`)
 const QUERY = 'locationId=1&serviceIds=5&startDate=2026-12-10&endDate=2026-12-11&duration=60'
 
-
 const slot = (time: string, displayTime: string, ids: number[]) => ({
   time,
   displayTime,
@@ -114,6 +113,38 @@ describe('GET /api/mindbody/availability', () => {
         ],
       },
     ])
+    expect(body.debug).toEqual({
+      requestedSessionTypeIds: [5],
+      locationId: 1,
+      rawItemsCount: 6,
+      staffAvailability: [
+        {
+          name: 'Ana Uno',
+          id: 11,
+          workingHours: ['2026-12-10T09:00:00 - 2026-12-10T17:00:00', '2026-12-11T09:00:00 - 2026-12-11T13:00:00'],
+          appointments: ['[APPT] 2026-12-10T10:00:00 - 2026-12-10T11:00:00'],
+          freeBlocks: [
+            '2026-12-10T09:00:00.000Z - 2026-12-10T10:00:00.000Z (60 min)',
+            '2026-12-10T11:00:00.000Z - 2026-12-10T17:00:00.000Z (360 min)',
+            '2026-12-11T09:00:00.000Z - 2026-12-11T13:00:00.000Z (240 min)',
+          ],
+        },
+        {
+          name: 'Bea Dos',
+          id: 12,
+          workingHours: ['2026-12-10T09:00:00 - 2026-12-10T17:00:00', '2026-12-11T09:00:00 - 2026-12-11T13:00:00'],
+          appointments: ['[BLOCKED] 2026-12-10T12:00:00 - 2026-12-10T14:00:00'],
+          freeBlocks: [
+            '2026-12-10T09:00:00.000Z - 2026-12-10T12:00:00.000Z (180 min)',
+            '2026-12-10T14:00:00.000Z - 2026-12-10T17:00:00.000Z (180 min)',
+            '2026-12-11T09:00:00.000Z - 2026-12-11T13:00:00.000Z (240 min)',
+          ],
+        },
+      ],
+      roomsAwareAvailability: false,
+      v1EligibleResourceCount: 0,
+      resourcesWithObservedAppointments: 0,
+    })
   })
 
   it('falls back to bookable items when the schedule has nobody', async () => {
@@ -139,6 +170,20 @@ describe('GET /api/mindbody/availability', () => {
       },
     ])
     expect(mb.getBookableItems).toHaveBeenCalledTimes(1)
+  })
+
+  it('keeps the staff processed before a malformed record', async () => {
+    const [ana, bea] = scheduleFixture()
+    // nothing blocked, so the Invalid Date reaches toISOString and throws mid-loop
+    bea.Unavailabilities = []
+    bea.Availabilities = [{ Id: 201, StartDateTime: 'not a date', EndDateTime: '2026-12-10T17:00:00' }]
+    mb.getScheduleItems.mockResolvedValue([ana, bea])
+    const body = await (await GET(req(QUERY))).json()
+    expect(body.availableDates.map((d: { date: string }) => d.date)).toEqual(['2026-12-10', '2026-12-11'])
+    expect(body.availableDates[0].slots[0]).toMatchObject({ time: '09:00', availableStaffIds: [11] })
+    expect(body.debug.rawItemsCount).toBe(3)
+    expect(body.debug.staffAvailability).toEqual([])
+    expect(mb.getBookableItems).not.toHaveBeenCalled()
   })
 
   it('400s without serviceIds', async () => {

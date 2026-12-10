@@ -116,10 +116,10 @@ export async function GET(request: NextRequest) {
     // Primary approach: Build availability from schedule items
     // This gives us full availability windows (staff working hours minus appointments/blocks)
     // which is more comprehensive than getBookableItems (which returns limited pre-computed slots)
-    let staffBlockedPeriods = new Map<number, TimeBlock[]>()
+    const staffBlockedPeriods = new Map<number, TimeBlock[]>()
 
     // Resource-aware (Phase 1A): per-resource busy periods, see slots.ts
-    let resourceBusyPeriods = new Map<number, TimeBlock[]>()
+    const resourceBusyPeriods = new Map<number, TimeBlock[]>()
 
     if (validStaffIds.length > 0) {
       try {
@@ -130,14 +130,16 @@ export async function GET(request: NextRequest) {
           endDate,
         })
 
-        const fromSchedule = freeItemsFromSchedule(scheduleItems, {
-          locationId: parsedLocationId,
-          firstServiceId: serviceIdArray[0] || 0,
-          trackResources: ROOMS_AWARE_AVAILABILITY,
-        })
-        availableItems.push(...fromSchedule.items)
-        staffBlockedPeriods = fromSchedule.staffBlockedPeriods
-        resourceBusyPeriods = fromSchedule.resourceBusyPeriods
+        // The accumulators keep what earlier staff produced if a later record throws
+        const fromSchedule = freeItemsFromSchedule(
+          scheduleItems,
+          {
+            locationId: parsedLocationId,
+            firstServiceId: serviceIdArray[0] || 0,
+            trackResources: ROOMS_AWARE_AVAILABILITY,
+          },
+          { items: availableItems, staffBlockedPeriods, resourceBusyPeriods }
+        )
         staffDebugInfo = staffDebugInfo.concat(fromSchedule.staffDebug)
       } catch (err) {
         console.error('Error fetching schedule items:', err)
