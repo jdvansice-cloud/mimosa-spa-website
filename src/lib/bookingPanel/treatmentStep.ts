@@ -47,7 +47,7 @@ export function panelTotals(
 }
 
 /**
- * "+ Añadir otro tratamiento": one row per treatment (its shortest length; the card
+ * Step 1's list of other treatments: one row per treatment (its shortest length; the card
  * then offers the others), without the treatments already chosen in any length.
  */
 export function addableTreatments(main: ServiceRow[], chosen: PanelTreatment[]): ServiceRow[] {

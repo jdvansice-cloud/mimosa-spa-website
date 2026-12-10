@@ -21,9 +21,9 @@ import { usdWhole } from '@/lib/money'
 import { PanelBody, PanelFooter, PanelHeading } from './PanelFrame'
 import { retryServices, usePromotions, useServices } from './usePanelData'
 
-// Step 1, "Tu tratamiento": the treatment's lengths, the spa's add-ons and
-// "+ Añadir otro tratamiento", before the time, since they change how long the
-// appointment is. Before a spa is chosen the lists are the remembered spa's
+// Step 1, "Tu tratamiento": the treatment's lengths, the list of the other
+// treatments (always shown, by category) and the spa's add-ons, before the time,
+// since they change how long the appointment is. Before a spa is chosen the lists are the remembered spa's
 // (else Costa del Este's); both spas serve the same treatments, ids and prices.
 // Before anything is chosen, the list opens with the active promotions (owner,
 // Dec 9 2026): picking one turns the panel to that promotion.
@@ -55,7 +55,6 @@ export function StepTreatment({ locale }: { locale: string }) {
   const main = mainRes?.status === 'ok' ? mainRes.value : []
   const isPromotion = mode === 'promotion'
 
-  const [adding, setAdding] = useState(treatments.length === 0)
   // The categories opened in the list: the promotions start open, the others closed.
   const [openCategories, setOpenCategories] = useState<string[]>([PROMOTIONS_GROUP])
   const toggleCategory = (category: string) =>
@@ -79,9 +78,9 @@ export function StepTreatment({ locale }: { locale: string }) {
   // In promotion mode only its own treatments sit under it; extras are ordinary cards.
   const { included, extras } = isPromotion ? promotionTreatments(treatments, promotion) : { included: [], extras: treatments }
 
-  /** A treatment's card: its lengths (not for an extra beside a promotion), price, and "Quitar". */
-  const treatmentCard = (t: (typeof treatments)[number], withLengths: boolean) => {
-    const lengths = withLengths ? lengthChoices(t, lengthsFrom) : []
+  /** A treatment's card: its lengths, price, and "Quitar". */
+  const treatmentCard = (t: (typeof treatments)[number]) => {
+    const lengths = lengthChoices(t, lengthsFrom)
     const description = descriptionOf(t.id)
     const name = displayName(t.name)
     return (
@@ -170,10 +169,7 @@ export function StepTreatment({ locale }: { locale: string }) {
   const promotionsOpen = openCategories.includes(PROMOTIONS_GROUP)
   const promotionsId = `${listId}-promotions`
 
-  const add = (r: ServiceRow) => {
-    addTreatment(toPanelTreatment(r))
-    setAdding(false)
-  }
+  const add = (r: ServiceRow) => addTreatment(toPanelTreatment(r))
 
   return (
     <>
@@ -218,136 +214,127 @@ export function StepTreatment({ locale }: { locale: string }) {
             </ul>
           </div>
         ) : null}
-        {/* Beside a promotion, extras keep one length (the store changes no length in promotion mode). */}
-        {isPromotion ? included.length > 0 && extras.map((t) => treatmentCard(t, false)) : extras.map((t) => treatmentCard(t, true))}
+        {/* Beside a promotion, extra treatments are cards of their own (the promotion's are listed in it). */}
+        {(!isPromotion || included.length > 0) && extras.map((t) => treatmentCard(t))}
 
-        {!isPromotion && (
-          <div className="mt-1">
+        {/* The list stays under what is chosen, to add more (owner, Dec 9 2026). */}
+        {mode !== 'reschedule' && (
+          <div id={listId} className="mt-1">
             {treatments.length > 0 && (
-              <button
-                type="button"
-                onClick={() => setAdding((v) => !v)}
-                aria-expanded={adding}
-                aria-controls={listId}
-                className="min-h-[44px] text-sm font-bold text-gold-700 hover:underline"
-              >
-                + {en ? 'Add another treatment' : 'Añadir otro tratamiento'}
-              </button>
+              <p className="mb-2 mt-4 text-[11px] uppercase tracking-[0.08em] text-warm-gray">
+                {en ? 'Add another treatment · optional' : 'Añade otro tratamiento · opcional'}
+              </p>
             )}
-            {adding && (
-              <div id={listId} className="mt-1">
-                {promos.length > 0 && (
-                  <div className="mb-1.5">
-                    {groupHeader(PROMOTIONS_GROUP, en ? 'Promotions' : 'Promociones', promos.length, promotionsOpen, promotionsId)}
-                    {promotionsOpen && (
-                      <div id={promotionsId} className="mt-1.5 pl-2">
-                        {promos.map((p) => {
-                          const name = promotionName(p, en)
-                          const whatsapp = (
-                            <WhatsAppBookingLink
-                              message={tPromo('whatsappMessage', { title: name })}
-                              cta="booking_panel_promotion"
-                              variant="link"
-                              className="text-xs"
-                            />
-                          )
-                          // Reception books it (the same treatment twice or more).
-                          if (!p.bookableOnline) {
-                            return (
-                              <div key={p.id} className="mb-1.5 rounded-xl border border-beige-300 bg-white px-3 py-2 text-sm text-dark">
-                                <div className="flex items-center justify-between gap-3">
-                                  <span>{name}</span>
-                                  <span className="shrink-0 text-xs text-warm-gray">{promoMeta(p)}</span>
-                                </div>
-                                <div className="mt-1">{whatsapp}</div>
-                              </div>
-                            )
-                          }
-                          const loading = loadingPromo === p.id
-                          return (
-                            <div key={p.id}>
-                              <button
-                                type="button"
-                                onClick={() => void pickPromotion(p)}
-                                disabled={loadingPromo !== null}
-                                aria-busy={loading || undefined}
-                                className={`${rowClass} disabled:opacity-60`}
-                              >
-                                <span>{name}</span>
-                                {loading ? (
-                                  <Loader2 aria-hidden className="h-4 w-4 shrink-0 animate-spin text-gold-600" />
-                                ) : (
-                                  <span className="shrink-0 text-xs text-warm-gray">{promoMeta(p)}</span>
-                                )}
-                              </button>
-                              {failedPromo === p.id && (
-                                <div className="-mt-0.5 mb-2 px-1">
-                                  <p role="alert" className="text-xs text-red-700">
-                                    {en
-                                      ? 'We couldn’t open this promotion online.'
-                                      : 'No pudimos abrir esta promoción en línea.'}
-                                  </p>
-                                  {whatsapp}
-                                </div>
-                              )}
+            {promos.length > 0 && (
+              <div className="mb-1.5">
+                {groupHeader(PROMOTIONS_GROUP, en ? 'Promotions' : 'Promociones', promos.length, promotionsOpen, promotionsId)}
+                {promotionsOpen && (
+                  <div id={promotionsId} className="mt-1.5 pl-2">
+                    {promos.map((p) => {
+                      const name = promotionName(p, en)
+                      const whatsapp = (
+                        <WhatsAppBookingLink
+                          message={tPromo('whatsappMessage', { title: name })}
+                          cta="booking_panel_promotion"
+                          variant="link"
+                          className="text-xs"
+                        />
+                      )
+                      // Reception books it (the same treatment twice or more).
+                      if (!p.bookableOnline) {
+                        return (
+                          <div key={p.id} className="mb-1.5 rounded-xl border border-beige-300 bg-white px-3 py-2 text-sm text-dark">
+                            <div className="flex items-center justify-between gap-3">
+                              <span>{name}</span>
+                              <span className="shrink-0 text-xs text-warm-gray">{promoMeta(p)}</span>
                             </div>
-                          )
-                        })}
-                      </div>
-                    )}
-                  </div>
-                )}
-                {mainRes === undefined && (
-                  <p className="flex items-center gap-2 py-3 text-sm text-warm-gray" role="status">
-                    <Loader2 className="h-4 w-4 animate-spin text-gold" />
-                    {en ? 'Loading treatments…' : 'Cargando tratamientos…'}
-                  </p>
-                )}
-                {mainRes?.status === 'error' && (
-                  <div className="py-2">
-                    <p id={errorId} role="alert" className="text-sm text-red-700">
-                      {en ? 'We couldn’t load the treatments.' : 'No pudimos cargar los tratamientos.'}
-                    </p>
-                    <button
-                      type="button"
-                      onClick={() => retryServices(spaId, 'main')}
-                      aria-describedby={errorId}
-                      className="min-h-[44px] text-sm font-bold text-gold-700 hover:underline"
-                    >
-                      {en ? 'Try again' : 'Reintentar'}
-                    </button>
-                  </div>
-                )}
-                {/* Each category starts closed and opens on a tap (owner, Dec 9 2026); rows
-                    without a category have no heading to tap, so they show as they are. */}
-                {byCategory(addable).map((g, i) => {
-                  const open = !g.category || openCategories.includes(g.category)
-                  const rowsId = `${listId}-cat-${i}`
-                  return (
-                    <div key={g.category || '-'} className="mb-1.5">
-                      {g.category && groupHeader(g.category, g.category, g.rows.length, open, rowsId)}
-                      {open && (
-                        <div id={rowsId} className={g.category ? 'mt-1.5 pl-2' : ''}>
-                          {g.rows.map((r) => (
-                            <button
-                              key={r.id}
-                              type="button"
-                              onClick={() => add(r)}
-                              className={rowClass}
-                            >
-                              <span>{displayName(r.name)}</span>
-                              <span className="shrink-0 text-xs text-warm-gray">
-                                {r.durationMinutes} min · {usdWhole(r.priceCents)}
-                              </span>
-                            </button>
-                          ))}
+                            <div className="mt-1">{whatsapp}</div>
+                          </div>
+                        )
+                      }
+                      const loading = loadingPromo === p.id
+                      return (
+                        <div key={p.id}>
+                          <button
+                            type="button"
+                            onClick={() => void pickPromotion(p)}
+                            disabled={loadingPromo !== null}
+                            aria-busy={loading || undefined}
+                            className={`${rowClass} disabled:opacity-60`}
+                          >
+                            <span>{name}</span>
+                            {loading ? (
+                              <Loader2 aria-hidden className="h-4 w-4 shrink-0 animate-spin text-gold-600" />
+                            ) : (
+                              <span className="shrink-0 text-xs text-warm-gray">{promoMeta(p)}</span>
+                            )}
+                          </button>
+                          {failedPromo === p.id && (
+                            <div className="-mt-0.5 mb-2 px-1">
+                              <p role="alert" className="text-xs text-red-700">
+                                {en
+                                  ? 'We couldn’t open this promotion online.'
+                                  : 'No pudimos abrir esta promoción en línea.'}
+                              </p>
+                              {whatsapp}
+                            </div>
+                          )}
                         </div>
-                      )}
-                    </div>
-                  )
-                })}
+                      )
+                    })}
+                  </div>
+                )}
               </div>
             )}
+            {mainRes === undefined && (
+              <p className="flex items-center gap-2 py-3 text-sm text-warm-gray" role="status">
+                <Loader2 className="h-4 w-4 animate-spin text-gold" />
+                {en ? 'Loading treatments…' : 'Cargando tratamientos…'}
+              </p>
+            )}
+            {mainRes?.status === 'error' && (
+              <div className="py-2">
+                <p id={errorId} role="alert" className="text-sm text-red-700">
+                  {en ? 'We couldn’t load the treatments.' : 'No pudimos cargar los tratamientos.'}
+                </p>
+                <button
+                  type="button"
+                  onClick={() => retryServices(spaId, 'main')}
+                  aria-describedby={errorId}
+                  className="min-h-[44px] text-sm font-bold text-gold-700 hover:underline"
+                >
+                  {en ? 'Try again' : 'Reintentar'}
+                </button>
+              </div>
+            )}
+            {/* Each category starts closed and opens on a tap (owner, Dec 9 2026); rows
+                without a category have no heading to tap, so they show as they are. */}
+            {byCategory(addable).map((g, i) => {
+              const open = !g.category || openCategories.includes(g.category)
+              const rowsId = `${listId}-cat-${i}`
+              return (
+                <div key={g.category || '-'} className="mb-1.5">
+                  {g.category && groupHeader(g.category, g.category, g.rows.length, open, rowsId)}
+                  {open && (
+                    <div id={rowsId} className={g.category ? 'mt-1.5 pl-2' : ''}>
+                      {g.rows.map((r) => (
+                        <button
+                          key={r.id}
+                          type="button"
+                          onClick={() => add(r)}
+                          className={rowClass}
+                        >
+                          <span>{displayName(r.name)}</span>
+                          <span className="shrink-0 text-xs text-warm-gray">
+                            {r.durationMinutes} min · {usdWhole(r.priceCents)}
+                          </span>
+                        </button>
+                      ))}
+                    </div>
+                  )}
+                </div>
+              )
+            })}
           </div>
         )}
 
