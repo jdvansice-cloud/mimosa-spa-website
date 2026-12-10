@@ -25,6 +25,8 @@ export interface PanelChoice {
   time: string
   /** priceCents: the promotion's flat price for its treatments, tax-exclusive; absent when not known. */
   promotion?: { id: string; name: string; serviceIds: number[]; priceCents?: number }
+  /** A couples appointment: the companion's treatment (the booker's is `treatments[0]`). */
+  couples?: { companion: PanelTreatment }
 }
 
 export interface AvailabilitySlot {

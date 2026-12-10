@@ -51,3 +51,17 @@ describe('mimosa-booked record', () => {
     expect(parseBooked(JSON.stringify({ confirmationNumber: 'MIM-1', session }))).toBeNull()
   })
 })
+
+describe('the companion name in the booked record', () => {
+  const now = new Date('2026-12-09T15:00:00Z')
+  it('is kept when given and a string', () => {
+    const r = bookedRecord('MIM-ABC', session, now, 'María')
+    expect(r.companionName).toBe('María')
+    expect(parseBooked(JSON.stringify(r))?.companionName).toBe('María')
+  })
+  it('is left out when not given', () => expect('companionName' in bookedRecord('MIM-ABC', session, now)).toBe(false))
+  it('is dropped when it is not a string', () => {
+    const r = { ...bookedRecord('MIM-ABC', session, now), companionName: 42 }
+    expect(parseBooked(JSON.stringify(r))?.companionName).toBeUndefined()
+  })
+})

@@ -140,3 +140,25 @@ describe('appointmentClock', () => {
     expect(tick).toHaveBeenCalledTimes(3)
   })
 })
+
+describe('a couples appointment', () => {
+  const companion = { id: 102, name: 'Piedras Calientes - 60 min', durationMinutes: 60, priceCents: 8900, isAddon: false }
+  const withCouples: PanelChoice = { ...choice, addons: [], couples: { companion } }
+  it('keeps the companion treatment apart, with no therapist', () => {
+    const s = toBagSession(withCouples, [7, 8])
+    expect(s.services.map((x) => x.sessionTypeId)).toEqual([49])
+    expect(s.couples).toEqual({
+      companionService: { sessionTypeId: 102, name: 'Piedras Calientes - 60 min', priceCents: 8900, durationMinutes: 60, isAddon: false },
+    })
+    expect(s.staffId).toBeUndefined()
+    expect(s.staffRequested).toBe(false)
+  })
+  it('round trips', () => {
+    const back = fromBagSession(toBagSession(withCouples, [7, 8])).choice
+    expect(back.treatments).toEqual(withCouples.treatments)
+    expect(back.couples?.companion).toEqual(companion)
+    expect(back.staff).toBeNull()
+  })
+  it('a bag saved before couples reads as a single appointment', () =>
+    expect(fromBagSession(toBagSession(choice, [7])).choice.couples).toBeUndefined())
+})

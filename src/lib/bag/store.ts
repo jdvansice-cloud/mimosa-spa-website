@@ -46,6 +46,14 @@ export interface BagSession {
    * before it was kept: those total as the sum of their services.
    */
   promotionPriceCents?: number
+  /**
+   * A couples appointment (two people side by side, paid at the spa): the
+   * companion's treatment, kept apart from `services` (the booker's) so two
+   * equal treatments are never merged. The companion's NAME is never kept here
+   * (it is typed at checkout, never saved in the browser). Absent on single
+   * appointments and on bags saved before couples existed.
+   */
+  couples?: { companionService: BagService }
 }
 
 export interface BagGiftCard {

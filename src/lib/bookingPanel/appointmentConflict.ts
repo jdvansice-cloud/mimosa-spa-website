@@ -1,3 +1,4 @@
+import { sessionServices } from '@/lib/bag/appointmentPrice'
 import type { BagSession } from '@/lib/bag/store'
 import { shortDate, timeLabel } from './dates'
 import type { PanelEntry } from './store'
@@ -65,11 +66,17 @@ export function addToBagAction(bag: BagSession | null, entry: PanelEntry, now: D
   return 'ask'
 }
 
+/** "Añadir a esa cita" makes sense only between two single appointments. */
+export function canAddToAppointment(existing: Pick<BagSession, 'couples'>, incoming: Pick<BagSession, 'couples'>): boolean {
+  return !existing.couples && !incoming.couples
+}
+
 /** The conflict dialog's question about the bag's appointment. */
 export function conflictMessage(session: BagSession, locale: string): string {
   const en = locale === 'en'
-  const main = session.services.filter((s) => !s.isAddon)
-  const treatments = (main.length > 0 ? main : session.services).map((s) => displayName(s.name)).join(' + ')
+  const all = sessionServices(session)
+  const main = all.filter((s) => !s.isAddon)
+  const treatments = (main.length > 0 ? main : all).map((s) => displayName(s.name)).join(' + ')
   const date = session.startDateTime.slice(0, 10)
   const time = timeLabel(session.startDateTime.slice(11, 16), locale)
   if (en) {

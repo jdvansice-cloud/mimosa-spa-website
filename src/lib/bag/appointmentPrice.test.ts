@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest'
-import { appointmentPrice, appointmentTitle, promotionSplit, sessionPrice, type PricedItem } from './appointmentPrice'
+import { appointmentPrice, appointmentTitle, promotionSplit, sessionMinutes, sessionPrice, sessionServices, type PricedItem } from './appointmentPrice'
 import { bagCount, bagDisplayTotals, selectBagCount, type BagSession } from './store'
 import { FEATURES } from '@/lib/nav'
 import { checkoutTotals } from '@/lib/bookingPanel/checkoutTotals'
@@ -188,4 +188,32 @@ describe('bag count', () => {
 
   it('selectBagCount follows the switch', () =>
     expect(selectBagCount({ session: promoBag, giftCards: [] })).toBe(bagCount({ session: promoBag, giftCards: [] }, FEATURES.bookingPanel)))
+})
+
+describe('a couples appointment', () => {
+  const relax = { sessionTypeId: 101, name: 'Mimosa Relax - 60 min', priceCents: 7900, durationMinutes: 60 }
+  const same = {
+    locationId: 1,
+    locationName: 'Costa del Este',
+    startDateTime: '2030-01-10T10:00:00',
+    services: [relax],
+    couples: { companionService: relax },
+  }
+  it('prices the same treatment twice', () => {
+    expect(sessionPrice(same).subtotalCents).toBe(15800)
+    expect(sessionPrice(same).items).toHaveLength(2)
+  })
+  it('counts the length once', () => expect(sessionMinutes(same)).toBe(60))
+  it('lists both services', () => expect(sessionServices(same)).toHaveLength(2))
+  it('a single appointment is unchanged', () => {
+    expect(sessionPrice({ ...same, couples: undefined }).subtotalCents).toBe(7900)
+    expect(sessionMinutes({ ...same, couples: undefined })).toBe(60)
+    expect(sessionServices({ ...same, couples: undefined })).toHaveLength(1)
+  })
+  it('minutes: couples uses the booker treatment, singles sum, unknown is null', () => {
+    const para = { sessionTypeId: 80, name: 'Parafina', priceCents: 1500, durationMinutes: 15, isAddon: true }
+    expect(sessionMinutes({ services: [relax, para] })).toBe(75)
+    expect(sessionMinutes({ services: [{ ...relax, durationMinutes: undefined }] })).toBeNull()
+    expect(sessionMinutes({ services: [] })).toBeNull()
+  })
 })

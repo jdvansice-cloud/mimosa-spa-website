@@ -24,10 +24,12 @@ export interface BookedRecord {
   session: BagSession
   /** ISO time it was booked. */
   at: string
+  /** The companion's first name of a couples booking, for the confirmation page only (session storage). */
+  companionName?: string
 }
 
-export function bookedRecord(confirmationNumber: string, session: BagSession, now: Date): BookedRecord {
-  return { confirmationNumber, session, at: now.toISOString() }
+export function bookedRecord(confirmationNumber: string, session: BagSession, now: Date, companionName?: string): BookedRecord {
+  return { confirmationNumber, session, at: now.toISOString(), ...(companionName ? { companionName } : {}) }
 }
 
 /** The stored record, or null when the key is missing or does not hold one. */
@@ -51,5 +53,10 @@ export function parseBooked(raw: string | null): BookedRecord | null {
     s.services.length > 0 &&
     s.services.every((x) => x && typeof x.name === 'string')
   if (!sessionOk || typeof r.confirmationNumber !== 'string' || typeof r.at !== 'string') return null
-  return { confirmationNumber: r.confirmationNumber, session: s as BagSession, at: r.at }
+  return {
+    confirmationNumber: r.confirmationNumber,
+    session: s as BagSession,
+    at: r.at,
+    ...(typeof r.companionName === 'string' ? { companionName: r.companionName } : {}),
+  }
 }
