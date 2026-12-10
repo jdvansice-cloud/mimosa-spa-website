@@ -2,11 +2,13 @@
 
 import { useEffect } from 'react'
 import { track } from '@/lib/track'
+import { sendPaidBookingConversion, whenGtag } from '@/lib/bookingPanel/adsConversion'
 
 /**
  * On the thank-you page of a paid order with an appointment: booking_completed
  * (paid online), once per order in this tab — the page refreshes itself while
- * cards are issued, and a reload must not count the booking again.
+ * cards are issued, and a reload must not count the booking again. Google Ads
+ * hears of it too, as of a booking paid at the spa (its own once-per-order mark).
  */
 export function BookingCompletedOnce({
   orderNumber,
@@ -27,5 +29,18 @@ export function BookingCompletedOnce({
     }
     track('booking_completed', { locale, locationId, meta: { payment: 'online', orderNumber } })
   }, [orderNumber, locale, locationId])
+
+  useEffect(() => {
+    let storage: Storage | undefined
+    try {
+      storage = window.sessionStorage
+    } catch {
+      storage = undefined
+    }
+    return whenGtag(
+      (gtag) => sendPaidBookingConversion(orderNumber, { gtag, storage }),
+      () => window.gtag,
+    )
+  }, [orderNumber])
   return null
 }

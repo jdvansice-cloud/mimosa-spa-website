@@ -4,7 +4,7 @@ import { useEffect, useMemo, useSyncExternalStore } from 'react'
 import Link from 'next/link'
 import { Calendar, Check, MapPin, MessageCircle, User } from 'lucide-react'
 import { BOOKED_KEY, parseBooked, type BookedRecord } from '@/lib/bookingPanel/afterReserve'
-import { sendBookingConversion } from '@/lib/bookingPanel/adsConversion'
+import { sendBookingConversion, whenGtag } from '@/lib/bookingPanel/adsConversion'
 import { appointmentView } from '@/lib/bookingPanel/appointmentView'
 import { getWhatsAppUrl } from '@/lib/utils'
 import { track } from '@/lib/track'
@@ -53,7 +53,7 @@ export function BookedSummary({
     } catch {
       storage = undefined
     }
-    sendBookingConversion(booked, { gtag: window.gtag, storage })
+    return whenGtag((gtag) => sendBookingConversion(booked, { gtag, storage }), () => window.gtag)
   }, [booked])
 
   if (booked === undefined) return null
