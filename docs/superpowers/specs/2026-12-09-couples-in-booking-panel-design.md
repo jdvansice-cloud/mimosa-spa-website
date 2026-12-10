@@ -1,7 +1,7 @@
 # Couples Booking in the Booking Panel — Design
 
 - **Date:** 2026-12-09
-- **Status:** written for the owner's approval; read once by a fresh reviewer against the code (its six points are folded in: §3, §5 items 6, 10 and 11, §6.6, §6.8, §7, §8.4, §8.6 to §8.8); nothing built
+- **Status:** APPROVED by the owner on 2026-12-09 ("Yes, approved"); plan: `docs/superpowers/plans/2026-12-09-couples-in-booking-panel.md`. Read once by a fresh reviewer against the code (its six points are folded in: §3, §5 items 6, 10 and 11, §6.6, §6.8, §7, §8.4, §8.6 to §8.8); nothing built
 - **Replaces, for the booking part:** `2026-09-19-couples-booking-design.md` (written for the old booking widget; its decisions are carried over here, its screens and server sections are not)
 - **Builds on:** the booking panel as live on 2026-12-09 (main `d04a46a8e`), spec `2026-12-09-booking-panel-and-bag-design.md`
 
