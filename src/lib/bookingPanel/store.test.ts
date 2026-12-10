@@ -1,6 +1,6 @@
 import { beforeEach, describe, expect, it } from 'vitest'
 import { FEATURES } from '../nav'
-import { selectBackLocked, useBookingPanel } from './store'
+import { LOCATION_NOTICE, selectBackLocked, useBookingPanel } from './store'
 import type { PanelStaff, PanelTreatment } from './types'
 
 const t = (id: number, name: string, min = 60, isAddon = false): PanelTreatment => ({
@@ -742,5 +742,142 @@ describe('couples state', () => {
     s().setStaffMode('mine')
     s().setStaff(ana)
     expect(s()).toMatchObject({ treatments: [relax60], addons: [], staffMode: null, staff: null })
+  })
+})
+
+describe('add-ons for two', () => {
+  const piedras15 = t(20, 'Extra Piedras Calientes', 15, true)
+  const craneo15 = t(21, 'Extra Cráneo Facial', 15, true)
+  const other15 = t(22, 'Extra Otro', 15, true)
+  const eligible2 = [relax60, relax90, facial]
+  const openTwo = () => {
+    s().open({ couples: { treatment: relax60 } })
+    s().pickCompanion(facial)
+  }
+  const withExtras = () => {
+    openTwo()
+    s().setCouplesExtra(15)
+    s().pickMineAddon(piedras15)
+    s().pickCompanionAddon(craneo15)
+  }
+  const cleared = { couplesExtra: 0, companionAddon: null, companionAddonSame: true, addons: [] }
+
+  it('open({ couples }) starts with no extra', () => {
+    s().open({ couples: { treatment: relax60 } })
+    expect(s()).toMatchObject(cleared)
+  })
+
+  it('the booker pick feeds the companion while "same"; the companion can differ, and then stays', () => {
+    openTwo()
+    s().setCouplesExtra(15)
+    s().pickMineAddon(piedras15)
+    expect(s().addons).toEqual([piedras15])
+    expect(s().companionAddon).toEqual(piedras15)
+    s().pickCompanionAddon(craneo15)
+    expect(s()).toMatchObject({ companionAddonSame: false, companionAddon: craneo15 })
+    s().pickMineAddon(other15)
+    expect(s().addons).toEqual([other15])
+    expect(s().companionAddon).toEqual(craneo15)
+    s().pickCompanionAddon('same')
+    expect(s()).toMatchObject({ companionAddonSame: true, companionAddon: other15 })
+  })
+
+  it('setCouplesExtra clears both add-ons and the time', () => {
+    withExtras()
+    s().setLocation(cde, [])
+    s().setDate('2026-12-12')
+    s().setTime('10:00')
+    s().setCouplesExtra(10)
+    expect(s()).toMatchObject({ ...cleared, couplesExtra: 10, date: null, time: null })
+  })
+
+  it.each([
+    ['setCouplesMinutes', () => s().setCouplesMinutes(90)],
+    ['pickMine', () => s().pickMine(relax90)],
+    ['pickCompanion', () => s().pickCompanion(relax60)],
+    ['setParty one', () => s().setParty('one', eligible2)],
+    ['dropStaleCouples', () => s().dropStaleCouples({ mine: false, companion: true })],
+  ])('%s clears the extra and both add-ons', (_n, act) => {
+    withExtras()
+    act()
+    expect(s()).toMatchObject(cleared)
+  })
+
+  it('setParty two clears them too', () => {
+    s().open({})
+    useBookingPanel.setState({ couplesExtra: 15, companionAddon: piedras15, companionAddonSame: false })
+    s().setParty('two', eligible2)
+    expect(s()).toMatchObject(cleared)
+  })
+
+  it('toggleAddon still does nothing in couples mode', () => {
+    openTwo()
+    s().toggleAddon(piedras15)
+    expect(s().addons).toEqual([])
+  })
+
+  it('setLocation drops the extra with a notice when an add-on is not offered at the new spa', () => {
+    openTwo()
+    s().setLocation(cde, [])
+    s().setCouplesExtra(15)
+    s().pickMineAddon(piedras15)
+    s().pickCompanionAddon(craneo15)
+    s().setLocation(sfc, [piedras15.id])
+    expect(s()).toMatchObject({ ...cleared, notice: LOCATION_NOTICE, location: sfc, date: null, time: null })
+  })
+
+  it('setLocation keeps both add-ons when both are offered', () => {
+    openTwo()
+    s().setLocation(cde, [])
+    s().setCouplesExtra(15)
+    s().pickMineAddon(piedras15)
+    s().pickCompanionAddon(craneo15)
+    s().setLocation(sfc, [piedras15.id, craneo15.id])
+    expect(s()).toMatchObject({ couplesExtra: 15, addons: [piedras15], companionAddon: craneo15, notice: null })
+  })
+
+  it('choice() with an extra needs both add-ons', () => {
+    openTwo()
+    s().setLocation(cde, [])
+    s().setCouplesExtra(15)
+    s().pickMineAddon(piedras15)
+    s().setDate('2026-12-12')
+    s().setTime('10:00')
+    useBookingPanel.setState({ companionAddon: null })
+    expect(s().choice()).toBeNull()
+    s().pickCompanionAddon(craneo15)
+    expect(s().choice()).toMatchObject({
+      treatments: [relax60],
+      addons: [piedras15],
+      couples: { companion: facial, companionAddon: craneo15 },
+    })
+  })
+
+  it('choice() without an extra is today\'s object, with no companionAddon key', () => {
+    openTwo()
+    s().setLocation(cde, [])
+    s().setDate('2026-12-12')
+    s().setTime('10:00')
+    const c = s().choice()
+    expect(c).toEqual({
+      location: cde,
+      treatments: [relax60],
+      addons: [],
+      staff: null,
+      date: '2026-12-12',
+      time: '10:00',
+      couples: { companion: facial },
+    })
+    expect('companionAddon' in c!.couples!).toBe(false)
+  })
+
+  it('open({ resume }) restores the add-ons, the extra and "same"', () => {
+    const base = { location: cde, treatments: [relax60], staff: null }
+    s().open({ resume: { choice: { ...base, addons: [piedras15], couples: { companion: facial, companionAddon: piedras15 } } } })
+    expect(s()).toMatchObject({ couplesExtra: 15, companionAddonSame: true, addons: [piedras15], companionAddon: piedras15 })
+    s().open({ resume: { choice: { ...base, addons: [piedras15], couples: { companion: facial, companionAddon: craneo15 } } } })
+    expect(s()).toMatchObject({ couplesExtra: 15, companionAddonSame: false, companionAddon: craneo15 })
+    s().open({ resume: { choice: { ...base, addons: [], couples: { companion: facial } } } })
+    expect(s()).toMatchObject({ couplesExtra: 0, companionAddon: null, companionAddonSame: false, addons: [] })
   })
 })

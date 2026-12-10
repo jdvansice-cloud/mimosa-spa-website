@@ -19,9 +19,19 @@ export function couplesLengths(eligible: readonly ServiceRow[]): CouplesLength[]
 export function couplesTotals(
   mine: PanelTreatment | null,
   companion: PanelTreatment | null,
+  extras?: { mine: PanelTreatment | null; companion: PanelTreatment | null },
 ): { minutes: number; priceCents: number } | null {
   if (!mine || !companion) return null
-  return { minutes: mine.durationMinutes, priceCents: mine.priceCents + companion.priceCents }
+  // Both add-ons share one length and sit side by side, so the length counts once; each price counts.
+  const length = extras?.mine?.durationMinutes ?? extras?.companion?.durationMinutes ?? 0
+  const extraCents = (extras?.mine?.priceCents ?? 0) + (extras?.companion?.priceCents ?? 0)
+  return { minutes: mine.durationMinutes + length, priceCents: mine.priceCents + companion.priceCents + extraCents }
+}
+
+/** "Siguiente" on the add-on step for two: no extra, or both add-ons chosen at exactly that length. */
+export function couplesAddonsReady(extra: number, mine: PanelTreatment | null, companion: PanelTreatment | null): boolean {
+  if (extra === 0) return true
+  return !!mine && !!companion && mine.durationMinutes === extra && companion.durationMinutes === extra
 }
 
 /**

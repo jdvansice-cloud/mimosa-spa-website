@@ -60,6 +60,12 @@ interface PanelState {
   companionSame: boolean
   /** Set once by open({ couples }); never reset, so the switch stays offered for the page's lifetime. */
   couplesUnlocked: boolean
+  /** Couples mode: the add-on length both people share in minutes; 0 = "Sin complemento". The booker's add-on is `addons[0]`. */
+  couplesExtra: number
+  /** Couples mode: the companion's add-on. */
+  companionAddon: PanelTreatment | null
+  /** Couples mode: the companion has the same add-on as the booker ("El mismo que yo"). */
+  companionAddonSame: boolean
 
   open(o: OpenOptions): void
   close(): void
@@ -73,6 +79,11 @@ interface PanelState {
   dropStaleCouples(stale: { mine: boolean; companion: boolean }): void
   pickMine(t: PanelTreatment): void
   pickCompanion(t: PanelTreatment | 'same'): void
+  /** Couples mode: the add-on length for both (0 = none). Clears both add-ons and the time. */
+  setCouplesExtra(minutes: number): void
+  /** Couples mode: the booker's add-on; the companion's follows while "same". */
+  pickMineAddon(a: PanelTreatment): void
+  pickCompanionAddon(a: PanelTreatment | 'same'): void
   setLength(t: PanelTreatment): void
   addTreatment(t: PanelTreatment): void
   /**
@@ -118,7 +129,13 @@ const fresh = {
   couplesMinutes: null as CouplesLength | null,
   companion: null as PanelTreatment | null,
   companionSame: false,
+  couplesExtra: 0,
+  companionAddon: null as PanelTreatment | null,
+  companionAddonSame: true,
 }
+
+/** What every couples pick that changes the treatments or the length also clears: the extra time and both add-ons. */
+const noExtras = { couplesExtra: 0, companionAddon: null, companionAddonSame: true, addons: [] as PanelTreatment[] }
 
 /** While a change is sent, or once it went through, the panel cannot step back to send another. */
 const rescheduleLocked = (s: Pick<PanelState, 'mode' | 'rescheduleSending' | 'rescheduled'>) =>
@@ -141,6 +158,7 @@ export const useBookingPanel = create<PanelState>()((set, get) => ({
       const c = o.resume.choice
       const mine = c.treatments[0]
       const companion = c.couples?.companion ?? null
+      const companionAddon = c.couples?.companionAddon ?? null
       set({
         ...base,
         mode: companion ? 'couples' : c.promotion ? 'promotion' : 'book',
@@ -151,11 +169,14 @@ export const useBookingPanel = create<PanelState>()((set, get) => ({
               companion,
               couplesMinutes: isCouplesLength(mine?.durationMinutes) ? mine.durationMinutes : null,
               companionSame: companion.id === mine?.id,
+              companionAddon,
+              couplesExtra: companionAddon ? companionAddon.durationMinutes : 0,
+              companionAddonSame: !!companionAddon && companionAddon.id === c.addons[0]?.id,
             }
           : {}),
         location: c.location,
         treatments: c.treatments,
-        addons: c.addons,
+        addons: companion ? c.addons.slice(0, 1) : c.addons,
         promotion: c.promotion ?? null,
         staffMode: c.staff ? 'mine' : 'best',
         staff: c.staff,
@@ -218,7 +239,6 @@ export const useBookingPanel = create<PanelState>()((set, get) => ({
       if (party === (s.mode === 'couples' ? 'two' : 'one')) return {}
       const cleared = {
         treatments: [] as PanelTreatment[],
-        addons: [] as PanelTreatment[],
         promotion: null,
         staff: null,
         staffMode: null,
@@ -229,6 +249,7 @@ export const useBookingPanel = create<PanelState>()((set, get) => ({
         couplesMinutes: null,
         companion: null,
         companionSame: false,
+        ...noExtras,
       }
       if (party === 'one') return { ...cleared, mode: 'book' as PanelMode }
       const only = s.treatments.length === 1 && s.addons.length === 0 ? s.treatments[0] : null
@@ -239,7 +260,7 @@ export const useBookingPanel = create<PanelState>()((set, get) => ({
     }),
 
   setCouplesMinutes: (m) =>
-    set({ couplesMinutes: m, treatments: [], companion: null, companionSame: false, date: null, time: null }),
+    set({ couplesMinutes: m, treatments: [], companion: null, companionSame: false, ...noExtras, date: null, time: null }),
 
   dropStaleCouples: (stale) =>
     set((s) => {
@@ -249,20 +270,40 @@ export const useBookingPanel = create<PanelState>()((set, get) => ({
         treatments: stale.mine ? [] : s.treatments,
         companion: stale.companion ? null : s.companion,
         companionSame: stale.mine || stale.companion ? false : s.companionSame,
+        ...noExtras,
         date: null,
         time: null,
       }
     }),
 
   pickMine: (t) =>
-    set((s) => ({ treatments: [t], ...(s.companionSame ? { companion: t } : {}), date: null, time: null })),
+    set((s) => ({
+      treatments: [t],
+      ...(s.companionSame ? { companion: t } : {}),
+      ...noExtras,
+      date: null,
+      time: null,
+    })),
 
   pickCompanion: (t) =>
     set((s) =>
       t === 'same'
-        ? { companionSame: true, companion: s.treatments[0] ?? null, date: null, time: null }
-        : { companionSame: false, companion: t, date: null, time: null },
+        ? { companionSame: true, companion: s.treatments[0] ?? null, ...noExtras, date: null, time: null }
+        : { companionSame: false, companion: t, ...noExtras, date: null, time: null },
     ),
+
+  setCouplesExtra: (minutes) => set({ ...noExtras, couplesExtra: minutes, date: null, time: null }),
+
+  pickMineAddon: (a) =>
+    set((s) => (s.mode !== 'couples' ? {} : { addons: [a], ...(s.companionAddonSame ? { companionAddon: a } : {}) })),
+
+  pickCompanionAddon: (a) =>
+    set((s) => {
+      if (s.mode !== 'couples') return {}
+      return a === 'same'
+        ? { companionAddonSame: true, companionAddon: s.addons[0] ?? null }
+        : { companionAddonSame: false, companionAddon: a }
+    }),
 
   // In promotion mode only an extra treatment changes length; the promotion's own are fixed.
   setLength: (t) =>
@@ -310,6 +351,18 @@ export const useBookingPanel = create<PanelState>()((set, get) => ({
     set((s) => {
       if (s.location?.id === l.id) return {}
       if (!s.location) return { location: l }
+      if (s.mode === 'couples') {
+        const missing = [s.addons[0], s.companionAddon].some((a) => !!a && !offeredIds.includes(a.id))
+        return {
+          location: l,
+          ...(missing ? { ...noExtras } : {}),
+          staff: null,
+          staffMode: null,
+          date: null,
+          time: null,
+          notice: missing ? LOCATION_NOTICE : null,
+        }
+      }
       const addons = s.addons.filter((a) => offeredIds.includes(a.id))
       return {
         location: l,
@@ -331,14 +384,17 @@ export const useBookingPanel = create<PanelState>()((set, get) => ({
     const s = get()
     if (s.mode === 'couples') {
       if (!s.location || !s.date || !s.time || s.treatments.length === 0 || !s.companion) return null
+      const mineAddon = s.addons[0]
+      if (s.couplesExtra > 0 && (!mineAddon || !s.companionAddon)) return null
+      const withExtra = s.couplesExtra > 0 && !!mineAddon && !!s.companionAddon
       return {
         location: s.location,
         treatments: [s.treatments[0]],
-        addons: [],
+        addons: withExtra ? [mineAddon] : [],
         staff: null,
         date: s.date,
         time: s.time,
-        couples: { companion: s.companion },
+        couples: withExtra ? { companion: s.companion, companionAddon: s.companionAddon! } : { companion: s.companion },
       }
     }
     if (!s.location || !s.date || !s.time || s.treatments.length === 0) return null
