@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import type { BagSession } from '@/lib/bag/store'
-import { bagOpenMeta, stepConfirmMeta } from './funnelMeta'
+import { addonsStepMeta, bagOpenMeta, stepConfirmMeta } from './funnelMeta'
+import type { PanelTreatment } from './types'
 
 const choices = { online: true, spa: true, reason: null } as never
 
@@ -33,5 +34,31 @@ describe('bagOpenMeta', () => {
   })
   it('a couples session counts both treatments and carries the mode', () => {
     expect(bagOpenMeta(couple, 0, 1000)).toStrictEqual({ services: 2, giftCards: 0, valueCents: 1000, mode: 'couples' })
+  })
+})
+
+describe('addonsStepMeta', () => {
+  const add = (id: number, minutes: number): PanelTreatment => ({
+    id,
+    name: `Extra ${id}`,
+    durationMinutes: minutes,
+    priceCents: 1500,
+    isAddon: true,
+  })
+  it('nothing picked', () => {
+    expect(addonsStepMeta([], null)).toStrictEqual({ count: 0, minutes: 0 })
+  })
+  it('two add-ons add their minutes', () => {
+    expect(addonsStepMeta([add(1, 10), add(2, 15)], null)).toStrictEqual({ count: 2, minutes: 25 })
+  })
+  it('for two: both add-ons count, the minutes once', () => {
+    expect(addonsStepMeta([add(1, 15)], { companionAddon: add(2, 15) })).toStrictEqual({
+      count: 2,
+      minutes: 15,
+      mode: 'couples',
+    })
+  })
+  it('for two with nothing', () => {
+    expect(addonsStepMeta([], { companionAddon: null })).toStrictEqual({ count: 0, minutes: 0, mode: 'couples' })
   })
 })

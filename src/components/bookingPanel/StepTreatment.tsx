@@ -4,6 +4,8 @@ import { useId, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
 import { useTranslations } from 'next-intl'
 import { Check, ChevronDown, Clock, Info, Loader2, Plus, Star, Tag } from 'lucide-react'
 import { useBookingPanel } from '@/lib/bookingPanel/store'
+import { offeredAddons } from '@/lib/bookingPanel/addonMatch'
+import { FEATURES } from '@/lib/nav'
 import { couplesEligible } from '@/lib/bookingPanel/couplesStep'
 import { loadPromotionForPanel } from '@/lib/bookingPanel/entryOptions'
 import { promotionDescription, promotionName, type PanelPromotionRow } from '@/lib/bookingPanel/promotionList'
@@ -101,12 +103,7 @@ export function StepTreatment({ locale }: { locale: string }) {
 
   // The spa's add-ons, plus any chosen one its list lacks, so it can still be taken off.
   const offered = addonRes?.status === 'ok' ? addonRes.value : []
-  const addonRows: ServiceRow[] = [
-    ...offered,
-    ...addons
-      .filter((a) => !offered.some((o) => o.id === a.id))
-      .map((a) => ({ ...a, category: '', description: '' })),
-  ].filter((a) => !treatments.some((t) => t.id === a.id))
+  const addonRows: ServiceRow[] = offeredAddons(offered, addons, treatments)
 
   const { minutes, priceCents } = panelTotals(treatments, addons, promotion)
   // In promotion mode only its own treatments sit under it; extras are ordinary cards.
@@ -567,7 +564,7 @@ export function StepTreatment({ locale }: { locale: string }) {
           )}
 
           {/* Extras complete a treatment: none offered before one is chosen. */}
-          {treatments.length > 0 && addonRows.length > 0 && (
+          {!FEATURES.addonsStep && treatments.length > 0 && addonRows.length > 0 && (
             <>
               <p className="mb-2 mt-4 text-[11px] uppercase tracking-[0.08em] text-warm-gray">
                 {en ? 'Complete your visit · optional' : 'Complementa tu cita · opcional'}
