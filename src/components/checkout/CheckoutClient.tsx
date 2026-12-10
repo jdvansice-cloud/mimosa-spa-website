@@ -15,7 +15,7 @@ import { usd as money, usdWhole } from '@/lib/money'
 import { formatTreatmentNames } from '@/lib/giftcards/treatments'
 import { codeBoxFor } from '@/lib/orders/promo'
 import { SignIn } from '@/components/signin/SignIn'
-import { paymentChoices } from '@/lib/bookingPanel/paymentChoices'
+import { bagWording, choicesFor } from '@/lib/bookingPanel/bagWording'
 import { checkoutTotals, payButtonLabel, type PayChoice } from '@/lib/bookingPanel/checkoutTotals'
 import { appointmentClock, appointmentIsPast, fromBagSession } from '@/lib/bookingPanel/toBagSession'
 import { slotLostFor } from '@/lib/bookingPanel/slotLost'
@@ -255,21 +255,8 @@ export function CheckoutClient({ locale }: { locale: string }) {
   const priced = session ? sessionPrice(session) : null
 
   // Booking panel: the choices the rules allow for this appointment, and the one taken.
-  const choices = useMemo(
-    () =>
-      panel && session && config
-        ? paymentChoices({
-            checkoutEnabled: config.enabled,
-            servicesEnabled: !!config.servicesEnabled,
-            allowPayAtSpa: config.allowPayAtSpa ?? true,
-            peakPrepayRequired: !!config.peakPrepayRequired,
-            peakDays: config.peakDays ?? [5, 6, 0],
-            appointmentDate: session.startDateTime.slice(0, 10),
-            isPromotion: !!session.promotionId,
-          })
-        : null,
-    [panel, session, config]
-  )
+  const choices = useMemo(() => (panel && session && config ? choicesFor(session, config) : null), [panel, session, config])
+  const wording = bagWording({ choices, giftCards: giftCards.length }, en)
   const choice: PayChoice | null = choices
     ? payChoice && choices[payChoice]
       ? payChoice
@@ -512,6 +499,14 @@ export function CheckoutClient({ locale }: { locale: string }) {
     void payAtSpa.reserve()
   }
 
+  // The title follows the appointment's payment: "Reservar" when it is paid at the spa (bagWording).
+  const framed = (node: React.ReactNode) => (
+    <>
+      <h1 className="mb-8 text-center text-3xl font-display font-semibold text-dark">{wording.title}</h1>
+      {node}
+    </>
+  )
+
   if (!mounted || !config || payAtSpa.leaving || (panel && !clientChecked)) {
     return (
       <div className="flex min-h-[50vh] items-center justify-center">
@@ -523,7 +518,7 @@ export function CheckoutClient({ locale }: { locale: string }) {
   // Online payment off: a bag with an appointment still goes on (pay at the spa),
   // and so does the page that just booked one (its confirmation stays in view).
   if (!config.enabled && !panel && !payAtSpa.booked) {
-    return (
+    return framed(
       <EmptyState
         icon={<ShoppingBag className="h-10 w-10 text-gray-300" />}
         title={en ? 'Online payment is not available yet' : 'El pago en línea no está disponible todavía'}
@@ -540,7 +535,7 @@ export function CheckoutClient({ locale }: { locale: string }) {
 
   const count = (session?.services.length ?? 0) + giftCards.length
   if (count === 0) {
-    return (
+    return framed(
       <EmptyState
         icon={<ShoppingBag className="h-10 w-10 text-gray-300" />}
         title={en ? 'Your bag is empty' : 'Tu bolsa está vacía'}
@@ -561,15 +556,18 @@ export function CheckoutClient({ locale }: { locale: string }) {
   // The appointment is booked for the signed-in client: sign in here (WhatsApp
   // first). Also shown again when the reserve route finds the session gone.
   if (panel && clientChecked && !clientId) {
-    return (
+    return framed(
       <div className="mx-auto max-w-md rounded-2xl bg-white p-6 shadow-card">
         <SignIn
           locale={locale}
-          subtitle={
+          subtitle={[
             en
               ? 'We’ll send you a code on WhatsApp to put the appointment in your name.'
-              : 'Te enviamos un código por WhatsApp para dejar la cita a tu nombre.'
-          }
+              : 'Te enviamos un código por WhatsApp para dejar la cita a tu nombre.',
+            wording.note,
+          ]
+            .filter(Boolean)
+            .join(' ')}
           onSignedIn={onSignedIn}
         />
       </div>
@@ -577,7 +575,7 @@ export function CheckoutClient({ locale }: { locale: string }) {
   }
 
   if (hasServices && clientChecked && !clientId) {
-    return (
+    return framed(
       <EmptyState
         icon={<Calendar className="h-10 w-10 text-gray-300" />}
         title={en ? 'Verify your account to continue' : 'Verifica tu cuenta para continuar'}
@@ -591,7 +589,7 @@ export function CheckoutClient({ locale }: { locale: string }) {
     )
   }
 
-  return (
+  return framed(
     <div className="mx-auto grid max-w-4xl gap-8 lg:grid-cols-[1fr_360px]">
       {/* Left: identity + payment options */}
       <div className="space-y-6">

@@ -10,6 +10,7 @@ import { FEATURES, GIFT_SHOP_PATH } from '@/lib/nav'
 import { bagDisplayTotals, selectBagCount, useBagStore, type BagSession } from '@/lib/bag/store'
 import { bagLineView, bagResume } from '@/lib/bookingPanel/bagLine'
 import { useBookingPanel } from '@/lib/bookingPanel/store'
+import { bagWording, choicesFor, type CheckoutRulesConfig } from '@/lib/bookingPanel/bagWording'
 import { usd, usdWhole } from '@/lib/money'
 import { formatTreatmentNames } from '@/lib/giftcards/treatments'
 import { bagDeliveryLine } from '@/lib/giftshop/recap'
@@ -102,17 +103,23 @@ export function BagDrawer({ locale }: { locale: string }) {
   const en = locale === 'en'
 
   // Prepaid services stay behind a switch; the config endpoint is the source.
-  const [servicesEnabled, setServicesEnabled] = useState(false)
+  const [config, setConfig] = useState<CheckoutRulesConfig | null>(null)
   useEffect(() => {
     let alive = true
     fetch('/api/checkout/config')
       .then(r => r.json())
-      .then(c => alive && setServicesEnabled(c?.servicesEnabled === true))
-      .catch(() => alive && setServicesEnabled(false))
+      .then(c => alive && setConfig(c && typeof c === 'object' ? c : null))
+      .catch(() => alive && setConfig(null))
     return () => {
       alive = false
     }
   }, [])
+  const servicesEnabled = config?.servicesEnabled === true
+  // An appointment paid at the spa is booked here, not paid (bagWording).
+  const wording = bagWording(
+    { choices: session && FEATURES.bookingPanel ? choicesFor(session, config) : null, giftCards: giftCards.length },
+    en,
+  )
 
   // ESC to close + body scroll lock while open
   useEffect(() => {
@@ -339,15 +346,16 @@ export function BagDrawer({ locale }: { locale: string }) {
                     </div>
                   )}
                   <div className="flex justify-between border-t border-gray-200 pt-2 text-base font-semibold text-dark">
-                    <dt>Total</dt>
+                    <dt>{wording.totalLabel}</dt>
                     <dd>{money(totals.totalCents)}</dd>
                   </div>
                 </dl>
+                {wording.note && <p className="mb-3 text-sm font-medium text-gold-700">{wording.note}</p>}
                 <button
                   onClick={goCheckout}
                   className="w-full rounded-lg bg-gold px-6 py-3 text-base font-semibold text-dark shadow-sm transition-colors hover:bg-gold-600"
                 >
-                  {en ? 'Checkout' : 'Pagar'}
+                  {wording.button}
                 </button>
               </div>
             )}

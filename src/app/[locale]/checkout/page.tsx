@@ -15,9 +15,6 @@ export default async function CheckoutPage({
   return (
     <div className="min-h-[70vh] bg-cream px-4 py-10">
       <div className="mx-auto max-w-4xl">
-        <h1 className="mb-8 text-center text-3xl font-display font-semibold text-dark">
-          {locale === 'en' ? 'Checkout' : 'Pagar'}
-        </h1>
         <CheckoutClient locale={locale} />
       </div>
     </div>
