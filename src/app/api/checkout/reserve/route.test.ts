@@ -31,9 +31,10 @@ vi.mock('@/lib/orders/pipeline', () => ({
 }))
 
 // The server's own online catalogue (main treatments), as getServices answers it.
-const mb = vi.hoisted(() => ({ getServices: vi.fn() }))
+const mb = vi.hoisted(() => ({ getServices: vi.fn(), getAddons: vi.fn() }))
 vi.mock('@/lib/booking/mindbody', () => ({
   getServices: (...a: unknown[]) => mb.getServices(...a),
+  getAddons: (...a: unknown[]) => mb.getAddons(...a),
   getStaffForSessionType: async () => [],
 }))
 
@@ -56,6 +57,12 @@ const CATALOGUE = [
   { Id: 8, Name: 'Mimosa Relax - 90 min', Duration: 90, Price: 110, ProgramId: 3 },
   { Id: 9, Name: 'Ritual - 75 min', Duration: 75, Price: 100, ProgramId: 3 },
   { Id: 10, Name: 'Ritual Facial - 75 min', Duration: 75, Price: 100, ProgramId: 6 },
+]
+/** getAddons rows: 20 and 21 last 15 min, 22 lasts 10. */
+const ADDONS = [
+  { Id: 20, Name: 'Piedras - 15 min', Duration: 15, Price: 15, ProgramId: 8 },
+  { Id: 21, Name: 'Aroma - 15 min', Duration: 15, Price: 15, ProgramId: 8 },
+  { Id: 22, Name: 'Cuello - 10 min', Duration: 10, Price: 10, ProgramId: 8 },
 ]
 const TICKED = [5, 7, 8, 9, 10, 11]
 
@@ -102,6 +109,7 @@ beforeEach(() => {
   db.promo = { data: PROMO, error: null }
   db.couples = { data: TICKED.map((id) => ({ mindbody_service_id: id })), error: null }
   mb.getServices.mockReset().mockResolvedValue(CATALOGUE)
+  mb.getAddons.mockReset().mockResolvedValue(ADDONS)
   fetchMock.mockReset().mockResolvedValue(new Response(JSON.stringify({ success: true }), { status: 200 }))
   vi.stubGlobal('fetch', fetchMock)
 })
@@ -405,6 +413,87 @@ describe('POST /api/checkout/reserve for two', () => {
       },
     })
     expect(mb.getServices).toHaveBeenCalledWith(1)
+  })
+
+  describe('with add-ons', () => {
+    const mineAddon = (id: number, duration?: number) => ({ sessionTypeId: id, name: 'x', ...(duration ? { duration } : {}) })
+    function withAddons(mine: Record<string, unknown>, theirs: Record<string, unknown>, over: Record<string, unknown> = {}) {
+      return couplesBody(
+        { services: [{ sessionTypeId: 5, name: 'Masaje', duration: 60 }, mine], ...over },
+        { companionAddon: theirs },
+      )
+    }
+
+    it('books them: lengths and names from the catalogue, total 75', async () => {
+      const res = await call(withAddons(mineAddon(20, 15), mineAddon(21, 15)))
+      expect(res.status).toBe(200)
+      expect(mb.getAddons).toHaveBeenCalledWith(1)
+      expect(JSON.parse(fetchMock.mock.calls[0][1].body)).toEqual({
+        clientId: 100012345,
+        locationId: 1,
+        locationName: 'Costa del Este',
+        startDateTime: WEEKDAY,
+        services: [
+          { sessionTypeId: 5, name: 'Mimosa Relax - 60 min', duration: 60 },
+          { sessionTypeId: 20, name: 'Piedras - 15 min', duration: 15 },
+        ],
+        staffRequested: false,
+        totalDuration: 75,
+        couples: {
+          companionName: 'María',
+          companionService: { sessionTypeId: 7, name: 'Piedras Calientes - 60 min', duration: 60 },
+          companionAddon: { sessionTypeId: 21, name: 'Aroma - 15 min', duration: 15 },
+        },
+      })
+    })
+
+    it('does not compare a length that was not sent', async () => {
+      expect((await call(withAddons(mineAddon(20), mineAddon(21)))).status).toBe(200)
+    })
+
+    it('asks no add-on catalogue when there are no add-ons', async () => {
+      expect((await call(couplesBody())).status).toBe(200)
+      expect(mb.getAddons).not.toHaveBeenCalled()
+    })
+
+    it.each([
+      ['three services', couplesBody({ services: [{ sessionTypeId: 5 }, mineAddon(20, 15), mineAddon(21, 15)] }, { companionAddon: mineAddon(21, 15) })],
+      ['a booker add-on without the companion’s', couplesBody({ services: [{ sessionTypeId: 5 }, mineAddon(20, 15)] })],
+      ['a companion add-on without the booker’s', couplesBody({}, { companionAddon: mineAddon(21, 15) })],
+      ['a companion add-on that is not an object', couplesBody({ services: [{ sessionTypeId: 5 }, mineAddon(20, 15)] }, { companionAddon: 21 })],
+      ['a booker add-on not in the catalogue', withAddons(mineAddon(99, 15), mineAddon(21, 15))],
+      ['a companion add-on not in the catalogue', withAddons(mineAddon(20, 15), mineAddon(99, 15))],
+      ['add-ons of 15 and 10 minutes', withAddons(mineAddon(20, 15), mineAddon(22, 10))],
+      ['a shown add-on length of 15 against 20', withAddons(mineAddon(22, 15), mineAddon(22, 10))],
+      ['a shown companion add-on length that moved', withAddons(mineAddon(20, 15), mineAddon(21, 20))],
+      ['an add-on that is a treatment id', withAddons(mineAddon(7, 60), mineAddon(21, 15))],
+      ['a companion add-on that is a treatment id', withAddons(mineAddon(20, 15), mineAddon(7, 60))],
+    ])('refuses %s with 400 couples_invalid, booking nothing', async (_what, b) => {
+      const res = await call(b)
+      expect(res.status).toBe(400)
+      expect(await res.json()).toEqual({ error: 'couples_invalid' })
+      expect(fetchMock).not.toHaveBeenCalled()
+    })
+
+    it('still refuses a treatment of 75 minutes, while a total of 75 passes', async () => {
+      const res = await call(couplesBody({ services: [{ sessionTypeId: 9 }] }, { companionService: { sessionTypeId: 10, name: 'x' } }))
+      expect(res.status).toBe(400)
+      expect((await call(withAddons(mineAddon(20, 15), mineAddon(21, 15)))).status).toBe(200)
+    })
+
+    it('answers 500 and books nothing when the add-on catalogue cannot be read', async () => {
+      mb.getAddons.mockRejectedValue(new Error('Mindbody API error: 503'))
+      const res = await call(withAddons(mineAddon(20, 15), mineAddon(21, 15)))
+      expect(res.status).toBe(500)
+      expect(await res.json()).toEqual({ error: 'No pudimos verificar los tratamientos. Intenta de nuevo.' })
+      expect(fetchMock).not.toHaveBeenCalled()
+    })
+
+    it('answers 500 when the add-on catalogue is not a list', async () => {
+      mb.getAddons.mockResolvedValue(null)
+      expect((await call(withAddons(mineAddon(20, 15), mineAddon(21, 15)))).status).toBe(500)
+      expect(fetchMock).not.toHaveBeenCalled()
+    })
   })
 
   it('asks the catalogue of the spa booked', async () => {

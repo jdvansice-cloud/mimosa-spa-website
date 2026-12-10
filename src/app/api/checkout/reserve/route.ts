@@ -14,7 +14,7 @@ import { isPromoBookableOnline } from '@/lib/promotions/quantities'
 import { FEATURES, SITE_URL } from '@/lib/nav'
 import { companionNameOk, isCouplesLength, type CouplesLength } from '@/lib/booking/couples'
 import { couplesTreatmentIds } from '@/lib/booking/couplesSettings'
-import { getServices } from '@/lib/booking/mindbody'
+import { getAddons, getServices } from '@/lib/booking/mindbody'
 
 export const dynamic = 'force-dynamic'
 
@@ -62,7 +62,16 @@ function totalMinutes(services: ReserveService[]): number | undefined {
 /** A treatment of a booking for two, as the server's own catalogue names and times it. */
 interface CouplesService { sessionTypeId: number; name: string; duration: CouplesLength }
 /** A booking for two that passed every check: what the booking route is sent. */
-interface CouplesBooking { mine: CouplesService; companionName: string; companion: CouplesService }
+interface CouplesBooking {
+  mine: CouplesService
+  /** The booker's add-on, after the treatment; lengths are the add-on's own (any, never 60/90). */
+  mineAddon?: CouplesAddon
+  companionName: string
+  companion: CouplesService
+  companionAddon?: CouplesAddon
+}
+/** An add-on of a booking for two, as the server's own add-on catalogue names and times it. */
+interface CouplesAddon { sessionTypeId: number; name: string; duration: number }
 
 /**
  * A booking for two (spec 2026-12-09 couples §8.3), checked in this order on
@@ -81,21 +90,38 @@ async function checkCouples(raw: unknown, body: ReserveBody): Promise<CouplesBoo
   const companionId = companionService?.sessionTypeId
   if (
     typeof companionId !== 'number' || !Number.isInteger(companionId) || companionId <= 0 ||
-    body.services.length !== 1 || body.promotion !== undefined
+    body.services.length < 1 || body.services.length > 2 || body.promotion !== undefined
   ) return invalid()
   const mineId = body.services[0].sessionTypeId
+  // The companion's add-on is there exactly when the booker has one.
+  const mineAddonRaw = body.services[1]
+  const companionAddonRaw = c?.companionAddon
+  if ((mineAddonRaw !== undefined) !== (companionAddonRaw !== undefined)) return invalid()
+  let companionAddonId: number | undefined
+  if (companionAddonRaw !== undefined) {
+    const id = companionAddonRaw && typeof companionAddonRaw === 'object'
+      ? (companionAddonRaw as Record<string, unknown>).sessionTypeId
+      : undefined
+    if (typeof id !== 'number' || !Number.isInteger(id) || id <= 0) return invalid()
+    companionAddonId = id
+  }
 
   const companionName = companionNameOk(c?.companionName)
   if (!companionName) return NextResponse.json({ error: 'companion_name' }, { status: 400 })
 
   let ticked: number[]
   let catalogue: Array<{ Id: number; Name: string; Duration: number }>
+  let addons: Array<{ Id: number; Name: string; Duration: number }> = []
   try {
     // Before the migration the ticked list is empty: every booking for two is refused.
     ticked = await couplesTreatmentIds(ordersAdminClient())
     if (!ticked.includes(mineId) || !ticked.includes(companionId)) return invalid()
     catalogue = await getServices(body.locationId)
     if (!Array.isArray(catalogue)) throw new Error('the catalogue is not a list')
+    if (companionAddonId !== undefined) {
+      addons = await getAddons(body.locationId)
+      if (!Array.isArray(addons)) throw new Error('the add-on catalogue is not a list')
+    }
   } catch (err) {
     console.error('Reserve: could not check the treatments for two:', err instanceof Error ? err.message : err)
     return NextResponse.json({ error: 'No pudimos verificar los tratamientos. Intenta de nuevo.' }, { status: 500 })
@@ -110,11 +136,30 @@ async function checkCouples(raw: unknown, body: ReserveBody): Promise<CouplesBoo
   if (typeof shownMine === 'number' && shownMine !== mine.Duration) return invalid()
   if (typeof shownTheirs === 'number' && shownTheirs !== theirs.Duration) return invalid()
   const duration = mine.Duration
-  return {
+  const result: CouplesBooking = {
     mine: { sessionTypeId: mineId, name: mine.Name, duration },
     companionName,
     companion: { sessionTypeId: companionId, name: theirs.Name, duration },
   }
+  if (companionAddonId !== undefined) {
+    // Both add-ons are in the spa's add-on catalogue (never a treatment), with one and the same length,
+    // and the lengths the bag showed are the catalogue's (a length not sent is not compared).
+    const mineAddonId = mineAddonRaw.sessionTypeId
+    const isTreatment = (id: number) => catalogue.some((s) => s.Id === id)
+    const mineAddon = addons.find((a) => a.Id === mineAddonId)
+    const theirAddon = addons.find((a) => a.Id === companionAddonId)
+    if (
+      !mineAddon || !theirAddon || isTreatment(mineAddonId) || isTreatment(companionAddonId) ||
+      !(mineAddon.Duration > 0) || mineAddon.Duration !== theirAddon.Duration
+    ) return invalid()
+    const shownMineAddon = mineAddonRaw.duration
+    const shownTheirAddon = (companionAddonRaw as Record<string, unknown>).duration
+    if (typeof shownMineAddon === 'number' && shownMineAddon !== mineAddon.Duration) return invalid()
+    if (typeof shownTheirAddon === 'number' && shownTheirAddon !== theirAddon.Duration) return invalid()
+    result.mineAddon = { sessionTypeId: mineAddonId, name: mineAddon.Name, duration: mineAddon.Duration }
+    result.companionAddon = { sessionTypeId: companionAddonId, name: theirAddon.Name, duration: theirAddon.Duration }
+  }
+  return result
 }
 
 /**
@@ -248,10 +293,14 @@ export async function POST(request: NextRequest) {
             locationName: body.locationName,
             startDateTime: body.startDateTime,
             giftCode: body.giftCode,
-            services: [couples.mine],
+            services: couples.mineAddon ? [couples.mine, couples.mineAddon] : [couples.mine],
             staffRequested: false,
-            totalDuration: couples.mine.duration,
-            couples: { companionName: couples.companionName, companionService: couples.companion },
+            totalDuration: couples.mine.duration + (couples.mineAddon?.duration ?? 0),
+            couples: {
+              companionName: couples.companionName,
+              companionService: couples.companion,
+              ...(couples.companionAddon ? { companionAddon: couples.companionAddon } : {}),
+            },
           }
         : {
             clientId,
