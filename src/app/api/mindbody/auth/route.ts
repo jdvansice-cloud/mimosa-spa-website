@@ -12,6 +12,10 @@ import {
   createRateLimitHeaders,
   RATE_LIMIT_AUTH
 } from '@/lib/booking/rate-limit'
+import { isSendableWhatsAppNumber } from '@/lib/portal/phones'
+
+/** What the page shows beside the email box when it asks for one (`needsEmail`). */
+const EMAIL_NEEDED = 'Necesitamos tu correo para crear tu cuenta.'
 
 // POST /api/mindbody/auth - Client lookup
 export async function POST(request: NextRequest) {
@@ -55,11 +59,14 @@ export async function POST(request: NextRequest) {
     // Handle registration
     if (action === 'register') {
       const { firstName, lastName, email, phone, birthDate, gender } = body
+      // The email is optional: a WhatsApp sign-in asks only for the name. The
+      // phone is not (confirmations go by WhatsApp).
+      const hasEmail = typeof email === 'string' && email.trim() !== ''
 
       // Validate required fields
       const validation = validateRequired(
-        { firstName, lastName, email, phone },
-        ['firstName', 'lastName', 'email', 'phone']
+        { firstName, lastName, phone },
+        ['firstName', 'lastName', 'phone']
       )
 
       if (!validation.valid) {
@@ -70,7 +77,7 @@ export async function POST(request: NextRequest) {
       }
 
       // Basic email validation
-      if (!email.includes('@') || !email.includes('.')) {
+      if (hasEmail && (!email.includes('@') || !email.includes('.'))) {
         return NextResponse.json(
           { error: ERROR_MESSAGES.INVALID_EMAIL },
           { status: 400 }
@@ -86,9 +93,17 @@ export async function POST(request: NextRequest) {
         )
       }
 
-      // 1. Search by email — exact match
+      // A phone that cannot take the WhatsApp code (a landline, a digit
+      // missing) leaves the email as the only way to sign in: without one, the
+      // client created here could never get a code, and every new try would
+      // find this record again. Asked before anything is looked up or made.
+      if (!hasEmail && !isSendableWhatsAppNumber(phone)) {
+        return NextResponse.json({ error: EMAIL_NEEDED, needsEmail: true }, { status: 400 })
+      }
+
+      // 1. Search by email — exact match (when one was given)
       try {
-        const byEmail = await searchClients(email)
+        const byEmail = hasEmail ? await searchClients(email) : []
         const emailMatch = byEmail.find(c =>
           c.Email?.toLowerCase() === email.toLowerCase()
         )
@@ -143,7 +158,7 @@ export async function POST(request: NextRequest) {
         const client = await addClient({
           FirstName: firstName,
           LastName: lastName,
-          Email: email,
+          ...(hasEmail ? { Email: email } : {}),
           MobilePhone: phone,
           BirthDate: birthDate,
           Gender: gender,
@@ -169,7 +184,7 @@ export async function POST(request: NextRequest) {
         // find the existing record now, log the user into it instead of erroring.
         if (/duplicate client/i.test(errorMessage)) {
           try {
-            const byEmail = await searchClients(email)
+            const byEmail = hasEmail ? await searchClients(email) : []
             const emailMatch = byEmail.find(c =>
               c.Email?.toLowerCase() === email.toLowerCase()
             )
@@ -207,8 +222,16 @@ export async function POST(request: NextRequest) {
           )
         }
 
+        // Mindbody refused a client without an email because of the email
+        // (the business may require one): the page asks for it and tries
+        // again. Any other refusal, or an outage, is shown as it is.
+        const needsEmail = !hasEmail && /email|correo/i.test(errorMessage)
         return NextResponse.json(
-          { error: ERROR_MESSAGES.REGISTRATION_FAILED, details: errorMessage },
+          {
+            error: ERROR_MESSAGES.REGISTRATION_FAILED,
+            details: errorMessage,
+            ...(needsEmail ? { needsEmail: true } : {}),
+          },
           { status: 500 }
         )
       }

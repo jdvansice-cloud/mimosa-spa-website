@@ -162,6 +162,27 @@ export const LEGAL_TERMS: Localized<LegalDoc> = {
   },
 }
 
+// Shown only while the booking panel is on (FEATURES.bookingPanel): it is the
+// rule for appointments paid online. Inserted after the 24-hour line.
+export const LEGAL_CANCELLATION_PREPAID: Localized<string> = {
+  es: 'Si pagaste tu cita en línea y cancelas con al menos 24 horas de anticipación, el tratamiento pagado queda en tu cuenta para reagendar. Las cancelaciones con menos de 24 horas o las inasistencias consumen el tratamiento pagado.',
+  en: "If you paid for your appointment online and cancel at least 24 hours ahead, the paid treatment stays on your account to rebook. Cancellations with less than 24 hours' notice, or no-shows, use up the paid treatment.",
+}
+
+export function getCancellationDoc(locale: string, bookingPanel: boolean): LegalDoc {
+  const lang = locale === 'en' ? 'en' : 'es'
+  const doc = LEGAL_CANCELLATION[lang]
+  if (!bookingPanel) return doc
+  const [first, ...rest] = doc.sections
+  return {
+    ...doc,
+    sections: [
+      { ...first, body: [first.body[0], LEGAL_CANCELLATION_PREPAID[lang], ...first.body.slice(1)] },
+      ...rest,
+    ],
+  }
+}
+
 export const LEGAL_CANCELLATION: Localized<LegalDoc> = {
   es: {
     title: 'Política de Cancelación',

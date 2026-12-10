@@ -18,18 +18,17 @@ import {
 } from '@/lib/booking/rate-limit'
 import { buildAppointmentNotes } from '@/lib/booking/notes'
 import { sanitizeGiftCode } from '@/lib/giftshop/giftCode'
+import { isInternalRequest } from '@/lib/booking/internalAuth'
+import { rescheduleTarget, type RescheduleTarget } from '@/lib/booking/rescheduleTarget'
+import { sessionClientId } from '@/lib/portal/ownClient'
 
-// Lazy-initialized Supabase client to avoid build-time errors
-let supabaseAdmin: SupabaseClient | null = null
-
-function getSupabaseAdmin() {
-  if (!supabaseAdmin) {
-    supabaseAdmin = createClient(
-      process.env.NEXT_PUBLIC_SUPABASE_URL!,
-      process.env.SUPABASE_SERVICE_ROLE_KEY!
-    )
-  }
-  return supabaseAdmin
+// Made when used, never at build time; one per use, as ordersAdminClient()
+// does (the service-role client keeps nothing between requests).
+function getSupabaseAdmin(): SupabaseClient {
+  return createClient(
+    process.env.NEXT_PUBLIC_SUPABASE_URL!,
+    process.env.SUPABASE_SERVICE_ROLE_KEY!
+  )
 }
 
 // Service type from request body
@@ -39,26 +38,40 @@ interface BookingService {
   name?: string
 }
 
+/** How the route answers a replacement it does not honour (see rescheduleTarget). */
+const REPLACEMENT_REFUSED: Record<Extract<RescheduleTarget, { ok: false }>['reason'], { status: number; error: string }> = {
+  not_found: { status: 404, error: 'No encontramos la cita que quieres cambiar.' },
+  not_yours: { status: 403, error: 'Esta cita no se puede cambiar aquí.' },
+  paid: { status: 403, error: 'Para cambiar una cita pagada, escríbenos por WhatsApp' },
+  started: { status: 409, error: 'Esta cita ya comenzó y no se puede cambiar.' },
+}
+
 // POST /api/mindbody/book
 export async function POST(request: NextRequest) {
-  // Apply rate limiting first
-  const clientId_rl = getClientIdentifier(request)
-  const rateLimitResult = checkRateLimit(`book:${clientId_rl}`, RATE_LIMIT_BOOKING)
+  // A call from the site's own server (the pay-at-the-spa reserve route, a
+  // paid order) carries its credential and comes from the server's own
+  // address: counted per address, every such booking shared one bucket of
+  // five a minute. Browsers are limited per address, first, as always.
+  const internal = isInternalRequest(request)
+  if (!internal) {
+    const clientId_rl = getClientIdentifier(request)
+    const rateLimitResult = checkRateLimit(`book:${clientId_rl}`, RATE_LIMIT_BOOKING)
 
-  if (!rateLimitResult.success) {
-    return NextResponse.json(
-      { error: 'Demasiadas solicitudes. Por favor espera unos minutos.' },
-      {
-        status: 429,
-        headers: createRateLimitHeaders(rateLimitResult)
-      }
-    )
+    if (!rateLimitResult.success) {
+      return NextResponse.json(
+        { error: 'Demasiadas solicitudes. Por favor espera unos minutos.' },
+        {
+          status: 429,
+          headers: createRateLimitHeaders(rateLimitResult)
+        }
+      )
+    }
   }
 
   try {
     const body = await request.json()
     const {
-      clientId,
+      clientId: bodyClientId,
       locationId,
       services, // Array of { sessionTypeId, duration, name }
       staffId,
@@ -68,9 +81,9 @@ export async function POST(request: NextRequest) {
       promotionName,
       promoServiceIds,
       globalDiscountPercent,
-      // Client info for WhatsApp notification
-      clientName,
-      clientPhone,
+      // Client info for WhatsApp notification (when left out, the client's own in Mindbody)
+      clientName: bodyClientName,
+      clientPhone: bodyClientPhone,
       locationName,
       therapistName,
       totalDuration,
@@ -84,6 +97,23 @@ export async function POST(request: NextRequest) {
     } = body
 
     const giftCodeNote = sanitizeGiftCode(giftCode)
+
+    // Who the booking is for. A browser books for the client its session is
+    // linked to, whatever the body says; only the site's own server (a paid
+    // order, booked for the client /api/checkout took from the session) names
+    // the client in the body. Nothing is asked of Mindbody before this.
+    let clientId: unknown = bodyClientId
+    if (!internal) {
+      try {
+        clientId = await sessionClientId()
+      } catch (err) {
+        console.error('Booking: could not read the linked client:', err instanceof Error ? err.message : err)
+        return NextResponse.json({ error: 'Error al obtener perfil' }, { status: 500 })
+      }
+      if (clientId === null) {
+        return NextResponse.json({ error: 'Se requiere iniciar sesión para reservar' }, { status: 401 })
+      }
+    }
 
     // Validate required fields
     const validation = validateRequired(
@@ -112,6 +142,34 @@ export async function POST(request: NextRequest) {
         },
         { status: 400 }
       )
+    }
+
+    // A replacement removes the old appointment once the new one is booked:
+    // honoured only for this client's own appointment that has not started
+    // and was not paid online. Checked before anything is booked or removed.
+    let replaceId: number | null = null
+    let replacedBookingId: string | null = null
+    // Every appointment of the replaced booking, from its own row (never from the request).
+    let replacedAppointmentIds: number[] = []
+    if (replaceAppointmentId !== undefined && replaceAppointmentId !== null && replaceAppointmentId !== '') {
+      replaceId = Number(replaceAppointmentId)
+      if (!Number.isSafeInteger(replaceId) || replaceId <= 0) {
+        return NextResponse.json({ error: 'Cita a cambiar inválida' }, { status: 400 })
+      }
+      let target: RescheduleTarget
+      try {
+        target = await rescheduleTarget(getSupabaseAdmin(), replaceId, clientId, new Date())
+      } catch (err) {
+        console.error('Booking: could not check the appointment to replace:', err instanceof Error ? err.message : err)
+        return NextResponse.json({ error: 'No pudimos revisar la cita a cambiar. Intenta de nuevo.' }, { status: 500 })
+      }
+      if (!target.ok) {
+        const refused = REPLACEMENT_REFUSED[target.reason]
+        return NextResponse.json({ error: refused.error, reason: target.reason }, { status: refused.status })
+      }
+      replacedBookingId = target.booking.id
+      // The asked appointment first; the others only for a booking the site made (rescheduleTarget).
+      replacedAppointmentIds = [replaceId, ...(target.appointmentIds ?? []).filter((id) => id !== replaceId)]
     }
 
     // CRITICAL: Verify the client exists in Mindbody and has a name
@@ -149,6 +207,18 @@ export async function POST(request: NextRequest) {
         )
       }
     }
+
+    // The confirmation (or change message) goes to the client's own name and
+    // phone in Mindbody. Only the site's own server may name others: a paid
+    // order sends its buyer's, checked by /api/checkout. A browser's body is
+    // not read for them, or a signed-in visitor could send the message to any
+    // number.
+    const clientName: string | undefined =
+      (internal ? bodyClientName : undefined) ||
+      `${mindbodyClient.FirstName ?? ''} ${mindbodyClient.LastName ?? ''}`.trim() ||
+      undefined
+    const clientPhone: string | undefined =
+      (internal ? bodyClientPhone : undefined) || mindbodyClient.MobilePhone || undefined
 
     // Warn if client has no name (but don't block - Mindbody might still work)
     if (!mindbodyClient.FirstName && !mindbodyClient.LastName) {
@@ -253,8 +323,10 @@ export async function POST(request: NextRequest) {
       resolvedStaffId = staffCandidates[0]
       console.log('Server-side staff fallback resolved:', resolvedStaffId, 'candidates:', staffCandidates.length)
       if (!resolvedStaffId) {
+        // Nobody is free at that time any more: the slot is gone, as when
+        // Mindbody refuses it below (checkout then offers "Elige otra hora").
         return NextResponse.json(
-          { error: 'Ese horario ya no está disponible. Por favor elige otro horario.' },
+          { error: 'Ese horario ya no está disponible. Por favor elige otro horario.', timeUnavailable: true },
           { status: 409 }
         )
       }
@@ -471,7 +543,7 @@ export async function POST(request: NextRequest) {
 
       // For new bookings (not replacements) send confirmation immediately.
       // For replacements, the change message is sent after the old appointment is cancelled below.
-      if (!replaceAppointmentId) {
+      if (replaceId === null) {
         try {
           const watiResult = await sendBookingConfirmation(watiNotificationData)
           whatsappSent = watiResult.result
@@ -486,7 +558,7 @@ export async function POST(request: NextRequest) {
 
     // Email fallback: customer has no phone, or the WhatsApp send failed —
     // they still hear from us if Mindbody has their email.
-    if (!whatsappSent && !replaceAppointmentId && isEmailConfigured() && mindbodyClient?.Email) {
+    if (!whatsappSent && replaceId === null && isEmailConfigured() && mindbodyClient?.Email) {
       try {
         const hasOffset = /[Z]$/.test(startDateTime) || /[+-]\d{2}:\d{2}$/.test(startDateTime)
         const bookingDate = new Date(hasOffset ? startDateTime : `${startDateTime}-05:00`)
@@ -560,61 +632,56 @@ export async function POST(request: NextRequest) {
       console.error('Error saving booking to Supabase:', supabaseError)
     }
 
-    // Cancel old appointment if this is a replacement
+    // Cancel the old booking if this is a replacement (checked above: this
+    // client's, not started, not paid). The asked appointment first: when it
+    // can't be cancelled nothing else is. Then, for a booking the site made,
+    // its other appointments (the site books one per treatment and add-on).
+    // The ids come from that booking's own row, never from the request. The
+    // row is marked cancelled, and the change message sent, only when all of
+    // them are gone.
     let replacedOldAppointment = false
-    if (replaceAppointmentId) {
-      const oldId = parseInt(replaceAppointmentId, 10)
-      if (!isNaN(oldId)) {
-        // Fetch old booking details before cancelling (for notification)
-        let oldBooking: { id: string; appointment_start: string; location_name: string | null } | null = null
+    if (replaceId !== null) {
+      // Don't fail the response on a cancel that fails: the new booking is already created.
+      const cancelOld = async (oldId: number): Promise<boolean> => {
+        try {
+          if (await removeAppointment(oldId)) return true
+          console.warn('Could not cancel old appointment', oldId, '— new booking still confirmed')
+        } catch (cancelErr) {
+          console.error('Error cancelling old appointment', oldId, cancelErr)
+        }
+        return false
+      }
+      const [askedId, ...otherIds] = replacedAppointmentIds
+      if (await cancelOld(askedId)) {
+        let removedAll = true
+        for (const oldId of otherIds) {
+          if (!(await cancelOld(oldId))) removedAll = false
+        }
+        replacedOldAppointment = removedAll
+      }
+      if (replacedOldAppointment) {
+        // Update old booking status in Supabase (the row the check above found)
         try {
           const supabase = getSupabaseAdmin()
-          const { data } = await supabase
+          await supabase
             .from('bookings')
-            .select('id, appointment_start, location_name')
-            .contains('mindbody_appointment_ids', [oldId])
-            .eq('status', 'confirmed')
-            .single()
-          oldBooking = data
-        } catch {
-          // Non-fatal — proceed with cancellation
+            .update({ status: 'cancelled' })
+            .eq('id', replacedBookingId)
+        } catch (updateErr) {
+          console.error('Error updating old booking status:', updateErr)
         }
 
-        try {
-          replacedOldAppointment = await removeAppointment(oldId)
-
-          if (replacedOldAppointment) {
-            // Update old booking status in Supabase
-            if (oldBooking) {
-              try {
-                const supabase = getSupabaseAdmin()
-                await supabase
-                  .from('bookings')
-                  .update({ status: 'cancelled' })
-                  .eq('id', oldBooking.id)
-              } catch (updateErr) {
-                console.error('Error updating old booking status:', updateErr)
-              }
+        // Send a single "cambio de cita" message with the new appointment details
+        if (watiNotificationData) {
+          try {
+            const watiResult = await sendBookingChange(watiNotificationData)
+            whatsappSent = watiResult.result
+            if (!watiResult.result) {
+              console.warn('WhatsApp change notification failed:', watiResult.error)
             }
-
-            // Send a single "cambio de cita" message with the new appointment details
-            if (watiNotificationData) {
-              try {
-                const watiResult = await sendBookingChange(watiNotificationData)
-                whatsappSent = watiResult.result
-                if (!watiResult.result) {
-                  console.warn('WhatsApp change notification failed:', watiResult.error)
-                }
-              } catch (changeWatiErr) {
-                console.error('Error sending change WhatsApp:', changeWatiErr)
-              }
-            }
-          } else {
-            console.warn('Could not cancel old appointment', oldId, '— new booking still confirmed')
+          } catch (changeWatiErr) {
+            console.error('Error sending change WhatsApp:', changeWatiErr)
           }
-        } catch (cancelErr) {
-          console.error('Error cancelling old appointment:', cancelErr)
-          // Don't fail the response — new booking is already created
         }
       }
     }

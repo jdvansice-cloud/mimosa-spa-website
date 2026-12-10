@@ -18,6 +18,7 @@ import { loadTreatmentCardOptions, panamaToday, readTreatmentsCardId } from '@/l
 import type { TreatmentCardOptions } from '@/lib/giftshop/treatmentCard'
 import { pickupBranches } from '@/lib/giftshop/pickupBranches'
 import { cleanSenderName, senderNameAvailable } from '@/lib/giftshop/senderName'
+import { sessionClientId } from '@/lib/portal/ownClient'
 
 /**
  * POST /api/checkout — create a unified order (services + gift cards) and
@@ -136,10 +137,20 @@ export async function POST(request: NextRequest) {
     return NextResponse.json({ error: 'La bolsa está vacía' }, { status: 400 })
   }
 
-  // Services require a verified Mindbody client (same rule as the widget).
-  const clientId = body.clientId ? Number(body.clientId) : null
-  if (hasServices && (!clientId || !Number.isInteger(clientId) || clientId <= 0)) {
-    return NextResponse.json({ error: 'Se requiere iniciar sesión para reservar servicios' }, { status: 401 })
+  // Services are booked for the client signed in, never for one the request
+  // names: the pipeline books the order for this client. A gift-card-only
+  // order is unchanged: it keeps the id the bag sends, and nothing is booked.
+  let clientId: number | null = body.clientId ? Number(body.clientId) : null
+  if (hasServices) {
+    try {
+      clientId = await sessionClientId()
+    } catch (e) {
+      console.error('Checkout: could not read the linked client:', e instanceof Error ? e.message : e)
+      return NextResponse.json({ error: 'Error al obtener perfil' }, { status: 500 })
+    }
+    if (!clientId) {
+      return NextResponse.json({ error: 'Se requiere iniciar sesión para reservar servicios' }, { status: 401 })
+    }
   }
 
   // ---- Gift-card gates: shop switch and per-buyer abuse guard ----

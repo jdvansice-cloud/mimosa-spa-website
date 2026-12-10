@@ -1,0 +1,62 @@
+import { describe, it, expect } from 'vitest'
+import { parseReservarParams } from './reservarParams'
+
+const q = (s: string) => parseReservarParams(new URLSearchParams(s))
+
+describe('parseReservarParams', () => {
+  it('nothing asked: the menu alone', () =>
+    expect(q('')).toEqual({ open: null, promoCode: null, giftCode: null }))
+
+  it('?serviceId= opens on that treatment', () => expect(q('serviceId=49').open).toEqual({ kind: 'service', serviceId: 49 }))
+
+  it('a serviceId that is not a number is ignored', () => {
+    expect(q('serviceId=abc').open).toBeNull()
+    expect(q('serviceId=0').open).toBeNull()
+    expect(q('serviceId=-3').open).toBeNull()
+    expect(q('serviceId=4.5').open).toBeNull()
+  })
+
+  it('?promotionId= opens promotion mode, ahead of a serviceId', () => {
+    const id = '0b6a3c1e-7f2d-4a8e-9c11-2d5f7a9b3e40'
+    expect(q(`promotionId=${id}`).open).toEqual({ kind: 'promotion', promotionId: id })
+    expect(q(`serviceId=49&promotionId=${id}`).open).toEqual({ kind: 'promotion', promotionId: id })
+  })
+
+  it('a promotionId that could change the request path is ignored', () => {
+    expect(q('promotionId=..%2F..%2Fadmin').open).toBeNull()
+    expect(q('promotionId=a%3Fb').open).toBeNull()
+    expect(q('promotionId=..%2Fx&serviceId=49').open).toEqual({ kind: 'service', serviceId: 49 })
+  })
+
+  it('?replace= opens reschedule mode, ahead of everything else', () => {
+    expect(q('replace=123456').open).toEqual({ kind: 'reschedule', appointmentId: 123456 })
+    expect(q('replace=123456&serviceId=49&promotionId=abc').open).toEqual({ kind: 'reschedule', appointmentId: 123456 })
+  })
+
+  it('a replace that is not an appointment number still means reschedule, with no appointment', () => {
+    expect(q('replace=abc').open).toEqual({ kind: 'reschedule', appointmentId: null })
+    expect(q('replace=0').open).toEqual({ kind: 'reschedule', appointmentId: null })
+    expect(q('replace=99999999999999999999').open).toEqual({ kind: 'reschedule', appointmentId: null })
+  })
+
+  it('an empty replace is no replace', () => expect(q('replace=&serviceId=49').open).toEqual({ kind: 'service', serviceId: 49 }))
+
+  it('?promo= is kept upper case, as today; a malformed one is dropped', () => {
+    expect(q('promo=navidad25').promoCode).toBe('NAVIDAD25')
+    expect(q('promo=ab').promoCode).toBeNull()
+    expect(q('promo=a%20b%20c').promoCode).toBeNull()
+    expect(q(`promo=${'x'.repeat(33)}`).promoCode).toBeNull()
+  })
+
+  it('?gc= is sanitized as today', () => {
+    expect(q('gc=mo000023').giftCode).toBe('MO000023')
+    expect(q('gc=%3Cscript%3E').giftCode).toBeNull()
+  })
+
+  it('codes ride along with any mode', () =>
+    expect(q('serviceId=49&promo=VERANO&gc=PCE0001')).toEqual({
+      open: { kind: 'service', serviceId: 49 },
+      promoCode: 'VERANO',
+      giftCode: 'PCE0001',
+    }))
+})

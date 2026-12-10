@@ -11,6 +11,7 @@ import { PhoneInput } from '@/components/shared/PhoneInput'
 import type { MindbodyClient } from '@/types/booking'
 import { getClient } from '@/lib/supabase/client'
 import { channelsAfterRegistration } from '@/lib/portal/signInChannels'
+import type { ClientOption, SelectedClient } from '@/lib/signin/machine'
 
 type AuthState =
   | 'credential'
@@ -23,22 +24,6 @@ type AuthState =
   | 'confirm-identity'
 
 type OtpChannel = 'email' | 'whatsapp'
-
-interface ClientOption {
-  Id: number
-  FirstName: string
-  LastName: string
-  displayName: string
-  Email: string | null
-  MobilePhone: string | null
-}
-
-interface SelectedClient {
-  clientId: number
-  clientName: string
-  email: string | null
-  phone: string | null
-}
 
 function AuthStepContent() {
   const searchParams = useSearchParams()

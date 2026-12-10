@@ -16,7 +16,9 @@ vi.mock('@/lib/efactura/emit', async () => (await import('@/lib/testing/orderPip
 vi.mock('@/lib/email/resend', async () => (await import('@/lib/testing/orderPipelineWorld')).emailModule)
 vi.mock('@/lib/booking/wati', async () => (await import('@/lib/testing/orderPipelineWorld')).watiModule)
 vi.mock('next/cache', async () => (await import('@/lib/testing/orderPipelineWorld')).nextCacheModule)
-vi.mock('@/lib/nav', () => ({ SITE_URL: 'https://mimosa.example' }))
+// The booking panel on, so its pieces render here too; one block below turns it off.
+const flags = vi.hoisted(() => ({ bookingPanel: true }))
+vi.mock('@/lib/nav', () => ({ SITE_URL: 'https://mimosa.example', FEATURES: flags }))
 
 // `after` only runs inside a request Next is serving. Here it keeps the work,
 // so a test can look at the page first and issue the cards when it chooses.
@@ -35,6 +37,15 @@ vi.mock('@/components/checkout/RefreshWhilePreparing', async () => {
   return { RefreshWhilePreparing: () => createElement('meta', { name: 'reloads-itself' }) }
 })
 vi.mock('@/components/checkout/ClearBagOnMount', () => ({ ClearBagOnMount: () => null }))
+vi.mock('@/components/checkout/BookingCompletedOnce', async () => {
+  const { createElement } = await import('react')
+  return { BookingCompletedOnce: () => createElement('meta', { name: 'booking-completed' }) }
+})
+// The appointment booked at the spa lives in the browser's storage: here it leaves a mark where it would show.
+vi.mock('@/components/checkout/BookedSummary', async () => {
+  const { createElement } = await import('react')
+  return { BookedSummary: () => createElement('meta', { name: 'booked-summary' }) }
+})
 vi.mock('@/components/shared/WhatsAppBookingLink', () => ({ WhatsAppBookingLink: () => null }))
 vi.mock('next/link', async () => {
   const { createElement } = await import('react')
@@ -79,6 +90,8 @@ const open = async (address: string) => {
     text: html.replace(/<[^>]+>/g, ' ').replace(/&#x27;/g, "'").replace(/&amp;/g, '&').replace(/\s+/g, ' ').trim(),
     cardLinks: [...html.matchAll(/href="(\/gift\/[^"]+)"/g)].map((m) => m[1]),
     reloadsItself: html.includes('name="reloads-itself"'),
+    bookingCompleted: html.includes('name="booking-completed"'),
+    bookedSummary: html.includes('name="booked-summary"'),
   }
 }
 const signedLink = (locale = 'es') =>
@@ -114,6 +127,12 @@ describe('the thank-you page of two gift cards, right after the payment', () => 
     expect(page.text).toContain('¡Pago recibido!')
     expect(page.text).toContain('El comprobante llega a ana@example.com en unos minutos.')
     expect(page.text).not.toContain('Enviamos el comprobante')
+  })
+
+  it('counts no booking: gift cards only', async () => {
+    const page = await open(await comeBack())
+
+    expect(page.bookingCompleted).toBe(false)
   })
 
   it('lists both cards, numbered, as being prepared, with no link yet', async () => {
@@ -244,5 +263,65 @@ describe('the thank-you page of a massage and a gift card whose charge did not g
     expect(page.text).not.toContain(PREPARING)
     expect(page.text).toContain(SLOW)
     expect(page.reloadsItself).toBe(false)
+  })
+
+  it('counts the booking, paid online (booking_completed)', async () => {
+    seedMixedOrder({ status: 'booked', booked_at: '2026-12-02T20:31:05.000Z' }, { status: 'authorized' })
+    seedCardEngine()
+
+    const page = await open(signedLink())
+
+    expect(page.bookingCompleted).toBe(true)
+  })
+})
+
+// The booking panel off (as committed until launch): today's page, with no
+// booked-at-the-spa box and no booking event.
+describe('the thank-you page with the booking panel off', () => {
+  beforeEach(() => {
+    flags.bookingPanel = false
+  })
+  afterEach(() => {
+    flags.bookingPanel = true
+  })
+
+  it("a paid massage and gift card: today's page, no booking box and no booking event", async () => {
+    seedMixedOrder({ status: 'booked', booked_at: '2026-12-02T20:31:05.000Z' }, { status: 'authorized' })
+    seedCardEngine()
+
+    const page = await open(signedLink())
+
+    expect(page.text).toContain('¡Pago recibido!')
+    expect(page.text).toContain('Tu cita está confirmada — también la enviamos a tu WhatsApp.')
+    expect(page.bookedSummary).toBe(false)
+    expect(page.bookingCompleted).toBe(false)
+  })
+
+  it('a payment still confirming: no booking box either', async () => {
+    seedCardPurchase(2)
+
+    const page = await open('https://mimosa.example/es/checkout/gracias?o=MO-0004AB&k=0000000000000000')
+
+    expect(page.text).toContain('Estamos confirmando tu pago')
+    expect(page.bookedSummary).toBe(false)
+  })
+})
+
+describe('the thank-you page with the booking panel on', () => {
+  it('shows the booked-at-the-spa box above the gift cards when paid', async () => {
+    seedCardPurchase(2)
+
+    const page = await open(await comeBack())
+
+    expect(page.text).toContain('¡Pago recibido!')
+    expect(page.bookedSummary).toBe(true)
+  })
+
+  it('and while the payment is confirming (the appointment stands either way)', async () => {
+    seedCardPurchase(2)
+
+    const page = await open('https://mimosa.example/es/checkout/gracias?o=MO-0004AB&k=0000000000000000')
+
+    expect(page.bookedSummary).toBe(true)
   })
 })

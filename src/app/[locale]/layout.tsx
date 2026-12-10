@@ -2,11 +2,13 @@ import { notFound } from 'next/navigation'
 import { NextIntlClientProvider } from 'next-intl'
 import { getMessages } from 'next-intl/server'
 import { Cormorant_Garamond, Lato } from 'next/font/google'
-import { Header, Footer, MobileBottomNav } from '@/components/layout'
+import { Header, Footer, MobileBottomNav, StickyBookBar } from '@/components/layout'
 import { getServerSettings } from '@/lib/settings'
 import { GoogleTagManager, PageViewTracker } from '@/components/analytics'
 import { SITE_URL, FEATURES } from '@/lib/nav'
+import { currentGiftHero } from '@/lib/home/currentGiftHero'
 import { BagDrawer } from '@/components/bag/BagDrawer'
+import { BookingPanel } from '@/components/bookingPanel/BookingPanel'
 import '@/app/globals.css'
 
 const cormorant = Cormorant_Garamond({
@@ -90,6 +92,7 @@ export default async function LocaleLayout({
 
   const messages = await getMessages()
   await getServerSettings()
+  const gift = FEATURES.homeRedesign ? await currentGiftHero() : null
 
   return (
     <html lang={locale} className={`${cormorant.variable} ${lato.variable}`}>
@@ -114,8 +117,13 @@ export default async function LocaleLayout({
               {children}
             </main>
             <Footer />
-            <MobileBottomNav />
+            {FEATURES.homeRedesign ? (
+              <StickyBookBar locale={locale} giftSeason={!!gift} />
+            ) : (
+              <MobileBottomNav />
+            )}
             {FEATURES.bag && <BagDrawer locale={locale} />}
+            {FEATURES.bookingPanel && <BookingPanel locale={locale} />}
           </div>
         </NextIntlClientProvider>
       </body>

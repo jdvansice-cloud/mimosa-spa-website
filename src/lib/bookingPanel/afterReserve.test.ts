@@ -1,0 +1,53 @@
+import { describe, it, expect } from 'vitest'
+import type { BagSession } from '@/lib/bag/store'
+import { afterReserve, bookedRecord, parseBooked } from './afterReserve'
+
+const session: BagSession = {
+  locationId: 1,
+  locationName: 'Costa del Este',
+  services: [{ sessionTypeId: 49, name: 'Masaje Relax 60', priceCents: 9000, durationMinutes: 60 }],
+  staffId: 100000064,
+  staffRequested: true,
+  staffName: 'Yessenia',
+  startDateTime: '2026-12-10T17:00:00',
+}
+
+describe('afterReserve', () => {
+  it('no gift cards: the appointment leaves the bag and the confirmation shows', () =>
+    expect(afterReserve({ giftCards: [] })).toEqual({ clearAppointment: true, next: 'confirmation' }))
+
+  it('with gift cards: the appointment still leaves the bag, then the cards are paid', () =>
+    expect(afterReserve({ giftCards: [{ key: 'a' }] })).toEqual({ clearAppointment: true, next: 'pay-gift-cards' }))
+
+  it('several gift cards: same answer, so a retry pays only the cards', () =>
+    expect(afterReserve({ giftCards: [{}, {}] })).toEqual({ clearAppointment: true, next: 'pay-gift-cards' }))
+})
+
+describe('mimosa-booked record', () => {
+  it('keeps the confirmation number, the appointment and when it was booked', () =>
+    expect(bookedRecord('MIM-ABC', session, new Date('2026-12-09T15:00:00Z'))).toEqual({
+      confirmationNumber: 'MIM-ABC',
+      session,
+      at: '2026-12-09T15:00:00.000Z',
+    }))
+
+  it('reads back what was written', () => {
+    const record = bookedRecord('MIM-ABC', session, new Date('2026-12-09T15:00:00Z'))
+    expect(parseBooked(JSON.stringify(record))).toEqual(record)
+  })
+
+  it('reads a record whose number is empty (booked, number not given)', () => {
+    const record = bookedRecord('', session, new Date('2026-12-09T15:00:00Z'))
+    expect(parseBooked(JSON.stringify(record))).toEqual(record)
+  })
+
+  it('nothing for a missing key, bad JSON or a record without an appointment', () => {
+    expect(parseBooked(null)).toBeNull()
+    expect(parseBooked('')).toBeNull()
+    expect(parseBooked('{nope')).toBeNull()
+    expect(parseBooked(JSON.stringify({ confirmationNumber: 'MIM-1', at: 'x' }))).toBeNull()
+    expect(parseBooked(JSON.stringify({ confirmationNumber: 'MIM-1', at: 'x', session: { services: [] } }))).toBeNull()
+    expect(parseBooked(JSON.stringify({ confirmationNumber: 7, at: 'x', session }))).toBeNull()
+    expect(parseBooked(JSON.stringify({ confirmationNumber: 'MIM-1', session }))).toBeNull()
+  })
+})

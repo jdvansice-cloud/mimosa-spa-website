@@ -1,4 +1,47 @@
-import type { BagGiftCard } from '@/lib/bag/store'
+import type { BagGiftCard, BagSession } from '@/lib/bag/store'
+
+export interface CheckoutOrderInput {
+  locale: string
+  /** The appointment paid in this order; null for gift cards alone (also right after a pay-at-the-spa booking). */
+  session: BagSession | null
+  clientId: number | null
+  buyer: { name: string; email: string; phone: string; marketingOptIn: boolean }
+  giftCards: BagGiftCard[]
+  /** Numbers of the gift cards applied to pay the treatments. */
+  redemptions: string[]
+  promoCode?: string
+}
+
+/**
+ * The POST /api/checkout body. A code and a gift card balance pay treatments
+ * only (no code takes anything off a gift card), so an order of gift cards
+ * alone carries neither: a code left over from the appointment — booked at the
+ * spa a moment ago — would be refused (422) and stop the cards' payment.
+ */
+export function checkoutOrderBody(i: CheckoutOrderInput) {
+  const s = i.session
+  return {
+    locale: i.locale,
+    locationId: s?.locationId ?? 1,
+    clientId: i.clientId ?? undefined,
+    buyerName: i.buyer.name,
+    buyerEmail: i.buyer.email,
+    buyerPhone: i.buyer.phone || undefined,
+    marketingOptIn: i.buyer.marketingOptIn,
+    session: s
+      ? {
+          services: s.services.map(x => ({ sessionTypeId: x.sessionTypeId, isAddon: !!x.isAddon })),
+          staffId: s.staffId,
+          staffRequested: !!s.staffRequested,
+          startDateTime: s.startDateTime,
+        }
+      : null,
+    giftCards: bagGiftCardsToCheckout(i.giftCards),
+    redemptions: s ? i.redemptions.map(barcode => ({ barcode })) : [],
+    promoCode: s ? i.promoCode : undefined,
+    website: '',
+  }
+}
 
 /** Maps bag gift cards to the POST /api/checkout `giftCards` payload (undefined/empty fields omitted). */
 export function bagGiftCardsToCheckout(items: BagGiftCard[]) {

@@ -6,6 +6,9 @@ import { Loader2 } from 'lucide-react'
 import { useTranslations } from 'next-intl'
 import { usePortalStore, selectIsAuthenticated } from '@/lib/portal/store'
 import { useBookingStore } from '@/lib/booking/store'
+import { loadPromotionForPanel } from '@/lib/bookingPanel/entryOptions'
+import { useBookingPanel } from '@/lib/bookingPanel/store'
+import { FEATURES } from '@/lib/nav'
 import { isPromoBookableOnline } from '@/lib/promotions/quantities'
 import { getLocalizedContent } from '@/lib/utils'
 import type { Promotion } from '@/types'
@@ -27,8 +30,24 @@ export function PromotionBookingButton({ promotion, locale, label, className }: 
   const mindbodyClientId = usePortalStore(state => state.mindbodyClientId)
   const { loadPromotion, reset, setStep } = useBookingStore()
   const [isLoading, setIsLoading] = useState(false)
+  // Booking panel: the promotion couldn't be opened in the panel; WhatsApp takes it.
+  const [panelFailed, setPanelFailed] = useState(false)
+
+  // Booking panel: promotion mode over this page, no sign-in first (it comes
+  // at checkout). Paid at the spa only, which checkout's payment choice says.
+  const openInPanel = useCallback(async () => {
+    setIsLoading(true)
+    const loaded = await loadPromotionForPanel(promotion.id, locale)
+    setIsLoading(false)
+    if (loaded) useBookingPanel.getState().open({ promotion: loaded, entry: 'promotion' })
+    else setPanelFailed(true)
+  }, [promotion.id, locale])
 
   const handleClick = useCallback(async () => {
+    if (FEATURES.bookingPanel) {
+      await openInPanel()
+      return
+    }
     setIsLoading(true)
 
     try {
@@ -74,7 +93,7 @@ export function PromotionBookingButton({ promotion, locale, label, className }: 
     } finally {
       setIsLoading(false)
     }
-  }, [promotion.id, isAuthenticated, mindbodyClientId, locale, router, reset, loadPromotion, setStep])
+  }, [promotion.id, isAuthenticated, mindbodyClientId, locale, router, reset, loadPromotion, setStep, openInPanel])
 
   // A promotion with more than one of the same treatment is for more than
   // one person; the widget books one. Reception books it over WhatsApp.
@@ -85,6 +104,24 @@ export function PromotionBookingButton({ promotion, locale, label, className }: 
         cta="promotion_card"
         className={className}
       />
+    )
+  }
+
+  // The panel couldn't take it (Mindbody didn't answer, the promotion changed): book it by WhatsApp.
+  if (FEATURES.bookingPanel && panelFailed) {
+    return (
+      <div className={className}>
+        <p role="status" className="mb-2 text-center text-xs text-warm-gray">
+          {locale === 'en'
+            ? 'We couldn’t open online booking for this promotion.'
+            : 'No pudimos abrir la reserva en línea de esta promoción.'}
+        </p>
+        <WhatsAppBookingLink
+          message={t('whatsappMessage', { title: getLocalizedContent(promotion, 'title', locale) })}
+          cta="promotion_card"
+          className="w-full"
+        />
+      </div>
     )
   }
 

@@ -21,7 +21,8 @@
       "title": "Tu refugio de paz y bienestar",
       "subtitle": "Descubre la experiencia Mimosa",
       "cta": "Reserva Ahora",
-      "secondaryCta": "Ver Tratamientos"
+      "secondaryCta": "Ver Tratamientos",
+      "allTreatments": "Ver todos los tratamientos"
     },
     "giftHero": {
       "season": {
@@ -47,6 +48,16 @@
       "title": "Promociones del Mes",
       "viewAll": "Ver Todas"
     },
+    "strip": {
+      "title": "Reserva directo",
+      "treatments": "Tratamientos",
+      "promotions": "Promociones",
+      "seeTimes": "Ver horarios",
+      "again": "Reservar de nuevo",
+      "with": "con",
+      "menu": "Ver todo el menú",
+      "minutes": "{n} min"
+    },
     "locations": {
       "title": "Nuestras Ubicaciones",
       "costaDelEste": {
@@ -63,6 +74,10 @@
       "subtitle": "Reserva tu cita hoy y experimenta la diferencia Mimosa",
       "button": "Agendar Cita"
     }
+  },
+  "stickyBar": {
+    "book": "Reservar",
+    "gift": "Regalar"
   },
   "menu": {
     "title": "Menú",

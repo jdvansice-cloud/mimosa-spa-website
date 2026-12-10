@@ -21,7 +21,8 @@
       "title": "Your sanctuary of peace and wellness",
       "subtitle": "Discover the Mimosa experience",
       "cta": "Book Now",
-      "secondaryCta": "View Treatments"
+      "secondaryCta": "View Treatments",
+      "allTreatments": "See all treatments"
     },
     "giftHero": {
       "season": {
@@ -47,6 +48,16 @@
       "title": "Monthly Promotions",
       "viewAll": "View All"
     },
+    "strip": {
+      "title": "Book now",
+      "treatments": "Treatments",
+      "promotions": "Promotions",
+      "seeTimes": "See times",
+      "again": "Book again",
+      "with": "with",
+      "menu": "See the full menu",
+      "minutes": "{n} min"
+    },
     "locations": {
       "title": "Our Locations",
       "costaDelEste": {
@@ -63,6 +74,10 @@
       "subtitle": "Book your appointment today and experience the Mimosa difference",
       "button": "Schedule Appointment"
     }
+  },
+  "stickyBar": {
+    "book": "Book",
+    "gift": "Gift"
   },
   "menu": {
     "title": "Menu",

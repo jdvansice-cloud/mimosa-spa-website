@@ -320,6 +320,21 @@ describe('a massage and a gift card in one bag', () => {
   })
 })
 
+// Invoicing decides by a sale's first line: the appointment's sale must hold
+// the treatment alone, and each card must be sold on its own.
+describe('an appointment and a gift card in one paid order', () => {
+  it('posts the treatment sale without the card line, and the card as its own sale', async () => {
+    seedMixedOrder({ status: 'authorized' }, { status: 'authorized', tilopay_tpt: '6590905', tilopay_method: '||Visa|4242' })
+    seedCardEngine()
+
+    expect(await run()).toEqual({ ok: true })
+
+    expect(world.postedCarts).toEqual([{ items: [expect.objectContaining({ type: 'Service', metadataId: 22 })] }])
+    expect(world.giftCardSales).toHaveLength(1)
+    expect(world.giftCardSales[0]).toMatchObject({ barcodeId: 'MW-000001', amount: 100 })
+  })
+})
+
 // The whole way: Tilopay sends the buyer's browser to the checkout callback,
 // and the buyer waits on the payment page until it answers.
 const comeBack = () => {

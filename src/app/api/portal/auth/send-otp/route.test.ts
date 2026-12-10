@@ -161,6 +161,24 @@ describe('POST /api/portal/auth/send-otp', () => {
     expect(stored().map((row) => row.used)).toEqual([true])
   })
 
+  // The owner's rule for the server log: a client by their Mindbody id only.
+  it("logs WhatsApp's refusal with WATI's reason and the Mindbody id, without the number", async () => {
+    const errored = vi.spyOn(console, 'error').mockImplementation(() => {})
+    // WATI's text for an error may repeat the number it was sent.
+    world.whatsappError = `HTTP 400: Invalid WhatsApp number ${PHONE} (66124546)`
+
+    await ask()
+
+    const lines = errored.mock.calls.map((call: unknown[]) => call.map((a) => (typeof a === 'string' ? a : JSON.stringify(a))).join(' '))
+    expect(lines).toHaveLength(1)
+    expect(lines[0]).toContain('Failed to send WhatsApp OTP')
+    expect(lines[0]).toContain('501')
+    expect(lines[0]).toContain('HTTP 400: Invalid WhatsApp number')
+    expect(lines[0]).not.toContain(PHONE)
+    expect(lines[0]).not.toContain('66124546')
+    expect(lines[0]).not.toContain('Ana')
+  })
+
   // The page shows the visitor whatever this route answers.
   it('tells the visitor that the code was not sent, without the technical reason', async () => {
     vi.spyOn(console, 'error').mockImplementation(() => {})

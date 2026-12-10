@@ -2,6 +2,8 @@
 
 import { create } from 'zustand'
 import { persist, createJSONStorage, type StateStorage } from 'zustand/middleware'
+import { sessionPrice } from './appointmentPrice'
+import { FEATURES } from '@/lib/nav'
 import { track } from '@/lib/track'
 import type { DeliveryMethod } from '@/lib/giftshop/delivery'
 import type { TreatmentSelection } from '@/lib/giftshop/treatmentCard'
@@ -33,6 +35,17 @@ export interface BagSession {
   staffName?: string
   /** Panama local, no offset — widget convention. */
   startDateTime: string
+  /** The promotion this appointment was booked under (booking panel); absent on older bags. */
+  promotionId?: string
+  /** Promotion name and its treatment ids, for display only. */
+  promotionName?: string
+  promoServiceIds?: number[]
+  /**
+   * The promotion's flat price for its treatments, tax-exclusive, in cents
+   * (display only: a promotion is paid at the spa). Absent on bags saved
+   * before it was kept: those total as the sum of their services.
+   */
+  promotionPriceCents?: number
 }
 
 export interface BagGiftCard {
@@ -165,12 +178,23 @@ export const useBagStore = create<BagState>()(
   )
 )
 
+/**
+ * What the bag counts. With the booking panel an appointment is one item (one
+ * visit, a promotion of five treatments included), plus the gift cards.
+ * Without it each service counts, as the live site has always shown.
+ */
+export function bagCount(s: Pick<BagState, 'session' | 'giftCards'>, panel: boolean): number {
+  const services = s.session?.services.length ?? 0
+  return (panel ? Math.min(1, services) : services) + s.giftCards.length
+}
+
 export const selectBagCount = (s: Pick<BagState, 'session' | 'giftCards'>): number =>
-  (s.session?.services.length ?? 0) + s.giftCards.length
+  bagCount(s, FEATURES.bookingPanel)
 
 /** Client-side display totals (cents). Server totals are authoritative at checkout. */
 export function bagDisplayTotals(s: Pick<BagState, 'session' | 'giftCards'>) {
-  const servicesNet = s.session?.services.reduce((sum, x) => sum + x.priceCents, 0) ?? 0
+  // A promotion's treatments at its price (sessionPrice); without one, the sum of the services.
+  const servicesNet = s.session ? sessionPrice(s.session).subtotalCents : 0
   const itbms = Math.round(servicesNet * 0.07)
   const giftCards = s.giftCards.reduce((sum, g) => sum + g.amountCents, 0)
   return {

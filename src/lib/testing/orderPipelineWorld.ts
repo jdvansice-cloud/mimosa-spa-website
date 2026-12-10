@@ -15,6 +15,7 @@
 
 import { fakeSupabase, type FakeOptions, type FakeRow, type FakeTables } from './fakeSupabase'
 import { isSendableWhatsAppNumber } from '@/lib/portal/phones'
+import { isInternalRequest } from '@/lib/booking/internalAuth'
 
 export const world = {
   tables: {} as FakeTables,
@@ -38,6 +39,8 @@ export const world = {
   mindbodySales: [] as MindbodySale[],
   /** Every `startSaleDateTime` the sales were asked for. */
   salesLookups: [] as string[],
+  /** The cart of every treatment sale actually posted (not the dry runs). */
+  postedCarts: [] as Array<{ items: Array<Record<string, unknown>> }>,
   /** Every email handed to the mail service, in order, with its body. */
   emails: [] as Array<{ to: string; subject: string; kind: string; html: string }>,
   /** Addresses the mail service refuses (answers not ok, nothing recorded in `emails`). */
@@ -138,6 +141,7 @@ export function resetWorld(): void {
   world.invoiceUnanswered = false
   world.mindbodySales = []
   world.salesLookups = []
+  world.postedCarts = []
   world.emails = []
   world.refusedEmailsTo = []
   world.throwingEmailsTo = []
@@ -203,7 +207,8 @@ export const supabaseModule = {
 
 export const mindbodyModule = {
   // Agrees with the order's own total, as Mindbody does for a correctly priced cart.
-  checkoutShoppingCart: async (cart: { test?: boolean }) => {
+  checkoutShoppingCart: async (cart: { test?: boolean; items?: Array<Record<string, unknown>> }) => {
+    if (!cart.test) world.postedCarts.push({ items: cart.items ?? [] })
     world.calls.push(cart.test ? 'mindbody:preflight' : 'mindbody:sale')
     return cart.test ? { GrandTotal: serviceTotalCents() / 100 } : { SaleId: 9001 }
   },
@@ -362,14 +367,30 @@ export const efacturaModule = {
   },
 }
 
+/**
+ * The real route books for the client the body names only when the call
+ * carries the site's own credential (CRON_SECRET, see internalAuth.ts), and
+ * answers 401 otherwise. A test that sets CRON_SECRET gets the same check here;
+ * without it there is no credential to check.
+ */
+const refusedByTheBookRoute = (url: unknown, init?: RequestInit): Response | null => {
+  if (!process.env.CRON_SECRET || isInternalRequest(new Request(String(url), init))) return null
+  world.calls.push('book refused')
+  return Response.json({ error: 'Se requiere iniciar sesión para reservar' }, { status: 401 })
+}
+
 /** Stand-in for POST /api/mindbody/book, which the pipeline calls with fetch. */
-export const bookRoute = async () => {
+export const bookRoute = async (url: unknown, init?: RequestInit) => {
+  const refused = refusedByTheBookRoute(url, init)
+  if (refused) return refused
   world.calls.push('book')
   return Response.json({ success: true, appointments: [{ Id: 501 }], confirmationNumber: 'MB-501' })
 }
 
 /** The same route answering that the time was taken while the customer paid. */
-export const slotTakenRoute = async () => {
+export const slotTakenRoute = async (url: unknown, init?: RequestInit) => {
+  const refused = refusedByTheBookRoute(url, init)
+  if (refused) return refused
   world.calls.push('book')
   return Response.json({ success: false, timeUnavailable: true }, { status: 409 })
 }

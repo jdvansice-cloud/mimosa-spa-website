@@ -10,7 +10,7 @@ vi.mock('next/cache', async () => (await import('@/lib/testing/keptDataCache')).
 
 import { forgetKeptAnswers } from '@/lib/testing/keptDataCache'
 import { db, failedReads, startDb } from '@/lib/testing/unansweredDb'
-import { getVisibleTreatments } from './treatments'
+import { getVisibleTreatmentById, getVisibleTreatments } from './treatments'
 
 const BODY = 1
 const FACIALS = 2
@@ -80,5 +80,23 @@ describe('getVisibleTreatments', () => {
     expect(await getVisibleTreatments([BODY])).toEqual([])
     expect(db.reads).toEqual(['treatment_settings'])
     expect(logged).not.toHaveBeenCalled()
+  })
+})
+
+describe('getVisibleTreatmentById', () => {
+  it('finds the visible treatment by its Mindbody id, from the kept menu', async () => {
+    expect((await getVisibleTreatmentById(201))?.service_name).toBe('Facial Hidratante')
+    expect((await getVisibleTreatmentById(101))?.service_name).toBe('Aromaterapia 60')
+    expect(db.reads).toEqual(['treatment_settings'])
+  })
+
+  it('answers null for a hidden or unknown treatment', async () => {
+    expect(await getVisibleTreatmentById(301)).toBeNull()
+    expect(await getVisibleTreatmentById(999)).toBeNull()
+  })
+
+  it('answers null when the menu could not be read', async () => {
+    db.down = true
+    expect(await getVisibleTreatmentById(101)).toBeNull()
   })
 })

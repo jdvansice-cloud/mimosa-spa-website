@@ -5,7 +5,9 @@ import { ordersAdminClient } from '@/lib/orders/pipeline'
 import { ClearBagOnMount } from '@/components/checkout/ClearBagOnMount'
 import { RefreshWhilePreparing } from '@/components/checkout/RefreshWhilePreparing'
 import { WhatsAppBookingLink } from '@/components/shared/WhatsAppBookingLink'
-import { SITE_URL } from '@/lib/nav'
+import { FEATURES, SITE_URL } from '@/lib/nav'
+import { BookedSummary } from '@/components/checkout/BookedSummary'
+import { BookingCompletedOnce } from '@/components/checkout/BookingCompletedOnce'
 import { isPaidStatus, giftForwardUrl } from '@/lib/giftshop/thankYou'
 import { PREPARING_WINDOW_MS, thankYouCards, type IssuedCard } from '@/lib/giftshop/thankYouCards'
 import { pickupSpas } from '@/lib/giftshop/pickupBranches'
@@ -168,6 +170,8 @@ export default async function CheckoutGraciasPage({
               ? 'This can take a minute. Do not pay again — we will email you as soon as it is confirmed.'
               : 'Puede tardar un minuto. No pagues de nuevo — te escribimos por correo apenas se confirme.'}
           </p>
+          {/* The appointment booked before the gift cards went to payment stands either way. */}
+          {FEATURES.bookingPanel && <BookedSummary locale={locale} />}
           {order && (
             <div className="bg-beige/60 rounded-xl p-4 text-sm text-left mb-6">
               <div className="flex justify-between">
@@ -202,6 +206,10 @@ export default async function CheckoutGraciasPage({
         valueCents={order?.total_cents}
         locale={locale}
       />
+      {/* Booking panel: a paid order with an appointment is a booking paid online. */}
+      {FEATURES.bookingPanel && services.length > 0 && (
+        <BookingCompletedOnce orderNumber={order.order_number} locale={locale} locationId={order.location_id} />
+      )}
       {(readFailed || (giftCards.length > 0 && gift.preparing)) && (
         <RefreshWhilePreparing forMs={PREPARING_WINDOW_MS} />
       )}
@@ -227,6 +235,8 @@ export default async function CheckoutGraciasPage({
                     ? `Your receipt will reach ${order.buyer_email} in a few minutes.`
                     : `El comprobante llega a ${order.buyer_email} en unos minutos.`}
             </p>
+            {/* An appointment booked at checkout to be paid at the spa, its gift cards paid here. */}
+            {FEATURES.bookingPanel && <BookedSummary locale={locale} />}
             <div className="bg-beige/60 rounded-xl p-4 text-sm text-left space-y-2 mb-6">
               <div className="flex justify-between">
                 <span className="text-warm-gray">{en ? 'Order' : 'Pedido'}</span>

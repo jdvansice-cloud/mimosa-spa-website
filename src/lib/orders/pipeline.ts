@@ -20,6 +20,8 @@ import {
 } from '@/lib/giftshop/fulfillment'
 import { sendOrderReceipt } from './orderReceipt'
 import { centsToDollars } from './totals'
+import { internalAuthHeaders } from '@/lib/booking/internalAuth'
+import { SITE_URL } from '@/lib/nav'
 import { PANAMA_TIMEZONE } from '@/lib/booking/constants'
 import { stepTimer } from '@/lib/timing'
 import type { EmitOutcome } from '@/lib/efactura/emit'
@@ -221,7 +223,8 @@ export type PipelineOutcome =
 /**
  * Run everything that follows a successful authorization (or a full-gift-card
  * "payment"). Safe to re-run: every step is status/timestamp-guarded.
- * `origin` is the deployment origin for internal API calls (request.nextUrl.origin).
+ * `origin` is the deployment origin (request.nextUrl.origin), used only in the
+ * admin links the log lines give; the booking call goes to SITE_URL.
  *
  * Only for an order whose payment was claimed. The caller claims it first (the
  * verified redirect, Tilopay's own record, a full gift-card cover, an admin
@@ -479,10 +482,13 @@ async function bookOrderServices(
   }
 
   // The book route owns slot races (retry ×3 with alternative therapists),
-  // the bookings row, and the WATI confirmation — reuse it wholesale.
-  const res = await fetch(`${origin}/api/mindbody/book`, {
+  // the bookings row, and the WATI confirmation — reuse it wholesale. It
+  // books for the client the body names only with the site's own credential,
+  // which goes only to the site's own address (SITE_URL), as the reserve
+  // route sends it: never to `origin`, which comes from the request's Host.
+  const res = await fetch(`${SITE_URL}/api/mindbody/book`, {
     method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
+    headers: { 'Content-Type': 'application/json', ...internalAuthHeaders() },
     body: JSON.stringify({
       clientId: Number(order.mindbody_client_id),
       locationId: order.location_id,
