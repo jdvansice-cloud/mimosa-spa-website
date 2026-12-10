@@ -34,13 +34,15 @@ interface PanelFrameProps {
   locale: string
   /** "Paso N de 4" and its bar; left out on a frame that is not one of the steps (ReservarParams' gate). */
   step?: number
+  /** How many steps the counter and its bar count; 4 unless a mode has fewer (couples: 3). */
+  of?: number
   onClose: () => void
   /** The header's "‹"; leave out where there is no step before (step 1, reschedule's step 3). */
   onBack?: () => void
   children: ReactNode
 }
 
-export function PanelFrame({ open, locale, step, onClose, onBack, children }: PanelFrameProps) {
+export function PanelFrame({ open, locale, step, of = 4, onClose, onBack, children }: PanelFrameProps) {
   const en = locale === 'en'
   const panelRef = useRef<HTMLDivElement>(null)
   const openerRef = useRef<HTMLElement | null>(null)
@@ -172,12 +174,12 @@ export function PanelFrame({ open, locale, step, onClose, onBack, children }: Pa
               {step !== undefined ? (
                 <>
                   <p className="whitespace-nowrap text-[11px] uppercase tracking-[0.08em] text-warm-gray">
-                    {en ? `Step ${step} of 4` : `Paso ${step} de 4`}
+                    {en ? `Step ${step} of ${of}` : `Paso ${step} de ${of}`}
                   </p>
                   <div className="h-1 flex-1 overflow-hidden rounded-full bg-beige" aria-hidden>
                     <div
                       className="h-full rounded-full bg-gold-600 transition-[width] duration-300"
-                      style={{ width: `${Math.min(4, Math.max(1, step)) * 25}%` }}
+                      style={{ width: `${(Math.min(of, Math.max(1, step)) / of) * 100}%` }}
                     />
                   </div>
                 </>

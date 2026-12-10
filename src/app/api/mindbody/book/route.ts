@@ -21,6 +21,9 @@ import { sanitizeGiftCode } from '@/lib/giftshop/giftCode'
 import { isInternalRequest } from '@/lib/booking/internalAuth'
 import { rescheduleTarget, type RescheduleTarget } from '@/lib/booking/rescheduleTarget'
 import { sessionClientId } from '@/lib/portal/ownClient'
+import { getQualifiedStaff } from '@/lib/booking/qualifiedStaff'
+import { bookCouple, type CoupleBookingResult } from '@/lib/booking/bookCouple'
+import { companionNameOk, isCouplesLength, type Seat } from '@/lib/booking/couples'
 
 // Made when used, never at build time; one per use, as ordersAdminClient()
 // does (the service-role client keeps nothing between requests).
@@ -44,6 +47,308 @@ const REPLACEMENT_REFUSED: Record<Extract<RescheduleTarget, { ok: false }>['reas
   not_yours: { status: 403, error: 'Esta cita no se puede cambiar aquí.' },
   paid: { status: 403, error: 'Para cambiar una cita pagada, escríbenos por WhatsApp' },
   started: { status: 409, error: 'Esta cita ya comenzó y no se puede cambiar.' },
+}
+
+// Errors worth retrying with a DIFFERENT therapist. Two distinct causes,
+// same remedy:
+//  - the slot was taken between the customer seeing it and confirming
+//    (InvalidBookingTime / "already booked");
+//  - the auto-assigned therapist is free but isn't configured to perform
+//    this service ("does not have availability configured"). Availability
+//    is derived from schedule blocks, which don't know which services a
+//    therapist offers, so "Cualquier disponible" can land on someone who
+//    can't do it. Retrying another candidate is exactly the fix.
+const isRetryableStaffError = (msg: string | undefined) => {
+  if (!msg) return false
+  const m = msg.toLowerCase()
+  return (
+    msg.includes('InvalidBookingTime') ||
+    m.includes('already booked') ||
+    m.includes('does not have availability configured') ||
+    m.includes('staff member does not have')
+  )
+}
+
+/** A booking for two as the reserve route sends it (couples spec 2026-12-09 §8.3–8.4). */
+interface CouplesRequest {
+  /** The booker's treatment: the request's one service. */
+  mine: { sessionTypeId: number; name: string; duration: number }
+  companionName: string
+  companionService: { sessionTypeId: number; name: string; duration: number }
+}
+
+/**
+ * The body's `couples` and its one service (the booker's), checked again
+ * here though the reserve route checked both against the catalogue: exactly
+ * one service with an id and a name, the companion's name (cleaned as the
+ * reserve route cleans it), the companion's treatment with an id and a name,
+ * both the same 60 or 90 minutes, and a total length, when sent, of that
+ * length once (the free-therapist lookup is asked with it, never the sum).
+ * null when any of it is not so.
+ */
+function readCouples(raw: unknown, services: unknown, totalDuration: unknown): CouplesRequest | null {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null
+  const c = raw as Record<string, unknown>
+  const companionName = companionNameOk(c.companionName)
+  if (!companionName) return null
+  const theirs = c.companionService
+  if (!theirs || typeof theirs !== 'object' || Array.isArray(theirs)) return null
+  const { sessionTypeId, name, duration } = theirs as Record<string, unknown>
+  if (typeof sessionTypeId !== 'number' || !Number.isSafeInteger(sessionTypeId) || sessionTypeId <= 0) return null
+  if (typeof name !== 'string' || !name.trim()) return null
+  if (!isCouplesLength(duration)) return null
+  if (!Array.isArray(services) || services.length !== 1) return null
+  const mine = services[0] as Record<string, unknown> | null
+  if (!mine || typeof mine !== 'object') return null
+  const mineId = mine.sessionTypeId
+  if (typeof mineId !== 'number' || !Number.isSafeInteger(mineId) || mineId <= 0) return null
+  if (typeof mine.name !== 'string' || !mine.name.trim()) return null
+  if (mine.duration !== duration) return null
+  if (totalDuration && Number(totalDuration) !== duration) return null
+  return {
+    mine: { sessionTypeId: mineId, name: mine.name, duration },
+    companionName,
+    companionService: { sessionTypeId, name, duration },
+  }
+}
+
+/** The start as the bookings table keeps it (Panama's offset added when missing) and as the messages say it. */
+function panamaStart(startDateTime: string): { stored: string; date: string; time: string } {
+  const hasOffset = /[Z]$/.test(startDateTime) || /[+-]\d{2}:\d{2}$/.test(startDateTime)
+  const stored = hasOffset ? startDateTime : `${startDateTime}-05:00`
+  const at = new Date(stored)
+  return {
+    stored,
+    date: at.toLocaleDateString('es-PA', { timeZone: 'America/Panama', day: 'numeric', month: 'long', year: 'numeric' }),
+    time: at.toLocaleTimeString('es-PA', { timeZone: 'America/Panama', hour: 'numeric', minute: '2-digit', hour12: true }),
+  }
+}
+
+interface ForTwo {
+  couples: CouplesRequest
+  /** The Mindbody client, as checked by the route (a number). */
+  clientId: number
+  mindbodyClient: { Id: string; FirstName?: string | null; Email?: string | null }
+  clientName: string | undefined
+  clientPhone: string | undefined
+  locationId: number
+  locationName: string | undefined
+  startDateTime: string
+  giftCode: string | null
+  pricing: { subtotalBeforeTax: unknown; taxAmount: unknown; totalWithTax: unknown }
+  /** The route's fresh lookup of the therapists free at that start for the length. */
+  freeStaff: () => Promise<number[]>
+}
+
+/**
+ * A booking for two, for the site's own call (couples spec §8.4): both
+ * appointments or neither (bookCouple), then one bookings row the site
+ * recognises as a pair (sitePairIds: an MIM- number, is_couples, a seat on
+ * each service) and one confirmation. The companion's name goes only into the
+ * two Mindbody notes and the booker's WhatsApp: never into a bookings column,
+ * never into the log.
+ */
+async function bookForTwo(t: ForTwo): Promise<NextResponse> {
+  const { couples, clientId, mindbodyClient } = t
+  const { mine, companionService: theirs } = couples
+  const length = theirs.duration
+  const bookerFirstName = mindbodyClient.FirstName ?? ''
+  const noteFor = (seat: Seat) =>
+    buildAppointmentNotes({
+      isPromoService: false,
+      giftCode: t.giftCode,
+      couples: { seat, companionName: couples.companionName, bookerFirstName },
+    })
+
+  let outcome: CoupleBookingResult
+  try {
+    outcome = await bookCouple(
+      {
+        clientId: mindbodyClient.Id,
+        locationId: t.locationId,
+        // The start a single booking hands Mindbody for the same request.
+        startDateTime: new Date(t.startDateTime).toISOString().replace(/\.\d{3}Z$/, ''),
+        mine: { sessionTypeId: mine.sessionTypeId },
+        companion: { sessionTypeId: theirs.sessionTypeId },
+        notes: { booker: noteFor('booker'), companion: noteFor('companion') },
+      },
+      {
+        freeStaff: t.freeStaff,
+        qualified: async (id) => (await getQualifiedStaff(t.locationId, [id])).map((s) => s.id),
+        add: async (a) => {
+          const r = await addMultipleAppointments([a])
+          return r.success ? { success: true, appointment: r.appointments[0] } : { success: false, error: r.error }
+        },
+        remove: removeAppointment,
+        retryable: isRetryableStaffError,
+      }
+    )
+  } catch (err) {
+    // Only the lookups of who is free or able throw, before anything is booked.
+    console.error('Couples booking: the team could not be checked:', err instanceof Error ? err.message : err)
+    return NextResponse.json({ error: 'No pudimos verificar el equipo. Intenta de nuevo.' }, { status: 500 })
+  }
+
+  const when = panamaStart(t.startDateTime)
+  /** Both treatments, each with its seat (the pair marker) and, once booked, its therapist's name. */
+  const rowServices = (therapists?: { booker: string | null; companion: string | null }) => [
+    { sessionTypeId: mine.sessionTypeId, name: mine.name, duration: mine.duration, seat: 'booker' as Seat,
+      ...(therapists ? { therapistName: therapists.booker } : {}) },
+    { sessionTypeId: theirs.sessionTypeId, name: theirs.name, duration: theirs.duration, seat: 'companion' as Seat,
+      ...(therapists ? { therapistName: therapists.companion } : {}) },
+  ]
+  const pricing = {
+    subtotal_before_tax: t.pricing.subtotalBeforeTax || null,
+    tax_amount: t.pricing.taxAmount || null,
+    total_with_tax: t.pricing.totalWithTax || null,
+  }
+
+  if (!outcome.ok) {
+    if (outcome.reason === 'unavailable') {
+      console.warn('Couples booking: no two therapists took that time', { clientId, error: outcome.error })
+      return NextResponse.json(
+        { error: 'Ese horario ya no está disponible para dos. Elige otro horario.', timeUnavailable: true },
+        { status: 409 }
+      )
+    }
+    const leftover = outcome.leftoverAppointmentId
+    if (leftover !== undefined) {
+      // Never silent: the appointment stays in Mindbody until the desk removes it.
+      console.error('Couples booking: an appointment could not be removed', { appointmentId: leftover, clientId })
+    }
+    console.error('Couples booking failed:', outcome.error)
+    // The failed-attempt row, as for a single booking, with the appointment left over if any.
+    try {
+      const { error: insertError } = await getSupabaseAdmin().from('bookings').insert({
+        confirmation_number: `FAIL-${Date.now().toString(36).toUpperCase()}`,
+        status: 'failed',
+        mindbody_client_id: clientId,
+        client_name: t.clientName || null,
+        client_phone: t.clientPhone || null,
+        client_email: mindbodyClient.Email || null,
+        location_id: t.locationId,
+        location_name: t.locationName || null,
+        staff_id: null,
+        therapist_name: null,
+        staff_requested: false,
+        appointment_start: when.stored,
+        services: rowServices(),
+        total_duration: length,
+        mindbody_appointment_ids: leftover !== undefined ? [leftover] : [],
+        promotion_name: null,
+        total_requested: 2,
+        total_booked: leftover !== undefined ? 1 : 0,
+        ...pricing,
+        whatsapp_sent: false,
+        failure_reason: outcome.error ?? null,
+        is_couples: true,
+      })
+      if (insertError) {
+        console.error('Error saving failed couples booking to Supabase:', { code: insertError.code, message: insertError.message })
+      }
+    } catch (supabaseError) {
+      console.error('Error saving failed couples booking to Supabase:', supabaseError instanceof Error ? supabaseError.message : 'unknown')
+    }
+    return NextResponse.json(
+      {
+        error: 'El horario seleccionado no está disponible para todos los servicios. Por favor elige otro horario.',
+        timeUnavailable: true,
+      },
+      { status: 409 }
+    )
+  }
+
+  const { booker, companion } = outcome
+  const confirmationNumber = `MIM-${Date.now().toString(36).toUpperCase()}`
+
+  // One confirmation, to the booker. The therapists were assigned, not chosen.
+  let whatsappSent = false
+  if (isWatiConfigured() && t.clientPhone && t.clientName) {
+    try {
+      const watiResult = await sendBookingConfirmation({
+        clientName: t.clientName,
+        clientPhone: t.clientPhone,
+        locationName: t.locationName || 'Mimosa Spa Retreat',
+        date: when.date,
+        time: when.time,
+        services: [`\ud83d\udc91 Cita en pareja con ${couples.companionName}: ${mine.name} + ${theirs.name}`],
+        totalDuration: length,
+        therapistName: 'Por asignar',
+      }, { secret: true, mask: [couples.companionName] }) // WATI's error text may repeat the name: kept out of the log
+      whatsappSent = watiResult.result
+      if (!watiResult.result) console.warn('WhatsApp confirmation failed for a couples booking:', { clientId })
+    } catch {
+      console.error('Error sending WhatsApp confirmation for a couples booking:', { clientId })
+    }
+  }
+
+  // Email fallback, as for a single booking, in its couples form.
+  if (!whatsappSent && isEmailConfigured() && mindbodyClient.Email) {
+    try {
+      const mail = bookingConfirmationEmail({
+        clientName: t.clientName || mindbodyClient.FirstName || 'Cliente',
+        locationName: t.locationName || 'Mimosa Spa Retreat',
+        date: when.date,
+        time: when.time,
+        services: [mine.name, theirs.name],
+        isCouples: true,
+      })
+      const emailResult = await sendEmail({ to: mindbodyClient.Email, ...mail, kind: 'booking' })
+      console.log('Confirmation email fallback:', emailResult.ok ? 'sent' : emailResult.error)
+    } catch (emailErr) {
+      console.error('Confirmation email fallback failed:', emailErr)
+    }
+  }
+
+  // Save the booking (never blocks the answer: both appointments are made).
+  try {
+    const { error: insertError } = await getSupabaseAdmin().from('bookings').insert({
+      confirmation_number: confirmationNumber,
+      status: 'confirmed',
+      mindbody_client_id: clientId,
+      client_name: t.clientName || null,
+      client_phone: t.clientPhone || null,
+      client_email: mindbodyClient.Email || null,
+      location_id: t.locationId,
+      location_name: t.locationName || null,
+      staff_id: booker.staffId,
+      therapist_name: booker.staffName,
+      staff_requested: false,
+      appointment_start: when.stored,
+      services: rowServices({ booker: booker.staffName, companion: companion.staffName }),
+      total_duration: length,
+      mindbody_appointment_ids: [booker.appointmentId, companion.appointmentId],
+      promotion_name: null,
+      total_requested: 2,
+      total_booked: 2,
+      ...pricing,
+      whatsapp_sent: whatsappSent,
+      is_couples: true,
+    })
+    if (insertError) {
+      console.error('Failed to save couples booking to Supabase:', {
+        code: insertError.code,
+        message: insertError.message,
+        appointmentIds: [booker.appointmentId, companion.appointmentId],
+      })
+    }
+  } catch (supabaseError) {
+    console.error('Error saving couples booking to Supabase:', supabaseError instanceof Error ? supabaseError.message : 'unknown')
+  }
+
+  return NextResponse.json({
+    success: true,
+    confirmationNumber,
+    appointments: [
+      { Id: booker.appointmentId, StaffId: booker.staffId },
+      { Id: companion.appointmentId, StaffId: companion.staffId },
+    ],
+    totalBooked: 2,
+    totalRequested: 2,
+    whatsappSent,
+    replaced: false,
+    message: 'Todos los servicios reservados exitosamente',
+  })
 }
 
 // POST /api/mindbody/book
@@ -97,6 +402,24 @@ export async function POST(request: NextRequest) {
     } = body
 
     const giftCodeNote = sanitizeGiftCode(giftCode)
+
+    // A booking for two (couples spec §8.4) is honoured only on the site's own
+    // call, the reserve route, which checked it against the catalogue; never
+    // from a browser and never as a replacement. Refused before the session or
+    // Mindbody is asked anything.
+    let couples: CouplesRequest | null = null
+    if (body.couples !== undefined) {
+      if (!internal) {
+        return NextResponse.json({ error: 'Una cita en pareja se reserva desde el sitio.' }, { status: 400 })
+      }
+      if (replaceAppointmentId !== undefined && replaceAppointmentId !== null && replaceAppointmentId !== '') {
+        return NextResponse.json({ error: 'Para cambiar una cita en pareja, escríbenos por WhatsApp' }, { status: 400 })
+      }
+      couples = readCouples(body.couples, services, totalDuration)
+      if (!couples) {
+        return NextResponse.json({ error: 'Cita en pareja inválida' }, { status: 400 })
+      }
+    }
 
     // Who the booking is for. A browser books for the client its session is
     // linked to, whatever the body says; only the site's own server (a paid
@@ -166,6 +489,13 @@ export async function POST(request: NextRequest) {
       if (!target.ok) {
         const refused = REPLACEMENT_REFUSED[target.reason]
         return NextResponse.json({ error: refused.error, reason: target.reason }, { status: refused.status })
+      }
+      // Half of a couples booking the site made is never moved alone (couples spec §8.4).
+      if (target.sitePair) {
+        return NextResponse.json(
+          { error: 'Para cambiar una cita en pareja, escríbenos por WhatsApp', reason: 'multi_visit' },
+          { status: 409 }
+        )
       }
       replacedBookingId = target.booking.id
       // The asked appointment first; the others only for a booking the site made (rescheduleTarget).
@@ -316,6 +646,25 @@ export async function POST(request: NextRequest) {
       }
     }
 
+    // A booking for two takes its own path from here: the two therapists come
+    // from who is free (the lookup above, asked with the length) and who can
+    // do each treatment, never from the request.
+    if (couples) {
+      return await bookForTwo({
+        couples,
+        clientId,
+        mindbodyClient,
+        clientName,
+        clientPhone,
+        locationId,
+        locationName,
+        startDateTime,
+        giftCode: giftCodeNote,
+        pricing: { subtotalBeforeTax, taxAmount, totalWithTax },
+        freeStaff: fetchSlotStaffCandidates,
+      })
+    }
+
     let staffCandidates: number[] = []
     let resolvedStaffId: number | undefined = staffId || undefined
     if (!resolvedStaffId) {
@@ -384,26 +733,7 @@ export async function POST(request: NextRequest) {
     // and Mindbody says the slot was just taken (another customer got the
     // same auto-assigned person seconds earlier), retry the full set with the
     // next therapist who can take this slot — up to 3 attempts total.
-    // Errors worth retrying with a DIFFERENT therapist. Two distinct causes,
-    // same remedy:
-    //  - the slot was taken between the customer seeing it and confirming
-    //    (InvalidBookingTime / "already booked");
-    //  - the auto-assigned therapist is free but isn't configured to perform
-    //    this service ("does not have availability configured"). Availability
-    //    is derived from schedule blocks, which don't know which services a
-    //    therapist offers, so "Cualquier disponible" can land on someone who
-    //    can't do it. Retrying another candidate is exactly the fix.
-    const isRetryableStaffError = (msg: string | undefined) => {
-      if (!msg) return false
-      const m = msg.toLowerCase()
-      return (
-        msg.includes('InvalidBookingTime') ||
-        m.includes('already booked') ||
-        m.includes('does not have availability configured') ||
-        m.includes('staff member does not have')
-      )
-    }
-
+    // Which refusals are worth it: isRetryableStaffError, above the handler.
     let result = await addMultipleAppointments(appointments)
 
     if (!result.success && !staffRequested && isRetryableStaffError(result.error)) {

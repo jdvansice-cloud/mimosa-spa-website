@@ -4,6 +4,7 @@ import { useId, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
 import { useTranslations } from 'next-intl'
 import { Check, ChevronDown, Clock, Info, Loader2, Plus, Star, Tag } from 'lucide-react'
 import { useBookingPanel } from '@/lib/bookingPanel/store'
+import { couplesEligible } from '@/lib/bookingPanel/couplesStep'
 import { loadPromotionForPanel } from '@/lib/bookingPanel/entryOptions'
 import { promotionDescription, promotionName, type PanelPromotionRow } from '@/lib/bookingPanel/promotionList'
 import { WhatsAppBookingLink } from '@/components/shared/WhatsAppBookingLink'
@@ -27,9 +28,10 @@ import {
 } from '@/lib/bookingPanel/treatmentStep'
 import { usdWhole } from '@/lib/money'
 import { PanelBody, PanelFooter, PanelHeading } from './PanelFrame'
+import { PartySwitch, useCouplesWanted } from './PartySwitch'
 import { TreatmentDetailsDialog } from './TreatmentDetailsDialog'
 import { TreatmentTile } from './TreatmentTile'
-import { retryServices, usePromotions, useRecommended, useServices } from './usePanelData'
+import { retryServices, useCouplesTreatments, usePromotions, useRecommended, useServices } from './usePanelData'
 
 // Step 1, "Tu tratamiento": the treatment's lengths, the list of the other
 // treatments (always shown, by category) and the spa's add-ons, before the time,
@@ -43,6 +45,7 @@ import { retryServices, usePromotions, useRecommended, useServices } from './use
 // Step 1's promotions group in the open-categories list (no Mindbody category is named so).
 const PROMOTIONS_GROUP = '\u0000promotions'
 const RECOMMENDED_GROUP = '\u0000recommended'
+const NO_ROWS: ServiceRow[] = []
 
 type OpenDetails =
   | { kind: 'treatment'; row: ServiceRow; meta: string; description: string }
@@ -71,6 +74,11 @@ export function StepTreatment({ locale }: { locale: string }) {
   const addonRes = useServices(spaId, 'addons')
   const main = mainRes?.status === 'ok' ? mainRes.value : []
   const isPromotion = mode === 'promotion'
+  // "Para mí / Para dos": the ticked treatments are asked only with the flag on or after
+  // the couples address, and only in book mode (the switch shows nowhere else).
+  const couplesWanted = useCouplesWanted() && mode === 'book'
+  const couplesRes = useCouplesTreatments(couplesWanted)
+  const forTwo = couplesWanted && couplesRes?.status === 'ok' ? couplesEligible(main, couplesRes.value) : NO_ROWS
 
   // The sections opened in the list. Before anything is chosen: the promotions and the
   // recommendations open, the categories closed (owner, Dec 9 2026). Under a chosen
@@ -455,6 +463,7 @@ export function StepTreatment({ locale }: { locale: string }) {
                 : en ? 'You can add extras; we adjust the length.' : 'Puedes sumar complementos; ajustamos la duración.'
             }
           />
+          <PartySwitch locale={locale} eligible={forTwo} />
 
           {isPromotion ? (
             <div className="mb-2 rounded-2xl border-[1.5px] border-gold-600 bg-gold-50 p-4">

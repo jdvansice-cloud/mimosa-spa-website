@@ -212,3 +212,88 @@ describe('GET /api/cron/sync-appointments, an appointment the desk moved', () =>
     expect(console.error).not.toHaveBeenCalled()
   })
 })
+
+describe('GET /api/cron/sync-appointments, a booking for two the site made', () => {
+  /** A pair the site made: two appointments, booker and companion. */
+  const pair = (ids: [number, number], confirmation = 'MIM-PAIR1') => ({
+    ...booking(ids[0], COMPLETE),
+    id: 'booking-pair',
+    confirmation_number: confirmation,
+    is_couples: true,
+    mindbody_appointment_ids: ids,
+    services: [
+      { sessionTypeId: 77, name: 'Masaje relajante', duration: 60, seat: 'booker', therapistName: 'Ana' },
+      { sessionTypeId: 77, name: 'Masaje relajante', duration: 60, seat: 'companion', therapistName: 'Eva' },
+    ],
+  })
+
+  it('is not cancelled while the second appointment is still in Mindbody', async () => {
+    tables.current.bookings = [pair([9301, 9302])]
+    mindbodyLists([appointment(9302, 72)])
+
+    const res = await sync()
+
+    expect(await res.json()).toMatchObject({ upcomingCancelled: 0, cancellationNoticesSent: 0 })
+    expect(tables.current.bookings[0].status).toBe('confirmed')
+    expect(wati.sendBookingCancellation).not.toHaveBeenCalled()
+    expect(email.sendEmail).not.toHaveBeenCalled()
+  })
+
+  it('is cancelled, with one notice, when both appointments are gone', async () => {
+    tables.current.bookings = [pair([9301, 9302])]
+
+    const res = await sync()
+
+    expect(await res.json()).toMatchObject({ upcomingCancelled: 1, cancellationNoticesSent: 1 })
+    expect(tables.current.bookings[0].status).toBe('cancelled')
+    expect(wati.sendBookingCancellation).toHaveBeenCalledTimes(1)
+  })
+
+  it('is not cancelled while the first appointment is still in Mindbody and the second is gone', async () => {
+    tables.current.bookings = [pair([9301, 9302])]
+    mindbodyLists([appointment(9301, 72)])
+
+    const res = await sync()
+
+    expect(await res.json()).toMatchObject({ upcomingCancelled: 0, cancellationNoticesSent: 0 })
+    expect(tables.current.bookings[0].status).toBe('confirmed')
+    expect(wati.sendBookingCancellation).not.toHaveBeenCalled()
+  })
+
+  it('is left as it was, with no message, when only the booker\'s appointment was moved', async () => {
+    tables.current.bookings = [pair([9301, 9302])]
+    const before = { ...tables.current.bookings[0] }
+    mindbodyLists([appointment(9301, 74), appointment(9302, 72)])
+
+    const res = await sync()
+
+    expect(await res.json()).toMatchObject({ rescheduled: 0, changeNoticesSent: 0 })
+    expect(tables.current.bookings[0]).toEqual(before)
+    expect(wati.sendBookingChange).not.toHaveBeenCalled()
+    expect(email.sendEmail).not.toHaveBeenCalled()
+  })
+
+  it('is updated, with one change message, when both appointments moved to the same new time', async () => {
+    tables.current.bookings = [pair([9301, 9302])]
+    mindbodyLists([appointment(9301, 74), appointment(9302, 74)])
+
+    const res = await sync()
+
+    expect(await res.json()).toMatchObject({ rescheduled: 1, changeNoticesSent: 1 })
+    expect(wati.sendBookingChange).toHaveBeenCalledTimes(1)
+    expect(new Date(tables.current.bookings[0].appointment_start as string).getTime()).toBe(
+      new Date(`${mindbodyTime(74)}-05:00`).getTime()
+    )
+  })
+
+  it('an MB- couples row whose first appointment is gone is cancelled as before', async () => {
+    tables.current.bookings = [pair([9301, 9302], 'MB-9301')]
+    mindbodyLists([appointment(9302, 72)])
+
+    const res = await sync()
+
+    expect(await res.json()).toMatchObject({ upcomingCancelled: 1, cancellationNoticesSent: 1 })
+    expect(tables.current.bookings[0].status).toBe('cancelled')
+    expect(wati.sendBookingCancellation).toHaveBeenCalledTimes(1)
+  })
+})

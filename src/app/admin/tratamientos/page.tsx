@@ -1,10 +1,11 @@
 'use client'
 
 import { useState, useEffect } from 'react'
-import { Search, Eye, EyeOff, Calendar, Loader2, Save, RefreshCw, Star, ChevronDown, ChevronRight, ChevronUp, ShoppingBag, GripVertical } from 'lucide-react'
+import { Search, Eye, EyeOff, Calendar, Loader2, Save, RefreshCw, Star, ChevronDown, ChevronRight, ChevronUp, ShoppingBag, GripVertical, Heart } from 'lucide-react'
 import { Button, Card } from '@/components/ui'
 import { AdminTable, CardField, type AdminColumn } from '@/components/admin/AdminTable'
 import { cn } from '@/lib/utils'
+import { isCouplesLength } from '@/lib/booking/couples'
 
 interface Treatment {
   id?: string
@@ -21,6 +22,7 @@ interface Treatment {
   is_top_pick: boolean
   sort_order: number
   is_online_bookable?: boolean
+  couples_enabled?: boolean
 }
 
 export default function AdminTreatmentsPage() {
@@ -28,6 +30,7 @@ export default function AdminTreatmentsPage() {
   const [isLoading, setIsLoading] = useState(true)
   const [isSaving, setIsSaving] = useState(false)
   const [error, setError] = useState<string | null>(null)
+  const [notice, setNotice] = useState<string | null>(null)
   const [searchQuery, setSearchQuery] = useState('')
   const [selectedCategory, setSelectedCategory] = useState<string>('all')
   const [hasChanges, setHasChanges] = useState(false)
@@ -177,6 +180,16 @@ export default function AdminTreatmentsPage() {
     setHasChanges(true)
   }
 
+  // Toggle "Disponible en pareja"
+  const toggleCouples = (mindbodyServiceId: number) => {
+    setTreatments(prev => prev.map(t =>
+      t.mindbody_service_id === mindbodyServiceId
+        ? { ...t, couples_enabled: !t.couples_enabled }
+        : t
+    ))
+    setHasChanges(true)
+  }
+
   // Toggle top pick
   const toggleTopPick = (mindbodyServiceId: number) => {
     setTreatments(prev => prev.map(t =>
@@ -191,6 +204,7 @@ export default function AdminTreatmentsPage() {
   async function saveChanges() {
     setIsSaving(true)
     setError(null)
+    setNotice(null)
     try {
       const response = await fetch('/api/admin/treatments', {
         method: 'POST',
@@ -206,7 +220,12 @@ export default function AdminTreatmentsPage() {
       }
 
       setHasChanges(false)
-      alert('Cambios guardados exitosamente')
+      if (data.couplesPending) {
+        setTreatments(prev => prev.map(t => ({ ...t, couples_enabled: false })))
+        setNotice('Lo demás se guardó. «Disponible en pareja» necesita la migración 20261210_couples_enabled.sql.')
+      } else {
+        alert('Cambios guardados exitosamente')
+      }
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Error al guardar')
     } finally {
@@ -293,6 +312,24 @@ export default function AdminTreatmentsPage() {
     )
   )
 
+  const coupleBtn = (t: Treatment) => (
+    t.is_online_bookable && isCouplesLength(t.duration) ? (
+      <button
+        onClick={() => toggleCouples(t.mindbody_service_id)}
+        className={cn('p-2 rounded-lg transition-colors',
+          t.couples_enabled ? 'bg-pink-100 text-pink-800 hover:bg-pink-200' : 'bg-beige-200 text-warm-gray-500 hover:bg-beige-300')}
+        title="Disponible en pareja"
+        aria-label={`${t.couples_enabled ? 'Quitar' : 'Ofrecer'} ${t.service_name} ${t.couples_enabled ? 'de pareja' : 'en pareja'}`}
+      >
+        <Heart className={cn('w-4 h-4', t.couples_enabled && 'fill-pink-500')} />
+      </button>
+    ) : (
+      <span className="inline-flex items-center p-2 rounded-lg bg-beige-100 text-beige-400" title="Disponible en pareja: solo tratamientos reservables en línea de 60 o 90 minutos">
+        <Heart className="w-4 h-4" />
+      </span>
+    )
+  )
+
   const topPickBtn = (t: Treatment) => (
     <button
       onClick={() => toggleTopPick(t.mindbody_service_id)}
@@ -340,6 +377,7 @@ export default function AdminTreatmentsPage() {
     { key: 'online', header: 'Online', align: 'center', render: onlineBadge },
     { key: 'menu', header: 'Menú', align: 'center', render: visibilityBtn },
     { key: 'widget', header: 'Widget', align: 'center', render: widgetBtn },
+    { key: 'couples', header: 'En pareja', align: 'center', render: coupleBtn },
     { key: 'top', header: 'Top Pick', align: 'center', render: topPickBtn },
     { key: 'book', header: 'Botón Reservar', align: 'center', render: bookingBtn },
   ]
@@ -359,6 +397,7 @@ export default function AdminTreatmentsPage() {
         <CardField label="Online">{onlineBadge(t)}</CardField>
         <CardField label="Menú">{visibilityBtn(t)}</CardField>
         <CardField label="Widget">{widgetBtn(t)}</CardField>
+        <CardField label="En pareja">{coupleBtn(t)}</CardField>
         <CardField label="Top Pick">{topPickBtn(t)}</CardField>
         <CardField label="Reservar">{bookingBtn(t)}</CardField>
       </dl>
@@ -396,6 +435,12 @@ export default function AdminTreatmentsPage() {
       {error && (
         <Card variant="default" padding="md" className="mb-6 border-red-200 bg-red-50">
           <p className="text-red-600">{error}</p>
+        </Card>
+      )}
+
+      {notice && (
+        <Card variant="default" padding="md" className="mb-6 border-gold bg-beige">
+          <p className="text-dark">{notice}</p>
         </Card>
       )}
 

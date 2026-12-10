@@ -59,4 +59,20 @@ describe('parseReservarParams', () => {
       promoCode: 'VERANO',
       giftCode: 'PCE0001',
     }))
+
+  describe('couples', () => {
+    it('?couples=1 opens couples mode, with the serviceId when it is a number', () => {
+      expect(q('couples=1').open).toEqual({ kind: 'couples', serviceId: null })
+      expect(q('couples=1&serviceId=101').open).toEqual({ kind: 'couples', serviceId: 101 })
+      expect(q('couples=1&serviceId=abc').open).toEqual({ kind: 'couples', serviceId: null })
+    })
+    it('only couples=1 counts', () => {
+      expect(q('couples=true&serviceId=101').open).toEqual({ kind: 'service', serviceId: 101 })
+      expect(q('couples=0').open).toBeNull()
+    })
+    it('replace and promotionId come first', () => {
+      expect(q('couples=1&promotionId=3f2b6c1e-0000-4000-8000-000000000001').open?.kind).toBe('promotion')
+      expect(q('couples=1&replace=55').open?.kind).toBe('reschedule')
+    })
+  })
 })

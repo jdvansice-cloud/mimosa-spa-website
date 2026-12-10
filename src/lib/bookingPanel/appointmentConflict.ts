@@ -1,3 +1,4 @@
+import { sessionServices } from '@/lib/bag/appointmentPrice'
 import type { BagSession } from '@/lib/bag/store'
 import { shortDate, timeLabel } from './dates'
 import type { PanelEntry } from './store'
@@ -65,16 +66,25 @@ export function addToBagAction(bag: BagSession | null, entry: PanelEntry, now: D
   return 'ask'
 }
 
-/** The conflict dialog's question about the bag's appointment. */
-export function conflictMessage(session: BagSession, locale: string): string {
+/** "Añadir a esa cita" makes sense only between two single appointments. */
+export function canAddToAppointment(existing: Pick<BagSession, 'couples'>, incoming: Pick<BagSession, 'couples'>): boolean {
+  return !existing.couples && !incoming.couples
+}
+
+/**
+ * The conflict dialog's question about the bag's appointment. `canAdd` false (an
+ * appointment for two is involved): the question is only whether to replace it.
+ */
+export function conflictMessage(session: BagSession, locale: string, canAdd = true): string {
   const en = locale === 'en'
-  const main = session.services.filter((s) => !s.isAddon)
-  const treatments = (main.length > 0 ? main : session.services).map((s) => displayName(s.name)).join(' + ')
+  const all = sessionServices(session)
+  const main = all.filter((s) => !s.isAddon)
+  const treatments = (main.length > 0 ? main : all).map((s) => displayName(s.name)).join(' + ')
   const date = session.startDateTime.slice(0, 10)
   const time = timeLabel(session.startDateTime.slice(11, 16), locale)
   if (en) {
-    return `Your bag already has an appointment (${treatments}, ${shortDate(date, locale)} ${time}). Add this treatment to that appointment, or replace it?`
+    return `Your bag already has an appointment (${treatments}, ${shortDate(date, locale)} ${time}). ${canAdd ? 'Add this treatment to that appointment, or replace it?' : 'Do you want to replace it?'}`
   }
   const day = shortDate(date, locale).toLowerCase()
-  return `Tu bolsa ya tiene una cita (${treatments}, ${day} ${time}). ¿Añadir este tratamiento a esa cita o reemplazarla?`
+  return `Tu bolsa ya tiene una cita (${treatments}, ${day} ${time}). ${canAdd ? '¿Añadir este tratamiento a esa cita o reemplazarla?' : '¿Quieres reemplazarla?'}`
 }

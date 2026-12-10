@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest'
-import { addToBagAction, conflictMessage, mergeIntoAppointment, offeredAtSpa } from './appointmentConflict'
+import { addToBagAction, canAddToAppointment, conflictMessage, mergeIntoAppointment, offeredAtSpa } from './appointmentConflict'
 import { fromBagSession } from './toBagSession'
 import type { BagSession } from '@/lib/bag/store'
 import type { PanelChoice, PanelTreatment } from './types'
@@ -122,5 +122,43 @@ describe('conflictMessage', () => {
     expect(conflictMessage(bagSession, 'en')).toBe(
       'Your bag already has an appointment (Mimosa Relax, Thu, Dec 10 3:00 PM). Add this treatment to that appointment, or replace it?',
     )
+  })
+})
+
+describe('couples appointments and the conflict question', () => {
+  const svc = { sessionTypeId: 101, name: 'Mimosa Relax - 60 min', priceCents: 7900, durationMinutes: 60 }
+  const other = { sessionTypeId: 102, name: 'Piedras Calientes - 60 min', priceCents: 8900, durationMinutes: 60 }
+  const couples = { companionService: other }
+  it('"Añadir a esa cita" only between two single appointments', () => {
+    expect(canAddToAppointment({}, {})).toBe(true)
+    expect(canAddToAppointment({ couples }, {})).toBe(false)
+    expect(canAddToAppointment({}, { couples })).toBe(false)
+  })
+  it('the message names both treatments', () => {
+    const s: BagSession = { locationId: 1, locationName: 'CDE', services: [svc], couples, startDateTime: '2030-01-10T10:00:00' }
+    const m = conflictMessage(s, 'es')
+    expect(m).toContain('Mimosa Relax')
+    expect(m).toContain('Piedras Calientes')
+  })
+})
+
+describe('conflictMessage when adding is not offered', () => {
+  const svc = { sessionTypeId: 101, name: 'Mimosa Relax - 60 min', priceCents: 7900, durationMinutes: 60 }
+  const s: BagSession = { locationId: 1, locationName: 'CDE', services: [svc], startDateTime: '2030-01-10T10:00:00' }
+  it('ends in the replace question only (ES)', () => {
+    const m = conflictMessage(s, 'es', false)
+    expect(m).toContain('Mimosa Relax')
+    expect(m.endsWith('¿Quieres reemplazarla?')).toBe(true)
+    expect(m).not.toContain('Añadir')
+  })
+  it('ends in the replace question only (EN)', () => {
+    const m = conflictMessage(s, 'en', false)
+    expect(m.endsWith('Do you want to replace it?')).toBe(true)
+    expect(m).not.toContain('Add this treatment')
+  })
+  it('the add form is unchanged', () => {
+    expect(conflictMessage(s, 'es')).toBe(conflictMessage(s, 'es', true))
+    expect(conflictMessage(s, 'es')).toContain('¿Añadir este tratamiento a esa cita o reemplazarla?')
+    expect(conflictMessage(s, 'en')).toContain('Add this treatment to that appointment, or replace it?')
   })
 })

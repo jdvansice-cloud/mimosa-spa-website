@@ -4,6 +4,7 @@ import { getAllServices } from '@/lib/booking/mindbody'
 import { requireAdmin } from '@/lib/auth/require-admin'
 import { revalidateTag } from 'next/cache'
 import { TREATMENTS_TAG } from '@/lib/treatments'
+import { saveTreatmentSettings } from '@/lib/booking/couplesSettings'
 
 // `expire: 0`: the next visit waits for the saved prices and visibility; 'max' would show the old menu once more.
 const refreshTreatments = () => revalidateTag(TREATMENTS_TAG, { expire: 0 })
@@ -36,6 +37,7 @@ export interface TreatmentSetting {
   is_top_pick: boolean
   sort_order: number
   is_online_bookable?: boolean // From Mindbody, not stored
+  couples_enabled?: boolean // "Disponible en pareja"; the column may not exist yet
 }
 
 // GET - Fetch all treatments with their settings
@@ -117,6 +119,7 @@ export async function GET() {
         show_booking_button: existingSetting?.show_booking_button ?? service.OnlineBooking,
         is_top_pick: existingSetting?.is_top_pick ?? false,
         sort_order: existingSetting?.sort_order ?? 0,
+        couples_enabled: existingSetting?.couples_enabled ?? false,
         is_online_bookable: service.OnlineBooking
       }
     })
@@ -196,27 +199,22 @@ export async function POST(request: NextRequest) {
       show_in_booking: t.show_in_booking,
       show_booking_button: t.show_booking_button,
       is_top_pick: t.is_top_pick,
-      sort_order: t.sort_order
+      sort_order: t.sort_order,
+      couples_enabled: !!t.couples_enabled
     }))
 
-    const { data, error } = await getSupabaseAdmin()
-      .from('treatment_settings')
-      .upsert(upsertData, {
-        onConflict: 'mindbody_service_id',
-        ignoreDuplicates: false
-      })
-      .select()
+    const { data, error, couplesPending } = await saveTreatmentSettings(getSupabaseAdmin(), upsertData)
 
     if (error) {
       console.error('Error upserting treatment settings:', JSON.stringify(error, null, 2))
       return NextResponse.json(
-        { error: `Error al guardar configuración: ${error.message || error.code || 'Unknown error'}`, details: error },
+        { error: `Error al guardar configuración: ${error.message || 'Unknown error'}`, details: error },
         { status: 500 }
       )
     }
 
     refreshTreatments()
-    return NextResponse.json({ success: true, data })
+    return NextResponse.json({ success: true, data, couplesPending })
   } catch (error) {
     console.error('Error updating treatments:', error)
     const errorMessage = error instanceof Error ? error.message : 'Unknown error'

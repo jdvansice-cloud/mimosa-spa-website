@@ -4,13 +4,14 @@ import { peakDaysLabel, type PaymentReason } from './paymentChoices'
 // The lines beside "¿Cómo quieres pagar tu cita?" (spec section 6). Spanish
 // verbatim from the spec; the peak days come from the setting, never fixed.
 
-/** Why only one choice shows, when the client is told: peak days and promotions. */
+/** Why only one choice shows, when the client is told: peak days, promotions and couples appointments. */
 export function reasonLine(reason: PaymentReason, peakDays: number[], en: boolean): string | null {
   if (reason === 'peak') {
     const days = peakDaysLabel(peakDays, en)
     return en ? `${days} are confirmed with online payment.` : `Los ${days} se confirman con pago en línea.`
   }
   if (reason === 'promotion') return en ? 'Promotions are paid at the spa.' : 'Las promociones se pagan en el spa.'
+  if (reason === 'couples') return en ? 'A couples appointment is paid at the spa.' : 'La cita en pareja se paga en el spa.'
   return null
 }
 

@@ -16,7 +16,8 @@ interface Props {
   session: BagSession
   /** "Añadir a esa cita" is reading the bag spa's lists. */
   busy?: boolean
-  onAdd(): void
+  /** Without it there is no "Añadir a esa cita" (see canAddToAppointment). */
+  onAdd?(): void
   onReplace(): void
   onCancel(): void
 }
@@ -65,19 +66,21 @@ export function AppointmentConflictDialog({ locale, session, busy = false, onAdd
         className="w-full rounded-2xl bg-white p-5 shadow-2xl"
       >
         <p id={messageId} className="text-base leading-snug text-dark">
-          {conflictMessage(session, locale)}
+          {conflictMessage(session, locale, !!onAdd)}
         </p>
         <div className="mt-4 flex flex-col gap-2">
-          <button
-            type="button"
-            onClick={onAdd}
-            aria-disabled={busy}
-            aria-busy={busy}
-            className="flex min-h-[48px] items-center justify-center gap-2 rounded-xl bg-gold px-4 text-base font-bold text-dark shadow-sm transition-colors hover:bg-gold-600 aria-disabled:cursor-wait"
-          >
-            {busy && <Loader2 aria-hidden className="h-4 w-4 animate-spin" />}
-            {en ? 'Add to that appointment' : 'Añadir a esa cita'}
-          </button>
+          {onAdd && (
+            <button
+              type="button"
+              onClick={onAdd}
+              aria-disabled={busy}
+              aria-busy={busy}
+              className="flex min-h-[48px] items-center justify-center gap-2 rounded-xl bg-gold px-4 text-base font-bold text-dark shadow-sm transition-colors hover:bg-gold-600 aria-disabled:cursor-wait"
+            >
+              {busy && <Loader2 aria-hidden className="h-4 w-4 animate-spin" />}
+              {en ? 'Add to that appointment' : 'Añadir a esa cita'}
+            </button>
+          )}
           <button
             type="button"
             onClick={onReplace}

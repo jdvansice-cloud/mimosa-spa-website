@@ -6,6 +6,7 @@ export function buildAppointmentNotes(o: {
   globalDiscountPercent?: number | null
   customNotes?: string | null
   giftCode?: string | null
+  couples?: { seat: 'booker' | 'companion'; companionName: string; bookerFirstName: string }
 }): string {
   const parts: string[] = ['Reservado en línea']
   if (o.isPromoService && o.promotionName) {
@@ -15,5 +16,18 @@ export function buildAppointmentNotes(o: {
   }
   if (o.customNotes) parts.push(o.customNotes)
   if (o.giftCode) parts.push(`Gift card: ${o.giftCode}`)
+  // The couples part is always last.
+  if (o.couples) {
+    const { seat, companionName, bookerFirstName } = o.couples
+    if (seat === 'booker') {
+      parts.push(`Cita en pareja con ${companionName}`)
+    } else {
+      parts.push(
+        bookerFirstName
+          ? `Acompañante: ${companionName} · cita en pareja de ${bookerFirstName}`
+          : `Acompañante: ${companionName} · cita en pareja`,
+      )
+    }
+  }
   return parts.join(' | ')
 }

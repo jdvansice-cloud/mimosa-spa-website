@@ -22,10 +22,21 @@ describe('appointmentView', () => {
       when: 'Jueves 10 de diciembre · 5:00 pm',
       spa: 'Costa del Este',
       therapist: 'Yessenia',
+      couples: false,
     }))
 
   it('in English', () => expect(appointmentView(session, 'en').when).toBe('Thursday, December 10 · 5:00 PM'))
 
   it('no therapist when none was asked for, even if one was recorded', () =>
     expect(appointmentView({ ...session, staffRequested: false, staffName: undefined }, 'es').therapist).toBeNull())
+})
+
+describe('a couples appointment', () => {
+  const relax = { sessionTypeId: 101, name: 'Mimosa Relax - 60 min', priceCents: 7900, durationMinutes: 60 }
+  it('lists the booker and the companion treatment, even when the same', () => {
+    const same: BagSession = { ...session, services: [relax], couples: { companionService: relax } }
+    const v = appointmentView(same, 'es')
+    expect(v.couples).toBe(true)
+    expect(v.treatments).toEqual(['Mimosa Relax - 60 min', 'Mimosa Relax - 60 min'])
+  })
 })

@@ -14,6 +14,17 @@ const toService = (t: PanelTreatment): BagService => ({
  * therapist free at that time is recorded, but not as requested.
  */
 export function toBagSession(c: PanelChoice, slotStaffIds: number[]): BagSession {
+  if (c.couples) {
+    // Two therapists from the team: none is asked for, none is recorded.
+    return {
+      locationId: c.location.id,
+      locationName: c.location.name,
+      services: [toService(c.treatments[0])],
+      couples: { companionService: toService(c.couples.companion) },
+      staffRequested: false,
+      startDateTime: `${c.date}T${c.time}:00`,
+    }
+  }
   const requested = c.staff !== null
   return {
     locationId: c.location.id,
@@ -59,6 +70,10 @@ export function fromBagSession(s: BagSession): {
       s.staffRequested && s.staffId !== undefined
         ? { id: s.staffId, name: s.staffName ?? '', imageUrl: null }
         : null,
+  }
+  if (s.couples) {
+    choice.couples = { companion: toTreatment(s.couples.companionService) }
+    choice.staff = null
   }
   if (s.promotionId) {
     choice.promotion = {

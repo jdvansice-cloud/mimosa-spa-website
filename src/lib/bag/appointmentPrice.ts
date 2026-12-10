@@ -1,4 +1,4 @@
-import type { BagSession } from './store'
+import type { BagService, BagSession } from './store'
 
 // What an appointment costs before ITBMS, as the booking widget prices it
 // (src/lib/booking/pricing.ts): a promotion's treatments together at the
@@ -84,9 +84,31 @@ export function appointmentTitle<T extends { id: number; name: string; isAddon: 
   return [promotion!.name, ...split.others.map(nameOf)].join(' + ')
 }
 
+/** Every service of the appointment: `services`, then the companion's. */
+export function sessionServices(s: Pick<BagSession, 'services' | 'couples'>): BagService[] {
+  return s.couples ? [...s.services, s.couples.companionService] : s.services
+}
+
+/**
+ * How long the appointment lasts. Couples: the booker's treatment's minutes,
+ * once (the two sit side by side). Otherwise the sum. Null when a length is
+ * not known (bags saved before the panel).
+ */
+export function sessionMinutes(s: Pick<BagSession, 'services' | 'couples'>): number | null {
+  if (s.couples) {
+    const own = s.services.find((x) => !x.isAddon) ?? s.services[0]
+    const m = own?.durationMinutes ?? 0
+    return m > 0 ? m : null
+  }
+  const known = s.services.every((x) => (x.durationMinutes ?? 0) > 0)
+  return known && s.services.length > 0 ? s.services.reduce((n, x) => n + (x.durationMinutes ?? 0), 0) : null
+}
+
 /** The bag appointment's price lines (bags saved without a promotion price total as the sum of their services). */
-export function sessionPrice(s: Pick<BagSession, 'services' | 'promotionId' | 'promotionName' | 'promoServiceIds' | 'promotionPriceCents'>): AppointmentPrice {
-  const items = s.services.map((x) => ({
+export function sessionPrice(
+  s: Pick<BagSession, 'services' | 'couples' | 'promotionId' | 'promotionName' | 'promoServiceIds' | 'promotionPriceCents'>,
+): AppointmentPrice {
+  const items = sessionServices(s).map((x) => ({
     id: x.sessionTypeId,
     name: x.name,
     priceCents: x.priceCents,

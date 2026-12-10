@@ -78,6 +78,12 @@ export async function POST(request: NextRequest) {
   if (typeof body.website === 'string' && body.website.trim() !== '') {
     return NextResponse.json({ ok: true }) // honeypot
   }
+  // A couples appointment is always paid at the spa (spec 2026-12-09 couples
+  // §8.5): checkout never offers it online, so one here was sent by hand.
+  // Refused before anything is read, written or charged.
+  if (body.session && typeof body.session === 'object' && (body.session as { couples?: unknown }).couples) {
+    return NextResponse.json({ error: 'La cita en pareja se paga en el spa.', reason: 'couples' }, { status: 400 })
+  }
 
   const supabase = ordersAdminClient()
   const settingsRes = await supabase

@@ -22,7 +22,12 @@ const wati = vi.hoisted(() => ({
   sendBookingChange: vi.fn(),
 }))
 vi.mock('@/lib/booking/wati', () => wati)
-vi.mock('@/lib/email/resend', () => ({ isEmailConfigured: () => false, sendEmail: vi.fn() }))
+const email = vi.hoisted(() => ({ isEmailConfigured: vi.fn(() => false), sendEmail: vi.fn() }))
+vi.mock('@/lib/email/resend', () => email)
+
+// Who can do a treatment (asked only by a booking for two).
+const qualifiedStaff = vi.hoisted(() => ({ getQualifiedStaff: vi.fn() }))
+vi.mock('@/lib/booking/qualifiedStaff', () => qualifiedStaff)
 
 const replacement = vi.hoisted(() => ({ rescheduleTarget: vi.fn() }))
 vi.mock('@/lib/booking/rescheduleTarget', () => replacement)
@@ -31,6 +36,7 @@ vi.mock('@/lib/supabase/server', async () => (await import('@/lib/testing/portal
 vi.mock('@supabase/supabase-js', async () => (await import('@/lib/testing/portalWorld')).supabaseModule)
 
 import { POST } from './route'
+import { sitePairIds, type PairRowLike } from '@/lib/booking/couples'
 
 const CLIENT = {
   Id: '100012345',
@@ -624,6 +630,30 @@ describe('POST /api/mindbody/book, who the booking is for', () => {
       })
     })
 
+    it('refuses half of a pair the site made with 409 multi_visit, before anything is booked or removed', async () => {
+      replacement.rescheduleTarget.mockResolvedValue({
+        ok: true,
+        appointmentIds: [9001],
+        multiVisit: true,
+        sitePair: true,
+        booking: {
+          id: 'booking-1', locationId: 1, locationName: 'Mimosa Costa del Este', appointmentStart: '2030-01-08T15:00:00-05:00',
+          services: [{ sessionTypeId: 11, name: 'Mimosa Relax - 60 min', duration: 60 }],
+          staffId: 55, therapistName: 'Laura', staffRequested: false,
+        },
+      })
+
+      const res = await post(aMassage({ replaceAppointmentId: '9001' }))
+
+      expect(res.status).toBe(409)
+      expect(await res.json()).toEqual({ error: 'Para cambiar una cita en pareja, escríbenos por WhatsApp', reason: 'multi_visit' })
+      expect(mindbody.getClientWithCustomFields).not.toHaveBeenCalled()
+      expect(mindbody.addMultipleAppointments).not.toHaveBeenCalled()
+      expect(mindbody.removeAppointment).not.toHaveBeenCalled()
+      expect(wati.sendBookingConfirmation).not.toHaveBeenCalled()
+      expect(wati.sendBookingChange).not.toHaveBeenCalled()
+    })
+
     describe('with the real replacement check over the booking row', () => {
       /** Client 111's confirmed, future, unpaid bookings row, as the database holds it. */
       const theRow = async (row: Record<string, unknown>) => {
@@ -678,6 +708,25 @@ describe('POST /api/mindbody/book, who the booking is for', () => {
         expect(removed()).toEqual([9001])
       })
 
+      it('a pair the site made (seats on its two services): refused with 409 multi_visit, nothing booked or removed', async () => {
+        await theRow({
+          confirmation_number: 'MIM-MJ4K2Q',
+          is_couples: true,
+          mindbody_appointment_ids: [9001, 9002],
+          services: [
+            { sessionTypeId: 11, name: 'Mimosa Relax - 60 min', duration: 60, seat: 'booker', therapistName: 'Laura' },
+            { sessionTypeId: 22, name: 'Piedras Calientes - 60 min', duration: 60, seat: 'companion', therapistName: 'Ana' },
+          ],
+        })
+
+        const res = await post(aMassage({ replaceAppointmentId: '9002' }))
+
+        expect(res.status).toBe(409)
+        expect(await res.json()).toMatchObject({ reason: 'multi_visit' })
+        expect(mindbody.addMultipleAppointments).not.toHaveBeenCalled()
+        expect(removed()).toEqual([])
+      })
+
       it('a booking the site made: all its appointments are cancelled, the asked one first', async () => {
         await theRow({ confirmation_number: 'MIM-MJ4K2Q', mindbody_appointment_ids: [9001, 9002, 9003] })
         mindbody.addMultipleAppointments.mockResolvedValue({ success: true, appointments: [{ Id: 7001 }, { Id: 7002 }] })
@@ -696,5 +745,408 @@ describe('POST /api/mindbody/book, who the booking is for', () => {
       expect(replacement.rescheduleTarget).not.toHaveBeenCalled()
       expect(mindbody.removeAppointment).not.toHaveBeenCalled()
     })
+  })
+})
+
+describe('POST /api/mindbody/book, a booking for two', () => {
+  const theSitesOwnCredential = { Authorization: 'Bearer s3cret' }
+  /** What the reserve route sends for two: the booker's treatment, the companion's, no therapist, never requested. */
+  const forTwo = (over: Record<string, unknown> = {}) => ({
+    clientId: 222,
+    locationId: 1,
+    locationName: 'Mimosa Costa del Este',
+    startDateTime: '2030-01-10T10:00:00',
+    services: [{ sessionTypeId: 11, name: 'Mimosa Relax - 60 min', duration: 60 }],
+    staffRequested: false,
+    totalDuration: 60,
+    couples: {
+      companionName: 'María',
+      companionService: { sessionTypeId: 22, name: 'Piedras Calientes - 60 min', duration: 60 },
+    },
+    ...over,
+  })
+  const bookForTwo = (over: Record<string, unknown> = {}) => post(forTwo(over), theSitesOwnCredential)
+  /** The start a single booking hands Mindbody for the same request. */
+  const START = new Date('2030-01-10T10:00:00').toISOString().replace(/\.\d{3}Z$/, '')
+  const LAURA = { Id: 55, FirstName: 'Laura', LastName: 'Gómez' }
+  const ANA = { Id: 66, FirstName: 'Ana', LastName: 'Ríos' }
+  const booked = (Id: number, Staff: { Id: number; FirstName: string; LastName: string }) =>
+    ({ success: true, appointments: [{ Id, StaffId: Staff.Id, Staff }] })
+  const TAKEN = { success: false, error: 'Error: Mindbody API error: InvalidBookingTime' }
+  const REFUSED = { success: false, error: 'Error: Mindbody API error: Client is suspended' }
+  const TIME_GONE = {
+    error: 'El horario seleccionado no está disponible para todos los servicios. Por favor elige otro horario.',
+    timeUnavailable: true,
+  }
+
+  /** The availability lookups the route made. */
+  let asked: string[]
+  /** Who the availability route says is free at 10:00 that day. */
+  const freeAtTen = (ids: number[]) =>
+    vi.stubGlobal('fetch', async (url: unknown) => {
+      asked.push(String(url))
+      return new Response(JSON.stringify({ availableDates: [{ date: '2030-01-10', slots: [{ time: '10:00', availableStaffIds: ids }] }] }))
+    })
+  /** Each Mindbody appointment asked for, in order (one per call). */
+  const adds = () =>
+    mindbody.addMultipleAppointments.mock.calls.map(([list]) => {
+      expect(list).toHaveLength(1)
+      return (list as Array<Record<string, unknown>>)[0]
+    })
+  const rows = () => (world.tables.bookings ?? []) as Array<Record<string, unknown>>
+  /** The log never names the companion, nor the client by name, email or phone. */
+  const expectNoNames = () => {
+    expect(written()).not.toContain('María')
+    expectNothingPersonal()
+  }
+
+  beforeEach(() => {
+    vi.stubEnv('CRON_SECRET', 's3cret')
+    asked = []
+    mindbody.getClientWithCustomFields.mockImplementation(async (id: string) => ({ ...CLIENT, Id: id, UniqueId: Number(id) }))
+    mindbody.getSessionTypes.mockResolvedValue([])
+    mindbody.removeAppointment.mockResolvedValue(true)
+    qualifiedStaff.getQualifiedStaff.mockReset()
+    qualifiedStaff.getQualifiedStaff.mockResolvedValue([
+      { id: 55, name: 'Laura Gómez', imageUrl: null },
+      { id: 66, name: 'Ana Ríos', imageUrl: null },
+    ])
+    wati.sendBookingConfirmation.mockResolvedValue({ result: true })
+    email.isEmailConfigured.mockImplementation(() => false)
+    email.sendEmail.mockReset()
+    freeAtTen([55, 66])
+  })
+  afterEach(() => {
+    email.isEmailConfigured.mockImplementation(() => false)
+  })
+
+  it('refuses a browser with 400 and asks Mindbody nothing', async () => {
+    signIn({ linkedClientId: 111 })
+
+    const res = await post(forTwo())
+
+    expect(res.status).toBe(400)
+    expect(await res.json()).toEqual({ error: expect.any(String) })
+    expect(mindbody.getClientWithCustomFields).not.toHaveBeenCalled()
+    expect(mindbody.addMultipleAppointments).not.toHaveBeenCalled()
+    expect(asked).toEqual([])
+    expectNoNames()
+  })
+
+  it('refuses a browser with a wrong credential with 400', async () => {
+    signIn({ linkedClientId: 111 })
+
+    const res = await post(forTwo(), { Authorization: 'Bearer guessed' })
+
+    expect(res.status).toBe(400)
+    expect(mindbody.addMultipleAppointments).not.toHaveBeenCalled()
+  })
+
+  it('refuses a replacement with 400, before the replacement is looked at or anything is booked', async () => {
+    const res = await bookForTwo({ replaceAppointmentId: '9001' })
+
+    expect(res.status).toBe(400)
+    expect(replacement.rescheduleTarget).not.toHaveBeenCalled()
+    expect(mindbody.getClientWithCustomFields).not.toHaveBeenCalled()
+    expect(mindbody.addMultipleAppointments).not.toHaveBeenCalled()
+    expect(mindbody.removeAppointment).not.toHaveBeenCalled()
+    expectNoNames()
+  })
+
+  it.each([
+    ['two services', { services: [
+      { sessionTypeId: 11, name: 'Mimosa Relax - 60 min', duration: 60 },
+      { sessionTypeId: 12, name: 'Exfoliación de pies', duration: 15 },
+    ] }],
+    ["the booker's treatment with no name", { services: [{ sessionTypeId: 11, duration: 60 }] }],
+    ['no companion name', { couples: { companionService: { sessionTypeId: 22, name: 'Piedras Calientes - 60 min', duration: 60 } } }],
+    ['a companion name that is not a name', { couples: { companionName: 'María <b>', companionService: { sessionTypeId: 22, name: 'Piedras Calientes - 60 min', duration: 60 } } }],
+    ["no companion's treatment", { couples: { companionName: 'María' } }],
+    ["a companion's treatment with no id", { couples: { companionName: 'María', companionService: { name: 'Piedras Calientes - 60 min', duration: 60 } } }],
+    ['two lengths', { couples: { companionName: 'María', companionService: { sessionTypeId: 22, name: 'Piedras Calientes - 90 min', duration: 90 } } }],
+    ['a length that is not 60 or 90', {
+      services: [{ sessionTypeId: 11, name: 'Mimosa Relax - 45 min', duration: 45 }],
+      couples: { companionName: 'María', companionService: { sessionTypeId: 22, name: 'Piedras Calientes - 45 min', duration: 45 } },
+    }],
+    ['a total length of both treatments added', { totalDuration: 120 }],
+    ['couples: null', { couples: null }],
+  ])('refuses %s with 400 and asks Mindbody nothing', async (_what, over) => {
+    const res = await bookForTwo(over)
+
+    expect(res.status).toBe(400)
+    expect(mindbody.getClientWithCustomFields).not.toHaveBeenCalled()
+    expect(mindbody.addMultipleAppointments).not.toHaveBeenCalled()
+    expectNoNames()
+  })
+
+  it('books both appointments at one start, two therapists, under the booker; one bookings row; one WhatsApp', async () => {
+    mindbody.addMultipleAppointments.mockResolvedValueOnce(booked(7001, LAURA)).mockResolvedValueOnce(booked(7002, ANA))
+
+    const res = await bookForTwo()
+
+    expect(res.status).toBe(200)
+    // The free therapists for the length, at that spa, for the booker's treatment; who can do each treatment.
+    expect(asked).toHaveLength(1)
+    const lookup = new URL(asked[0])
+    expect(lookup.pathname).toBe('/api/mindbody/availability')
+    expect(Object.fromEntries(lookup.searchParams)).toMatchObject({ locationId: '1', serviceIds: '11', duration: '60', startDate: '2030-01-10' })
+    expect(qualifiedStaff.getQualifiedStaff).toHaveBeenCalledWith(1, [11])
+    expect(qualifiedStaff.getQualifiedStaff).toHaveBeenCalledWith(1, [22])
+
+    expect(adds()).toEqual([
+      { ClientId: '222', LocationId: 1, StaffId: 55, SessionTypeId: 11, StartDateTime: START, Notes: 'Reservado en línea | Cita en pareja con María', StaffRequested: false },
+      { ClientId: '222', LocationId: 1, StaffId: 66, SessionTypeId: 22, StartDateTime: START, Notes: 'Reservado en línea | Acompañante: María · cita en pareja de Mariela', StaffRequested: false },
+    ])
+    expect(mindbody.removeAppointment).not.toHaveBeenCalled()
+
+    expect(rows()).toHaveLength(1)
+    const row = rows()[0]
+    expect(row).toEqual(expect.objectContaining({
+      confirmation_number: expect.stringMatching(/^MIM-[0-9A-Z]+$/),
+      status: 'confirmed',
+      is_couples: true,
+      mindbody_client_id: 222,
+      client_name: 'Mariela Quintero',
+      location_id: 1,
+      location_name: 'Mimosa Costa del Este',
+      mindbody_appointment_ids: [7001, 7002],
+      services: [
+        { sessionTypeId: 11, name: 'Mimosa Relax - 60 min', duration: 60, seat: 'booker', therapistName: 'Laura Gómez' },
+        { sessionTypeId: 22, name: 'Piedras Calientes - 60 min', duration: 60, seat: 'companion', therapistName: 'Ana Ríos' },
+      ],
+      total_duration: 60,
+      staff_id: 55,
+      therapist_name: 'Laura Gómez',
+      staff_requested: false,
+      total_requested: 2,
+      total_booked: 2,
+      whatsapp_sent: true,
+      appointment_start: '2030-01-10T10:00:00-05:00',
+    }))
+    // The companion's name is in no column.
+    expect(JSON.stringify(row)).not.toContain('María')
+
+    expect(wati.sendBookingConfirmation).toHaveBeenCalledTimes(1)
+    expect(wati.sendBookingConfirmation.mock.calls[0][0]).toEqual({
+      clientName: 'Mariela Quintero',
+      clientPhone: '50766124546',
+      locationName: 'Mimosa Costa del Este',
+      date: expect.any(String),
+      time: expect.any(String),
+      services: ['💑 Cita en pareja con María: Mimosa Relax - 60 min + Piedras Calientes - 60 min'],
+      totalDuration: 60,
+      therapistName: 'Por asignar',
+    })
+    // Sent as secret, with the companion's name to mask: WATI's error text may repeat it, in any form.
+    expect(wati.sendBookingConfirmation.mock.calls[0][1]).toEqual({ secret: true, mask: ['María'] })
+    expect(wati.sendBookingChange).not.toHaveBeenCalled()
+
+    expect(await res.json()).toEqual({
+      success: true,
+      confirmationNumber: row.confirmation_number,
+      appointments: [{ Id: 7001, StaffId: 55 }, { Id: 7002, StaffId: 66 }],
+      totalBooked: 2,
+      totalRequested: 2,
+      whatsappSent: true,
+      replaced: false,
+      message: 'Todos los servicios reservados exitosamente',
+    })
+    expectNoNames()
+  })
+
+  it("masks the companion's name as cleaned, the one the message carries", async () => {
+    mindbody.addMultipleAppointments.mockResolvedValueOnce(booked(7001, LAURA)).mockResolvedValueOnce(booked(7002, ANA))
+
+    const res = await bookForTwo({
+      couples: { companionName: '  María   José ', companionService: { sessionTypeId: 22, name: 'Piedras Calientes - 60 min', duration: 60 } },
+    })
+
+    expect(res.status).toBe(200)
+    const [data, options] = wati.sendBookingConfirmation.mock.calls[0]
+    expect(data.services).toEqual(['💑 Cita en pareja con María José: Mimosa Relax - 60 min + Piedras Calientes - 60 min'])
+    expect(options).toEqual({ secret: true, mask: ['María José'] })
+    expect(written()).not.toContain('María')
+  })
+
+  it("a single booking's confirmation is sent as before, not as secret", async () => {
+    mindbody.addMultipleAppointments.mockResolvedValue({ success: true, appointments: [{ Id: 7001 }] })
+
+    const res = await post({
+      clientId: 222, locationId: 1, locationName: 'Mimosa Costa del Este', startDateTime: '2030-01-10T10:00:00',
+      services: [{ sessionTypeId: 11, name: 'Mimosa Relax - 60 min', duration: 60 }], staffId: 55, staffRequested: true,
+    }, theSitesOwnCredential)
+
+    expect(res.status).toBe(200)
+    expect(wati.sendBookingConfirmation).toHaveBeenCalledTimes(1)
+    expect(wati.sendBookingConfirmation.mock.calls[0]).toHaveLength(1)
+  })
+
+  it('writes a row that reads back as a pair the site made', async () => {
+    mindbody.addMultipleAppointments.mockResolvedValueOnce(booked(7001, LAURA)).mockResolvedValueOnce(booked(7002, ANA))
+
+    await bookForTwo()
+
+    expect(sitePairIds(rows()[0] as unknown as PairRowLike)).toEqual([7001, 7002])
+  })
+
+  it('puts a gift code on both notes', async () => {
+    mindbody.addMultipleAppointments.mockResolvedValueOnce(booked(7001, LAURA)).mockResolvedValueOnce(booked(7002, ANA))
+
+    await bookForTwo({ giftCode: 'mo000023' })
+
+    expect(adds().map((a) => a.Notes)).toEqual([
+      'Reservado en línea | Gift card: MO000023 | Cita en pareja con María',
+      'Reservado en línea | Gift card: MO000023 | Acompañante: María · cita en pareja de Mariela',
+    ])
+  })
+
+  it('ignores a therapist the request names: the pair is worked out, never requested', async () => {
+    mindbody.addMultipleAppointments.mockResolvedValueOnce(booked(7001, ANA)).mockResolvedValueOnce(booked(7002, LAURA))
+    freeAtTen([66, 55])
+
+    const res = await bookForTwo({ staffId: 99, staffRequested: true, therapistName: 'Otra' })
+
+    expect(res.status).toBe(200)
+    expect(adds().map((a) => [a.StaffId, a.StaffRequested])).toEqual([[66, false], [55, false]])
+    expect(rows()[0]).toMatchObject({ staff_id: 66, staff_requested: false, therapist_name: 'Ana Ríos' })
+    expect(wati.sendBookingConfirmation.mock.calls[0][0]).toMatchObject({ therapistName: 'Por asignar' })
+  })
+
+  it("the companion's taken: the booker's is removed and the next pair, without that therapist, is booked", async () => {
+    freeAtTen([55, 66, 77])
+    qualifiedStaff.getQualifiedStaff.mockResolvedValue([
+      { id: 55, name: 'Laura Gómez', imageUrl: null },
+      { id: 66, name: 'Ana Ríos', imageUrl: null },
+      { id: 77, name: 'Eva Paz', imageUrl: null },
+    ])
+    mindbody.addMultipleAppointments
+      .mockResolvedValueOnce(booked(7001, LAURA))
+      .mockResolvedValueOnce(TAKEN)
+      .mockResolvedValueOnce(booked(7003, LAURA))
+      .mockResolvedValueOnce(booked(7004, { Id: 77, FirstName: 'Eva', LastName: 'Paz' }))
+
+    const res = await bookForTwo()
+
+    expect(res.status).toBe(200)
+    expect(mindbody.removeAppointment.mock.calls).toEqual([[7001]])
+    expect(adds().map((a) => a.StaffId)).toEqual([55, 66, 55, 77])
+    expect(rows()).toEqual([expect.objectContaining({ status: 'confirmed', mindbody_appointment_ids: [7003, 7004] })])
+    expectNoNames()
+  })
+
+  it('no two therapists for that time: 409 timeUnavailable for two, nothing booked, no confirmed row, no message', async () => {
+    freeAtTen([55])
+
+    const res = await bookForTwo()
+
+    expect(res.status).toBe(409)
+    expect(await res.json()).toEqual({ error: 'Ese horario ya no está disponible para dos. Elige otro horario.', timeUnavailable: true })
+    expect(mindbody.addMultipleAppointments).not.toHaveBeenCalled()
+    expect(rows().filter((r) => r.status === 'confirmed')).toEqual([])
+    expect(wati.sendBookingConfirmation).not.toHaveBeenCalled()
+    expectNoNames()
+  })
+
+  it('nobody free when the availability lookup fails: 409 timeUnavailable for two, nothing booked', async () => {
+    vi.stubGlobal('fetch', async () => {
+      throw new Error('availability down')
+    })
+
+    const res = await bookForTwo()
+
+    expect(res.status).toBe(409)
+    expect(await res.json()).toMatchObject({ timeUnavailable: true })
+    expect(mindbody.addMultipleAppointments).not.toHaveBeenCalled()
+  })
+
+  it('three pairs taken one after the other: 409 timeUnavailable for two, every first appointment removed, no confirmed row', async () => {
+    freeAtTen([55, 66, 77, 88])
+    qualifiedStaff.getQualifiedStaff.mockResolvedValue([55, 66, 77, 88].map((id) => ({ id, name: `T${id}`, imageUrl: null })))
+    mindbody.addMultipleAppointments
+      .mockResolvedValueOnce(booked(7001, LAURA)).mockResolvedValueOnce(TAKEN)
+      .mockResolvedValueOnce(booked(7003, LAURA)).mockResolvedValueOnce(TAKEN)
+      .mockResolvedValueOnce(booked(7005, LAURA)).mockResolvedValueOnce(TAKEN)
+
+    const res = await bookForTwo()
+
+    expect(res.status).toBe(409)
+    expect(await res.json()).toEqual({ error: 'Ese horario ya no está disponible para dos. Elige otro horario.', timeUnavailable: true })
+    expect(mindbody.addMultipleAppointments).toHaveBeenCalledTimes(6)
+    expect(mindbody.removeAppointment.mock.calls).toEqual([[7001], [7003], [7005]])
+    expect(rows().filter((r) => r.status === 'confirmed')).toEqual([])
+    expectNoNames()
+  })
+
+  it("the companion's refused for another reason: the booker's is removed, a failed couples row with no appointment, the existing 409", async () => {
+    mindbody.addMultipleAppointments.mockResolvedValueOnce(booked(7001, LAURA)).mockResolvedValueOnce(REFUSED)
+
+    const res = await bookForTwo()
+
+    expect(res.status).toBe(409)
+    expect(await res.json()).toEqual(TIME_GONE)
+    expect(mindbody.removeAppointment.mock.calls).toEqual([[7001]])
+    expect(rows()).toEqual([
+      expect.objectContaining({
+        confirmation_number: expect.stringMatching(/^FAIL-/),
+        status: 'failed',
+        is_couples: true,
+        mindbody_client_id: 222,
+        mindbody_appointment_ids: [],
+        total_requested: 2,
+        total_booked: 0,
+        whatsapp_sent: false,
+        failure_reason: REFUSED.error,
+      }),
+    ])
+    expect(JSON.stringify(rows())).not.toContain('María')
+    expect(wati.sendBookingConfirmation).not.toHaveBeenCalled()
+    expectNoNames()
+  })
+
+  it("the booker's appointment cannot be removed: the failed row holds it, an error line names it and the client by id", async () => {
+    mindbody.addMultipleAppointments.mockResolvedValueOnce(booked(7001, LAURA)).mockResolvedValueOnce(TAKEN)
+    mindbody.removeAppointment.mockResolvedValue(false)
+
+    const res = await bookForTwo()
+
+    expect(res.status).toBe(409)
+    expect(await res.json()).toEqual(TIME_GONE)
+    expect(mindbody.addMultipleAppointments).toHaveBeenCalledTimes(2)
+    expect(rows()).toEqual([
+      expect.objectContaining({ status: 'failed', is_couples: true, mindbody_appointment_ids: [7001], total_booked: 1 }),
+    ])
+    expect(console.error).toHaveBeenCalledWith('Couples booking: an appointment could not be removed', { appointmentId: 7001, clientId: 222 })
+    expect(wati.sendBookingConfirmation).not.toHaveBeenCalled()
+    expectNoNames()
+  })
+
+  it('who can do a treatment cannot be read: 500, nothing booked, no row', async () => {
+    qualifiedStaff.getQualifiedStaff.mockRejectedValue(new Error('history unreadable'))
+
+    const res = await bookForTwo()
+
+    expect(res.status).toBe(500)
+    expect(await res.json()).toEqual({ error: 'No pudimos verificar el equipo. Intenta de nuevo.' })
+    expect(mindbody.addMultipleAppointments).not.toHaveBeenCalled()
+    expect(rows()).toEqual([])
+    expectNoNames()
+  })
+
+  it('when the WhatsApp is not delivered, the email goes in its couples form', async () => {
+    mindbody.addMultipleAppointments.mockResolvedValueOnce(booked(7001, LAURA)).mockResolvedValueOnce(booked(7002, ANA))
+    wati.sendBookingConfirmation.mockResolvedValue({ result: false, error: 'HTTP 500' })
+    email.isEmailConfigured.mockImplementation(() => true)
+    email.sendEmail.mockResolvedValue({ ok: true })
+
+    const res = await bookForTwo()
+
+    expect(res.status).toBe(200)
+    expect(email.sendEmail).toHaveBeenCalledTimes(1)
+    const mail = email.sendEmail.mock.calls[0][0] as { to: string; html: string; kind: string }
+    expect(mail).toMatchObject({ to: 'mariela.quintero@example.com', kind: 'booking' })
+    expect(mail.html).toContain('💑 Cita en pareja')
+    expect(mail.html).toContain('Mimosa Relax - 60 min, Piedras Calientes - 60 min')
+    expect(rows()[0]).toMatchObject({ whatsapp_sent: false })
+    expectNoNames()
   })
 })

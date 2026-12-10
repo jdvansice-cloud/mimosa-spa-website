@@ -27,6 +27,22 @@ describe('paymentChoices', () => {
     expect(paymentChoices({ ...base, allowPayAtSpa: false, appointmentDate: '2026-12-10' })).toEqual({ online: true, spa: false, preselected: 'online', reason: 'spa_not_allowed' }))
 })
 
+describe('paymentChoices for a couples appointment (always paid at the spa)', () => {
+  const base = { checkoutEnabled: true, servicesEnabled: true, allowPayAtSpa: true, peakPrepayRequired: true, peakDays: [5, 6, 0], appointmentDate: '2030-01-11', isPromotion: false } // a Friday
+  it('the spa only, whatever the day, with its own reason', () =>
+    expect(paymentChoices({ ...base, isCouples: true })).toEqual({ online: false, spa: true, preselected: 'spa', reason: 'couples' }))
+  it('online payment off still wins (no line shows today, for anyone)', () =>
+    expect(paymentChoices({ ...base, isCouples: true, servicesEnabled: false }).reason).toBe('online_off'))
+  it('a promotion is read before couples', () =>
+    expect(paymentChoices({ ...base, isCouples: true, isPromotion: true }).reason).toBe('promotion'))
+  it('a weekday where singles could pay either way: still the spa only', () =>
+    expect(paymentChoices({ ...base, isCouples: true, appointmentDate: '2030-01-08' })).toEqual({ online: false, spa: true, preselected: 'spa', reason: 'couples' }))
+  it('singles unchanged', () => {
+    expect(paymentChoices(base).reason).toBe('peak')
+    expect(paymentChoices({ ...base, isCouples: false }).reason).toBe('peak')
+  })
+})
+
 describe('peakDaysLabel', () => {
   it('names the peak days', () => {
     expect(peakDaysLabel([5, 6, 0], false)).toBe('viernes, sábados y domingos')

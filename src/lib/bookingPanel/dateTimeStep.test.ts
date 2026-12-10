@@ -158,6 +158,18 @@ describe('recapLine', () => {
       'Mimosa Relax 60 · 60 min · cualquier terapeuta · San Francisco',
     )
   })
+  it('for two: both treatments, the length once, two therapists from the team', () => {
+    const stones: PanelTreatment = { id: 52, name: 'Piedras Calientes - 60 min', durationMinutes: 60, priceCents: 8500, isAddon: false }
+    const c = { treatments: [relax], addons: [], staffName: null, locationName: 'Costa del Este', couples: { companion: stones } }
+    expect(recapLine(c, 'es')).toBe('Mimosa Relax 60 + Piedras Calientes 60 · 60 min · para dos · Dos terapeutas del equipo · Costa del Este')
+    expect(recapLine(c, 'en')).toBe(
+      'Mimosa Relax 60 + Piedras Calientes 60 · 60 min · for two · Two therapists from our team · Costa del Este',
+    )
+  })
+  it('for two with the same treatment: named for each, nothing deduplicated away', () => {
+    const c = { treatments: [relax], addons: [], staffName: null, locationName: 'San Francisco', couples: { companion: relax } }
+    expect(recapLine(c, 'es')).toBe('Mimosa Relax 60 + Mimosa Relax 60 · 60 min · para dos · Dos terapeutas del equipo · San Francisco')
+  })
 })
 
 describe('pickedTimeGone', () => {

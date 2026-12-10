@@ -8,6 +8,7 @@ import { AnimatePresence, motion } from 'framer-motion'
 import { X, Calendar, Gift, Trash2, ShoppingBag, Plus } from 'lucide-react'
 import { FEATURES, GIFT_SHOP_PATH } from '@/lib/nav'
 import { bagDisplayTotals, selectBagCount, useBagStore, type BagSession } from '@/lib/bag/store'
+import { sessionServices } from '@/lib/bag/appointmentPrice'
 import { bagLineView, bagResume } from '@/lib/bookingPanel/bagLine'
 import { useBookingPanel } from '@/lib/bookingPanel/store'
 import { bagWording, choicesFor, type CheckoutRulesConfig } from '@/lib/bookingPanel/bagWording'
@@ -56,18 +57,37 @@ function PanelBagLine({ locale, session, onRemove }: { locale: string; session: 
 
   return (
     <div className={`rounded-xl border p-4 ${v.past ? 'border-amber-300 bg-amber-50' : 'border-gray-200'}`}>
-      <p className="flex items-center gap-1.5 text-xs font-semibold uppercase tracking-wide text-gold-700">
-        <Calendar className="h-3.5 w-3.5" aria-hidden />
-        {en ? 'Appointment' : 'Cita'}
-      </p>
-      <h3 className="mt-1 text-sm font-semibold text-dark">{v.title}</h3>
+      {/* The couples line keeps a heading (the single line has its title's h3): its label is the h3. */}
+      {(() => {
+        const Label = v.couples ? 'h3' : 'p'
+        return (
+          <Label className="flex items-center gap-1.5 text-xs font-semibold uppercase tracking-wide text-gold-700">
+            <Calendar className="h-3.5 w-3.5" aria-hidden />
+            {v.couples ? (en ? 'Couples appointment' : 'Cita en pareja') : en ? 'Appointment' : 'Cita'}
+          </Label>
+        )
+      })()}
+      {v.couples ? (
+        // The two treatments side by side; a list keyed by position, never by treatment id (both may be the same).
+        <ul className="mt-1 space-y-0.5 text-sm font-semibold text-dark">
+          {sessionServices(session).map((x, i) => (
+            <li key={`${i}`}>{x.name}</li>
+          ))}
+        </ul>
+      ) : (
+        <h3 className="mt-1 text-sm font-semibold text-dark">{v.title}</h3>
+      )}
       <p className="mt-0.5 text-sm text-gray-600">
         {v.when}
         {v.minutes ? ` · ${v.minutes} min` : ''}
       </p>
       <p className="text-sm text-gray-600">
         {v.spa}
-        {v.therapist ? ` · ${en ? 'with' : 'con'} ${v.therapist}` : ''}
+        {v.couples
+          ? ` · ${en ? 'Two therapists from our team' : 'Dos terapeutas del equipo'}`
+          : v.therapist
+            ? ` · ${en ? 'with' : 'con'} ${v.therapist}`
+            : ''}
       </p>
       {v.past && (
         <p className="mt-2 text-sm text-amber-800">{en ? 'That time has passed.' : 'Ese horario ya pasó.'}</p>

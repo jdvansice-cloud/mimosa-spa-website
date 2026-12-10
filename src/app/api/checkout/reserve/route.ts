@@ -12,6 +12,9 @@ import {
 import { paymentChoices } from '@/lib/bookingPanel/paymentChoices'
 import { isPromoBookableOnline } from '@/lib/promotions/quantities'
 import { FEATURES, SITE_URL } from '@/lib/nav'
+import { companionNameOk, isCouplesLength, type CouplesLength } from '@/lib/booking/couples'
+import { couplesTreatmentIds } from '@/lib/booking/couplesSettings'
+import { getServices } from '@/lib/booking/mindbody'
 
 export const dynamic = 'force-dynamic'
 
@@ -56,6 +59,64 @@ function totalMinutes(services: ReserveService[]): number | undefined {
   return sum > 0 ? sum : undefined
 }
 
+/** A treatment of a booking for two, as the server's own catalogue names and times it. */
+interface CouplesService { sessionTypeId: number; name: string; duration: CouplesLength }
+/** A booking for two that passed every check: what the booking route is sent. */
+interface CouplesBooking { mine: CouplesService; companionName: string; companion: CouplesService }
+
+/**
+ * A booking for two (spec 2026-12-09 couples §8.3), checked in this order on
+ * the server's own data, never on the caller's names, lengths or therapist:
+ * the body's shape, the companion's name, both treatments ticked "Disponible
+ * en pareja", both sold at this spa with the same 60 or 90 minutes. Answers
+ * the booking to send, or the refusal to give. Nothing here is logged with
+ * the companion's name in it.
+ */
+async function checkCouples(raw: unknown, body: ReserveBody): Promise<CouplesBooking | NextResponse> {
+  const invalid = () => NextResponse.json({ error: 'couples_invalid' }, { status: 400 })
+  const c = raw && typeof raw === 'object' ? (raw as Record<string, unknown>) : null
+  const companionService = c?.companionService && typeof c.companionService === 'object'
+    ? (c.companionService as Record<string, unknown>)
+    : null
+  const companionId = companionService?.sessionTypeId
+  if (
+    typeof companionId !== 'number' || !Number.isInteger(companionId) || companionId <= 0 ||
+    body.services.length !== 1 || body.promotion !== undefined
+  ) return invalid()
+  const mineId = body.services[0].sessionTypeId
+
+  const companionName = companionNameOk(c?.companionName)
+  if (!companionName) return NextResponse.json({ error: 'companion_name' }, { status: 400 })
+
+  let ticked: number[]
+  let catalogue: Array<{ Id: number; Name: string; Duration: number }>
+  try {
+    // Before the migration the ticked list is empty: every booking for two is refused.
+    ticked = await couplesTreatmentIds(ordersAdminClient())
+    if (!ticked.includes(mineId) || !ticked.includes(companionId)) return invalid()
+    catalogue = await getServices(body.locationId)
+    if (!Array.isArray(catalogue)) throw new Error('the catalogue is not a list')
+  } catch (err) {
+    console.error('Reserve: could not check the treatments for two:', err instanceof Error ? err.message : err)
+    return NextResponse.json({ error: 'No pudimos verificar los tratamientos. Intenta de nuevo.' }, { status: 500 })
+  }
+  const mine = catalogue.find((s) => s.Id === mineId)
+  const theirs = catalogue.find((s) => s.Id === companionId)
+  if (!mine || !theirs || mine.Duration !== theirs.Duration || !isCouplesLength(mine.Duration)) return invalid()
+  // The bag showed a length for each person: a catalogue that moved since (60 to 90 or back) is refused,
+  // never booked at a length the client did not see. A length not sent is not compared.
+  const shownMine = body.services[0].duration
+  const shownTheirs = companionService?.duration
+  if (typeof shownMine === 'number' && shownMine !== mine.Duration) return invalid()
+  if (typeof shownTheirs === 'number' && shownTheirs !== theirs.Duration) return invalid()
+  const duration = mine.Duration
+  return {
+    mine: { sessionTypeId: mineId, name: mine.Name, duration },
+    companionName,
+    companion: { sessionTypeId: companionId, name: theirs.Name, duration },
+  }
+}
+
 /**
  * POST /api/checkout/reserve — book an appointment to be paid at the spa.
  * Applies the checkout rules (a peak day or a switched-off spa payment refuses
@@ -95,6 +156,16 @@ export async function POST(request: NextRequest) {
   }
   if (clientId === null) {
     return NextResponse.json({ error: 'Se requiere iniciar sesión para reservar', signIn: true }, { status: 401 })
+  }
+
+  // ---- A booking for two: only when the body has `couples`. Checked whole
+  // here, before anything else is read or booked; a single booking never
+  // enters this block.
+  let couples: CouplesBooking | null = null
+  if ((raw as Record<string, unknown>).couples !== undefined) {
+    const checked = await checkCouples((raw as Record<string, unknown>).couples, body)
+    if (checked instanceof NextResponse) return checked
+    couples = checked
   }
 
   // A promotion is loaded here, never taken on the caller's word: it skips the
@@ -151,6 +222,8 @@ export async function POST(request: NextRequest) {
     peakDays: settings?.peak_days ?? [5, 6, 0],
     appointmentDate: body.startDateTime.slice(0, 10),
     isPromotion: !!promotionName,
+    // Two people side by side are always paid at the spa, whatever the day.
+    isCouples: couples !== null,
   })
   if (!choices.spa) {
     return NextResponse.json(
@@ -166,18 +239,32 @@ export async function POST(request: NextRequest) {
     res = await fetch(`${SITE_URL}/api/mindbody/book`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json', ...internalAuthHeaders() },
-      body: JSON.stringify({
-        clientId,
-        locationId: body.locationId,
-        locationName: body.locationName,
-        services: body.services,
-        staffId: body.staffId,
-        staffRequested: body.staffRequested,
-        startDateTime: body.startDateTime,
-        totalDuration: totalMinutes(body.services),
-        giftCode: body.giftCode,
-        ...(promotionName ? { promotionName, promoServiceIds } : {}),
-      }),
+      body: JSON.stringify(couples
+        // For two: the catalogue's names and length, no therapist (the
+        // booking route pairs two), never "requested".
+        ? {
+            clientId,
+            locationId: body.locationId,
+            locationName: body.locationName,
+            startDateTime: body.startDateTime,
+            giftCode: body.giftCode,
+            services: [couples.mine],
+            staffRequested: false,
+            totalDuration: couples.mine.duration,
+            couples: { companionName: couples.companionName, companionService: couples.companion },
+          }
+        : {
+            clientId,
+            locationId: body.locationId,
+            locationName: body.locationName,
+            services: body.services,
+            staffId: body.staffId,
+            staffRequested: body.staffRequested,
+            startDateTime: body.startDateTime,
+            totalDuration: totalMinutes(body.services),
+            giftCode: body.giftCode,
+            ...(promotionName ? { promotionName, promoServiceIds } : {}),
+          }),
     })
   } catch (err) {
     console.error('Reserve: the booking route could not be reached:', err instanceof Error ? err.message : err)

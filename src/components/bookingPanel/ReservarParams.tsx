@@ -19,12 +19,15 @@ import { addonSpaId, readRememberedSpa } from '@/lib/bookingPanel/spas'
 import { useBookingPanel } from '@/lib/bookingPanel/store'
 import { GIFT_CODE_STORAGE_KEY } from '@/lib/giftshop/giftCode'
 import { PanelBody, PanelFrame, PanelHeading } from './PanelFrame'
-import { loadServices, markSignedIn } from './usePanelData'
+import { couplesEligible } from '@/lib/bookingPanel/couplesStep'
+import { loadCouplesTreatments, loadServices, markSignedIn } from './usePanelData'
 
 // /reservar with the booking panel: what the address asks for.
 //  - nothing     the panel on the treatment list, as every Reservar button
 //  - ?serviceId=   the panel on that treatment
 //  - ?promotionId= promotion mode
+//  - ?couples=1  couples mode (with ?serviceId= as "Para ti" when eligible); decided
+//                before opening: nothing eligible or a failed read opens the normal panel
 //  - ?replace=     reschedule mode, only once GET /api/booking/appointment
 //                  answers 200 (so the client is signed in). Before that, a
 //                  frame like the panel's shows the sign-in, the refusals
@@ -123,6 +126,22 @@ export function ReservarParams({ locale }: { locale: string }) {
       const treatment = treatmentById(rows, open.serviceId)
       // A treatment the list lacks: the panel opens on step 1 to choose one.
       useBookingPanel.getState().open({ ...(treatment ? { treatment } : {}), entry: 'reservar' })
+      return
+    }
+    if (open.kind === 'couples') {
+      const [rows, ids] = await Promise.all([
+        loadServices(addonSpaId(null, readRememberedSpa()), 'main').catch(() => null),
+        loadCouplesTreatments().catch(() => null),
+      ])
+      if (!current()) return
+      const eligible = rows && ids ? couplesEligible(rows, ids) : []
+      if (eligible.length === 0) {
+        useBookingPanel.getState().open({ entry: 'reservar' })
+        return
+      }
+      // A serviceId that is not eligible opens couples mode with no "Para ti" chosen.
+      const treatment = treatmentById(eligible, open.serviceId ?? -1)
+      useBookingPanel.getState().open({ couples: treatment ? { treatment } : {}, entry: 'reservar' })
       return
     }
     if (open.kind === 'promotion') {

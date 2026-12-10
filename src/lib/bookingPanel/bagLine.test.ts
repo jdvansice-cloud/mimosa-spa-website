@@ -29,6 +29,7 @@ describe('bagLineView', () => {
       spa: 'Costa del Este',
       therapist: 'Ana',
       past: false,
+      couples: false,
     }))
 
   it('English', () => expect(bagLineView(session, 'en', before).when).toBe('Thursday, December 10 · 5:00 PM'))
@@ -104,5 +105,22 @@ describe('showBagAfterAdd', () => {
     expect(showBagAfterAdd('/es/checkout')).toBe(false)
     expect(showBagAfterAdd('/en/checkout/')).toBe(false)
     expect(showBagAfterAdd('/es/checkout/gracias')).toBe(false)
+  })
+})
+
+describe('a couples appointment in the bag line', () => {
+  const relax = { sessionTypeId: 101, name: 'Mimosa Relax - 60 min', priceCents: 7900, durationMinutes: 60 }
+  const same: BagSession = {
+    locationId: 1,
+    locationName: 'Costa del Este',
+    startDateTime: '2030-01-10T10:00:00',
+    services: [relax],
+    couples: { companionService: relax },
+  }
+  it('flags couples, joins both names, counts the length once', () => {
+    const v = bagLineView(same, 'es', new Date('2030-01-01'))
+    expect(v.couples).toBe(true)
+    expect(v.minutes).toBe(60)
+    expect(v.title).toBe('Mimosa Relax - 60 min + Mimosa Relax - 60 min')
   })
 })

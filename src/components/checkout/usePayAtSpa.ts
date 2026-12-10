@@ -3,6 +3,7 @@
 import { useRef, useState } from 'react'
 import { useRouter } from 'next/navigation'
 import { useBagStore, type BagSession } from '@/lib/bag/store'
+import { sessionServices } from '@/lib/bag/appointmentPrice'
 import { afterReserve, BOOKED_KEY, bookedRecord, type BookedRecord } from '@/lib/bookingPanel/afterReserve'
 import { reserveOutcome, reserveRequestBody, type ReserveOutcome } from '@/lib/bookingPanel/reserveOutcome'
 import { clearStoredGiftCode, readStoredGiftCode } from '@/lib/giftshop/giftCode'
@@ -23,6 +24,8 @@ interface PayAtSpaOptions {
   onMustPayOnline(): void
   /** The error line; null clears it. */
   onError(message: string | null): void
+  /** A couples appointment whose companion's name the route refused: the error goes under that field. */
+  onCompanionNameError?(message: string): void
   /** Booked: whatever the page holds for paying the appointment online (a code, gift card balances) goes. */
   onBooked(): void
   /** Pay the gift cards left in the bag (today's submit, appointment left out). */
@@ -39,7 +42,13 @@ export function usePayAtSpa(o: PayAtSpaOptions) {
   const [booked, setBooked] = useState<BookedRecord | null>(null)
   const busy = useRef(false)
 
-  const reserve = async () => {
+  /**
+   * `companionName`: a couples appointment's companion, checked by checkout
+   * (companionNameOk) before this runs; it goes only in the request body and in
+   * the tab's booked record, never in the bag, a log or analytics.
+   * `bookerName`: the signed-in client's first name, for that record's "{booker} y {companion}".
+   */
+  const reserve = async (opts?: { companionName?: string; bookerName?: string }) => {
     const { session, giftCards, clearSession } = useBagStore.getState()
     if (!session || busy.current) return
     busy.current = true
@@ -51,7 +60,7 @@ export function usePayAtSpa(o: PayAtSpaOptions) {
         const res = await fetch('/api/checkout/reserve', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify(reserveRequestBody(session, readStoredGiftCode())),
+          body: JSON.stringify(reserveRequestBody(session, readStoredGiftCode(), opts?.companionName)),
         })
         outcome = reserveOutcome(res.status, await res.json().catch(() => null), en)
       } catch {
@@ -70,11 +79,19 @@ export function usePayAtSpa(o: PayAtSpaOptions) {
           o.onMustPayOnline()
           return
         case 'error':
-          o.onError(outcome.message)
+          if (outcome.field === 'companionName' && o.onCompanionNameError) o.onCompanionNameError(outcome.message)
+          else o.onError(outcome.message)
           return
       }
 
-      const record = bookedRecord(outcome.confirmationNumber, session, new Date())
+      const couples = !!session.couples
+      const record = bookedRecord(
+        outcome.confirmationNumber,
+        session,
+        new Date(),
+        couples ? opts?.companionName : undefined,
+        couples ? opts?.bookerName : undefined,
+      )
       try {
         window.sessionStorage.setItem(BOOKED_KEY, JSON.stringify(record))
       } catch {
@@ -84,7 +101,13 @@ export function usePayAtSpa(o: PayAtSpaOptions) {
       track('booking_completed', {
         locale: o.locale,
         locationId: session.locationId,
-        meta: { payment: 'spa', services: session.services.length, giftCards: giftCards.length },
+        // Every treatment of the appointment (two for a couple), never a name.
+        meta: {
+          payment: 'spa',
+          services: sessionServices(session).length,
+          giftCards: giftCards.length,
+          ...(couples ? { mode: 'couples' } : {}),
+        },
       })
       o.onBooked()
       const next = afterReserve({ giftCards })

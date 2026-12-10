@@ -3,7 +3,7 @@
 import { useEffect, useMemo, useSyncExternalStore } from 'react'
 import Link from 'next/link'
 import { Calendar, Check, MapPin, MessageCircle, User } from 'lucide-react'
-import { BOOKED_KEY, parseBooked, type BookedRecord } from '@/lib/bookingPanel/afterReserve'
+import { BOOKED_KEY, couplesPeople, parseBooked, type BookedRecord } from '@/lib/bookingPanel/afterReserve'
 import { sendBookingConversion, whenGtag } from '@/lib/bookingPanel/adsConversion'
 import { appointmentView } from '@/lib/bookingPanel/appointmentView'
 import { getWhatsAppUrl } from '@/lib/utils'
@@ -13,7 +13,9 @@ import { track } from '@/lib/track'
 // 'mimosa-booked' (or handed in by checkout). 'page' is the whole
 // confirmation of /checkout/reservada; 'section' is the box on the thank-you
 // page above the gift cards, and on checkout if the cards then fail to pay.
-// Nothing of the appointment shows when the key is missing.
+// Nothing of the appointment shows when the key is missing. A couples booking
+// says so, names the two ("Juan y María", "Tú" when the booker's name is not
+// known) and lists each one's treatment.
 
 const PHONE = process.env.NEXT_PUBLIC_WHATSAPP_NUMBER || '50764049464'
 
@@ -66,6 +68,9 @@ export function BookedSummary({
   }
 
   const v = appointmentView(booked.session, locale)
+  const people = couplesPeople(booked, en)
+  const couplesTitle = en ? 'Couples appointment confirmed!' : '¡Cita en pareja confirmada!'
+  const names = people?.names ? <p className="mb-1 text-sm font-medium text-dark">{people.names}</p> : null
   const payAtSpa = en ? 'You pay at the spa on the day of your visit.' : 'Pagas en el spa el día de tu visita.'
   const details = (
     <div className="space-y-2 rounded-xl bg-beige/60 p-4 text-left text-sm">
@@ -90,9 +95,12 @@ export function BookedSummary({
         </p>
       )}
       <ul className="border-t border-dark/10 pt-2 text-dark">
-        {v.treatments.map((t, i) => (
-          <li key={i}>{t}</li>
-        ))}
+        {people
+          ? // One line per person, keyed by position (both may have the same treatment).
+            people.lines.map((line, i) => (
+              <li key={i}>{line.who ? `${line.who}: ${line.treatment}` : line.treatment}</li>
+            ))
+          : v.treatments.map((t, i) => <li key={i}>{t}</li>)}
       </ul>
     </div>
   )
@@ -100,7 +108,10 @@ export function BookedSummary({
   if (variant === 'section') {
     return (
       <section className="mb-6 rounded-xl border border-gold/30 p-4 text-left" aria-label={en ? 'Your appointment' : 'Tu cita'}>
-        <h2 className="text-base font-display font-semibold text-dark">{en ? 'Your appointment is booked' : 'Tu cita quedó reservada'}</h2>
+        <h2 className="text-base font-display font-semibold text-dark">
+          {people ? couplesTitle : en ? 'Your appointment is booked' : 'Tu cita quedó reservada'}
+        </h2>
+        {names}
         <p className="mb-3 text-sm text-warm-gray">{payAtSpa}</p>
         {details}
       </section>
@@ -120,7 +131,10 @@ export function BookedSummary({
       <div className="mx-auto mb-4 flex h-14 w-14 items-center justify-center rounded-full bg-green-600">
         <Check className="h-7 w-7 text-white" strokeWidth={3} aria-hidden />
       </div>
-      <h1 className="mb-2 text-2xl font-display font-semibold text-dark">{en ? 'Booking confirmed!' : '¡Reserva confirmada!'}</h1>
+      <h1 className="mb-2 text-2xl font-display font-semibold text-dark">
+        {people ? couplesTitle : en ? 'Booking confirmed!' : '¡Reserva confirmada!'}
+      </h1>
+      {names}
       <p className="mb-5 text-sm text-warm-gray">{payAtSpa}</p>
       {details}
       <div className="mt-6 flex flex-col items-center gap-1">

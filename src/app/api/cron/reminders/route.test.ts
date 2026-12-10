@@ -17,6 +17,7 @@ vi.mock('@/lib/booking/wati', () => wati)
 vi.mock('@/lib/email/resend', () => email)
 vi.mock('@/lib/booking/mindbody', () => ({ getStaffAppointments: vi.fn() }))
 
+import { getStaffAppointments } from '@/lib/booking/mindbody'
 import { GET } from './route'
 
 const BOOKING = {
@@ -135,5 +136,92 @@ describe('GET /api/cron/reminders', () => {
       expect(await res.json()).toEqual({ sent: 1, emailed: 0, failed: 0, cancelled: 0 })
       expect(wati.sendBookingReminder).toHaveBeenCalledTimes(1)
     })
+  })
+})
+
+// The normal run (no booking asked for): the appointments of tomorrow are
+// checked against Mindbody first.
+describe('GET /api/cron/reminders, the run that checks Mindbody', () => {
+  const tomorrow = () => new Date(Date.now() + 24 * 60 * 60 * 1000).toISOString()
+  const run = () =>
+    GET(new NextRequest('https://mimosa.example/api/cron/reminders', { headers: { authorization: 'Bearer cron-secret' } }))
+  const mindbodyHas = (...ids: number[]) =>
+    vi.mocked(getStaffAppointments).mockResolvedValue({
+      appointments: ids.map((Id) => ({ Id })),
+      pagination: { TotalResults: ids.length },
+    } as never)
+  const pair = (confirmation = 'MIM-PAIR1') => ({
+    id: 'booking-pair',
+    ...BOOKING,
+    appointment_start: tomorrow(),
+    confirmation_number: confirmation,
+    is_couples: true,
+    status: 'confirmed',
+    mindbody_appointment_ids: [777001, 777002],
+    services: [
+      { name: 'Masaje relajante', seat: 'booker', therapistName: 'Ana' },
+      { name: 'Masaje relajante', seat: 'companion', therapistName: 'Eva' },
+    ],
+  })
+
+  it('reminds a pair whose first appointment is gone, with the link of the second', async () => {
+    tables.current.bookings = [pair()]
+    mindbodyHas(777002)
+
+    const res = await run()
+
+    expect(await res.json()).toEqual({ sent: 1, emailed: 0, failed: 0, cancelled: 0 })
+    expect(wati.sendBookingReminder).toHaveBeenCalledWith(expect.objectContaining({ appointmentId: '777002' }))
+  })
+
+  it('reminds a pair whose two appointments are both there, with the link of the first', async () => {
+    tables.current.bookings = [pair()]
+    mindbodyHas(777001, 777002)
+
+    const res = await run()
+
+    expect(await res.json()).toEqual({ sent: 1, emailed: 0, failed: 0, cancelled: 0 })
+    expect(wati.sendBookingReminder).toHaveBeenCalledWith(expect.objectContaining({ appointmentId: '777001' }))
+  })
+
+  it('reminds a pair whose second appointment is gone, with the link of the first', async () => {
+    tables.current.bookings = [pair()]
+    mindbodyHas(777001)
+
+    const res = await run()
+
+    expect(await res.json()).toEqual({ sent: 1, emailed: 0, failed: 0, cancelled: 0 })
+    expect(wati.sendBookingReminder).toHaveBeenCalledWith(expect.objectContaining({ appointmentId: '777001' }))
+  })
+
+  it('marks a pair cancelled and sends nothing when both appointments are gone', async () => {
+    tables.current.bookings = [pair()]
+    mindbodyHas(123)
+
+    const res = await run()
+
+    expect(await res.json()).toEqual({ sent: 0, emailed: 0, failed: 0, cancelled: 1 })
+    expect(tables.current.bookings[0].status).toBe('cancelled')
+    expect(wati.sendBookingReminder).not.toHaveBeenCalled()
+  })
+
+  it('treats an MB- couples row as before: first appointment gone means cancelled', async () => {
+    tables.current.bookings = [pair('MB-777001')]
+    mindbodyHas(777002)
+
+    const res = await run()
+
+    expect(await res.json()).toEqual({ sent: 0, emailed: 0, failed: 0, cancelled: 1 })
+    expect(wati.sendBookingReminder).not.toHaveBeenCalled()
+  })
+
+  it('reminds a single booking with its one appointment, as before', async () => {
+    tables.current.bookings = [{ id: 'booking-single', ...BOOKING, appointment_start: tomorrow(), status: 'confirmed' }]
+    mindbodyHas(555001)
+
+    const res = await run()
+
+    expect(await res.json()).toEqual({ sent: 1, emailed: 0, failed: 0, cancelled: 0 })
+    expect(wati.sendBookingReminder).toHaveBeenCalledWith(expect.objectContaining({ appointmentId: '555001' }))
   })
 })

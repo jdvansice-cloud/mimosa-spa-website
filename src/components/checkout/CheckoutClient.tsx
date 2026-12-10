@@ -5,7 +5,7 @@ import Link from 'next/link'
 import { useTranslations } from 'next-intl'
 import { Calendar, Gift, Loader2, ShoppingBag, Tag, X } from 'lucide-react'
 import { bagDisplayTotals, useBagStore, type BagSession } from '@/lib/bag/store'
-import { sessionPrice } from '@/lib/bag/appointmentPrice'
+import { sessionPrice, sessionServices } from '@/lib/bag/appointmentPrice'
 import { checkoutOrderBody } from '@/lib/bag/checkoutPayload'
 import { track } from '@/lib/track'
 import { FEATURES, GIFT_SHOP_PATH } from '@/lib/nav'
@@ -20,7 +20,8 @@ import { checkoutTotals, payButtonLabel, type PayChoice } from '@/lib/bookingPan
 import { appointmentClock, appointmentIsPast, fromBagSession } from '@/lib/bookingPanel/toBagSession'
 import { slotLostFor } from '@/lib/bookingPanel/slotLost'
 import { useBookingPanel } from '@/lib/bookingPanel/store'
-import { BOOKED_KEY } from '@/lib/bookingPanel/afterReserve'
+import { BOOKED_KEY, firstName } from '@/lib/bookingPanel/afterReserve'
+import { companionNameOk } from '@/lib/booking/couples'
 import { PaymentChoice } from './PaymentChoice'
 import { AppointmentLine } from './AppointmentLine'
 import { BookedSummary } from './BookedSummary'
@@ -66,6 +67,13 @@ export function CheckoutClient({ locale }: { locale: string }) {
   const [clientName, setClientName] = useState<string | null>(null)
   const [payChoice, setPayChoice] = useState<PayChoice | null>(null)
   const [now, setNow] = useState(currentTime)
+  // A couples appointment: the companion's name, in this page's memory only
+  // (never the bag, a log or analytics); the booker's first name for the
+  // confirmation ("Juan y María").
+  const [companionName, setCompanionName] = useState('')
+  const [companionError, setCompanionError] = useState<string | null>(null)
+  const companionRef = useRef<HTMLInputElement>(null)
+  const [clientFirstName, setClientFirstName] = useState<string | null>(null)
 
   const [buyerName, setBuyerName] = useState('')
   const [buyerEmail, setBuyerEmail] = useState('')
@@ -114,15 +122,18 @@ export function CheckoutClient({ locale }: { locale: string }) {
   const [startTracked, setStartTracked] = useState(false)
   useEffect(() => {
     if (!mounted || startTracked) return
-    if ((session?.services.length ?? 0) + giftCards.length === 0) return
+    // Every treatment of the appointment: a couple's two count as two.
+    const services = session ? sessionServices(session).length : 0
+    if (services + giftCards.length === 0) return
     setStartTracked(true)
     track('checkout_start', {
       locale,
       locationId: session?.locationId,
       meta: {
-        services: session?.services.length ?? 0,
+        services,
         giftCards: giftCards.length,
         valueCents: bagDisplayTotals({ session, giftCards }).totalCents,
+        ...(session?.couples ? { mode: 'couples' } : {}),
       },
     })
   }, [mounted, startTracked, session, giftCards, locale])
@@ -160,13 +171,18 @@ export function CheckoutClient({ locale }: { locale: string }) {
   // this page, or already (the panel's step 3, an open session). The panel
   // leaves this event to checkout so the funnel counts it once.
   const authTracked = useRef(false)
+  const couplesBag = !!session?.couples
   const trackAuth = useCallback(
     (via: 'checkout' | 'session') => {
       if (authTracked.current) return
       authTracked.current = true
-      track('booking_step_auth', { locale, locationId: session?.locationId, meta: { via } })
+      track('booking_step_auth', {
+        locale,
+        locationId: session?.locationId,
+        meta: { via, ...(couplesBag ? { mode: 'couples' } : {}) },
+      })
     },
-    [locale, session?.locationId]
+    [locale, session?.locationId, couplesBag]
   )
 
   // Auto-apply the gift card the recipient arrived with (/reservar?gc=SERIAL)
@@ -242,6 +258,7 @@ export function CheckoutClient({ locale }: { locale: string }) {
         const first = c.FirstName ?? c.firstName ?? ''
         const last = c.LastName ?? c.lastName ?? ''
         if (first || last) setBuyerName(prev => prev || `${first} ${last}`.trim())
+        setClientFirstName(firstName(String(first)) ?? null)
         const email = c.Email ?? c.email
         if (email) setBuyerEmail(prev => prev || String(email))
         const phone = c.MobilePhone ?? c.mobilePhone ?? c.phone
@@ -281,11 +298,11 @@ export function CheckoutClient({ locale }: { locale: string }) {
 
   const promoItemsPayload = useMemo(
     () => [
-      ...(session?.services.map(s => ({
+      ...(session ? sessionServices(session) : []).map(s => ({
         itemType: 'service' as const,
         unitPriceCents: Math.round(s.priceCents * 1.07),
         sessionTypeId: s.sessionTypeId,
-      })) ?? []),
+      })),
       ...giftCards.map(g => ({
         itemType: 'gift_card' as const,
         unitPriceCents: g.amountCents,
@@ -298,7 +315,7 @@ export function CheckoutClient({ locale }: { locale: string }) {
 
   // No discount code takes anything off a gift card (takesNoDiscountCode says
   // why), so a bag holding nothing else has no use for the code box.
-  const codeBox = codeBoxFor({ services: session?.services.length ?? 0, giftCards: giftCards.length })
+  const codeBox = codeBoxFor({ services: session ? sessionServices(session).length : 0, giftCards: giftCards.length })
 
   const applyPromo = useCallback(async () => {
     const code = promoInput.trim()
@@ -453,6 +470,11 @@ export function CheckoutClient({ locale }: { locale: string }) {
       if (choices?.online) setPayChoice('online')
     },
     onError: setError,
+    // The route refused the companion's name: the error goes under the field.
+    onCompanionNameError: message => {
+      setCompanionError(message)
+      companionRef.current?.focus()
+    },
     // Booked: a code or gift card balance applied for paying online has nothing
     // left to pay (they never apply to the gift cards still in the bag).
     onBooked: () => {
@@ -491,9 +513,24 @@ export function CheckoutClient({ locale }: { locale: string }) {
       void submit()
       return
     }
+    // A couples appointment needs the companion's name: checked here, nothing sent without it.
+    let companion: string | null = null
+    if (session?.couples) {
+      companion = companionNameOk(companionName)
+      if (!companion) {
+        setCompanionError(en ? "Enter your companion's name" : 'Escribe el nombre de tu acompañante')
+        companionRef.current?.focus()
+        return
+      }
+      setCompanionError(null)
+    }
     // The cards are paid right after booking: their buyer details are checked first.
     if (giftCards.length > 0 && (!buyerName.trim() || !EMAIL_RE.test(buyerEmail))) {
       setError(en ? 'Enter your name and a valid email.' : 'Ingresa tu nombre y un correo válido.')
+      return
+    }
+    if (companion) {
+      void payAtSpa.reserve({ companionName: companion, bookerName: clientFirstName ?? firstName(clientName) })
       return
     }
     void payAtSpa.reserve()
@@ -533,7 +570,7 @@ export function CheckoutClient({ locale }: { locale: string }) {
     )
   }
 
-  const count = (session?.services.length ?? 0) + giftCards.length
+  const count = (session ? sessionServices(session).length : 0) + giftCards.length
   if (count === 0) {
     return framed(
       <EmptyState
@@ -673,6 +710,7 @@ export function CheckoutClient({ locale }: { locale: string }) {
             giftCards={{ count: giftCards.length, cents: totals.giftCardsCents }}
             bookingAs={clientName}
             locationId={session?.locationId}
+            couples={couplesBag}
             disabled={submitting || payAtSpa.reserving}
           />
         )}
@@ -792,6 +830,35 @@ export function CheckoutClient({ locale }: { locale: string }) {
             problem={appointmentProblem}
             onChooseTime={chooseAnotherTime}
           />
+        )}
+        {/* A couples appointment: the companion's name, required; its error shows on pressing the button, not while typing. */}
+        {panel && session?.couples && (
+          <div className="mb-4">
+            <label htmlFor="companion-name" className="mb-1 block text-xs font-medium text-dark">
+              {en ? "Your companion's name" : 'Nombre de tu acompañante'}
+            </label>
+            <input
+              id="companion-name"
+              ref={companionRef}
+              className="min-h-[44px] w-full rounded-lg border border-gray-300 px-4 py-2.5 text-sm text-dark focus:border-gold focus:outline-none focus:ring-1 focus:ring-gold"
+              placeholder={en ? 'E.g. María' : 'Ej. María'}
+              value={companionName}
+              onChange={e => {
+                setCompanionName(e.target.value)
+                if (companionError) setCompanionError(null)
+              }}
+              maxLength={60}
+              autoComplete="off"
+              aria-required="true"
+              aria-invalid={companionError ? true : undefined}
+              aria-describedby={companionError ? 'companion-name-error' : undefined}
+            />
+            {companionError && (
+              <p id="companion-name-error" role="alert" className="mt-1 text-xs text-red-600">
+                {companionError}
+              </p>
+            )}
+          </div>
         )}
         <dl className="space-y-2 text-sm">
           {priced?.promotion && (
