@@ -10,6 +10,8 @@ interface HomeBookingButtonProps {
   children: ReactNode
   className?: string
   onClick?: () => void
+  /** Return true when the tap was handled (e.g. scrolled to a strip): no navigation then. */
+  intercept?: () => boolean
 }
 
 /**
@@ -19,7 +21,7 @@ interface HomeBookingButtonProps {
  * - If logged in: navigates directly to /reservar
  * - If not logged in: redirects to login with redirect back to /reservar
  */
-export function HomeBookingButton({ locale, children, className, onClick }: HomeBookingButtonProps) {
+export function HomeBookingButton({ locale, children, className, onClick, intercept }: HomeBookingButtonProps) {
   const router = useRouter()
   const isAuthenticated = usePortalStore(selectIsAuthenticated)
   const mindbodyClientId = usePortalStore(state => state.mindbodyClientId)
@@ -27,6 +29,7 @@ export function HomeBookingButton({ locale, children, className, onClick }: Home
   const handleClick = useCallback(() => {
     // Call optional onClick handler (e.g., close mobile menu)
     onClick?.()
+    if (intercept?.()) return
 
     // If a finished booking is still on screen, start a fresh one — otherwise
     // clicking Reservar while on /reservar would just stay on the success page.
@@ -38,7 +41,7 @@ export function HomeBookingButton({ locale, children, className, onClick }: Home
     // Auth happens at the end of the flow now — everyone goes straight to
     // the widget and browses availability first.
     router.push(`/${locale}/reservar`)
-  }, [isAuthenticated, mindbodyClientId, locale, router, onClick])
+  }, [isAuthenticated, mindbodyClientId, locale, router, onClick, intercept])
 
   return (
     <button

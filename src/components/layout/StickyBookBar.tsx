@@ -58,14 +58,14 @@ export function StickyBookBar({ locale, giftSeason }: { locale: string; giftSeas
   if (!mounted || !stickyVisible({ pathname, panelOpen, bagOpen, hideMarkerInView })) return null
 
   const isHome = pathname === `/${locale}` || pathname === `/${locale}/`
-  // Read after mount, on every render: the strip may be missing (no cards), then Reservar opens the booking flow.
-  const stripPresent = isHome && !!document.getElementById('reserva-directo')
 
-  const scrollToStrip = () => {
+  // Decided at tap time: scroll when the strip is on the page, else the booking flow opens.
+  const scrollToStrip = (): boolean => {
     const el = document.getElementById('reserva-directo')
-    if (!el) return
+    if (!el) return false
     const reduce = window.matchMedia('(prefers-reduced-motion: reduce)').matches
     el.scrollIntoView({ behavior: reduce ? 'auto' : 'smooth', block: 'start' })
+    return true
   }
 
   const trackTap = (button: 'book' | 'gift') =>
@@ -77,22 +77,14 @@ export function StickyBookBar({ locale, giftSeason }: { locale: string; giftSeas
       style={{ paddingBottom: 'env(safe-area-inset-bottom, 0px)' }}
     >
       <div className="flex items-center gap-4 px-4 py-3">
-        {stripPresent ? (
-          <button
-            type="button"
-            className={BOOK_CLASS}
-            onClick={() => {
-              trackTap('book')
-              scrollToStrip()
-            }}
-          >
-            {t('book')}
-          </button>
-        ) : (
-          <HomeBookingButton locale={locale} className={BOOK_CLASS} onClick={() => trackTap('book')}>
-            {t('book')}
-          </HomeBookingButton>
-        )}
+        <HomeBookingButton
+          locale={locale}
+          className={BOOK_CLASS}
+          onClick={() => trackTap('book')}
+          intercept={isHome ? scrollToStrip : undefined}
+        >
+          {t('book')}
+        </HomeBookingButton>
         {giftSeason && (
           <Link
             href={`/${locale}${GIFT_SHOP_PATH}`}
