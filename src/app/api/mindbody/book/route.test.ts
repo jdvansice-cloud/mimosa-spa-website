@@ -937,6 +937,8 @@ describe('POST /api/mindbody/book, a booking for two', () => {
       totalDuration: 60,
       therapistName: 'Por asignar',
     })
+    // Sent as secret: WATI's error text may repeat the companion's name, and is then kept out of the log.
+    expect(wati.sendBookingConfirmation.mock.calls[0][1]).toEqual({ secret: true })
     expect(wati.sendBookingChange).not.toHaveBeenCalled()
 
     expect(await res.json()).toEqual({
@@ -950,6 +952,19 @@ describe('POST /api/mindbody/book, a booking for two', () => {
       message: 'Todos los servicios reservados exitosamente',
     })
     expectNoNames()
+  })
+
+  it("a single booking's confirmation is sent as before, not as secret", async () => {
+    mindbody.addMultipleAppointments.mockResolvedValue({ success: true, appointments: [{ Id: 7001 }] })
+
+    const res = await post({
+      clientId: 222, locationId: 1, locationName: 'Mimosa Costa del Este', startDateTime: '2030-01-10T10:00:00',
+      services: [{ sessionTypeId: 11, name: 'Mimosa Relax - 60 min', duration: 60 }], staffId: 55, staffRequested: true,
+    }, theSitesOwnCredential)
+
+    expect(res.status).toBe(200)
+    expect(wati.sendBookingConfirmation).toHaveBeenCalledTimes(1)
+    expect(wati.sendBookingConfirmation.mock.calls[0]).toHaveLength(1)
   })
 
   it('writes a row that reads back as a pair the site made', async () => {

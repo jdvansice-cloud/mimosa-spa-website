@@ -89,6 +89,22 @@ const timedOut = (error: unknown): boolean => (error as { name?: string } | null
 // POST /api/v1/sendTemplateMessage?whatsappNumber=PHONE
 // ===========================================
 
+/**
+ * The forms a value sent to WATI can take when WATI repeats it in an error:
+ * as sent, JSON-escaped, and JSON-escaped with every non-ASCII character
+ * written as \uXXXX in lower- or upper-case hex (an emoji as its surrogate
+ * pair, since the replace below walks UTF-16 code units).
+ */
+function echoedForms(value: string): string[] {
+  const json = JSON.stringify(value).slice(1, -1)
+  const ascii = (upper: boolean) =>
+    json.replace(/[\u0080-\uffff]/g, (ch) => {
+      const hex = ch.charCodeAt(0).toString(16).padStart(4, '0')
+      return `\\u${upper ? hex.toUpperCase() : hex}`
+    })
+  return [...new Set([value, json, ascii(false), ascii(true)])]
+}
+
 async function sendTemplate(
   phone: string,
   templateName: string,
@@ -142,10 +158,13 @@ async function sendTemplate(
 
     if (!response.ok) {
       let errorText = await response.text()
-      // WATI's text for an error may repeat the values it was sent.
+      // WATI's text for an error may repeat the values it was sent, raw or
+      // \u-escaped in its JSON. Longest first: a short value ("60 min") must
+      // not break up a longer one that holds it before that one is masked.
       if (options.secret) {
-        for (const { value } of parameters) {
-          if (value) errorText = errorText.split(value).join('[not logged]')
+        const forms = parameters.flatMap(({ value }) => (value ? echoedForms(value) : []))
+        for (const form of forms.sort((a, b) => b.length - a.length)) {
+          errorText = errorText.split(form).join('[not logged]')
         }
       }
       console.error(`WATI API error: ${response.status}`, errorText)
@@ -243,7 +262,10 @@ function stripMimosaPrefix(locationName: string): string {
 // ===========================================
 
 export async function sendBookingConfirmation(
-  data: BookingConfirmationData
+  data: BookingConfirmationData,
+  // `secret`: the values are written to no log, nor to the reason handed back
+  // (a couples booking's services name the companion). Left out: as always.
+  options: { secret?: boolean } = {}
 ): Promise<WatiResponse> {
   return sendTemplate(data.clientPhone, 'confirmacion_cita2', [
     { name: '1', value: data.clientName },
@@ -253,7 +275,7 @@ export async function sendBookingConfirmation(
     { name: '5', value: `${data.totalDuration} min` },
     { name: '6', value: data.therapistName },
     { name: '7', value: data.services.join(', ') },
-  ])
+  ], options)
 }
 
 // ===========================================

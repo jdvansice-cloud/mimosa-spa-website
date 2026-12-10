@@ -239,6 +239,106 @@ describe('sendTemplateMessage and what WATI answers', () => {
     expect(written).toContain('400')
   })
 
+  // WATI's JSON may write accents and emoji as \u escapes, in either case of
+  // hex, so a secret value is kept out in those forms too (a couples booking's
+  // confirmation carries the companion's name).
+  describe('a secret send whose values WATI repeats in another form', () => {
+    const COUPLES = '💑 Cita en pareja con María: Mimosa Relax - 60 min + Piedras Calientes - 60 min'
+    const parameters = [{ name: '1', value: 'María' }, { name: '7', value: COUPLES }]
+    /** The companion's name as it reads raw, and \u-escaped in lower- and upper-case hex. */
+    const NAME_FORMS = ['María', 'Mar\\u00eda', 'Mar\\u00EDa']
+    const written = () =>
+      (['log', 'warn', 'error'] as const)
+        .flatMap((m) => vi.mocked(console[m]).mock.calls)
+        .flat()
+        .map(String)
+        .join('\n')
+
+    it.each([
+      ['as sent', '{"message":"Invalid parameter","parameters":[{"name":"1","value":"María"},{"name":"7","value":"' + COUPLES + '"}]}'],
+      ['escaped, lower-case hex', '{"message":"Invalid parameter","parameters":[{"name":"1","value":"Mar\\u00eda"},' +
+        '{"name":"7","value":"\\ud83d\\udc91 Cita en pareja con Mar\\u00eda: Mimosa Relax - 60 min + Piedras Calientes - 60 min"}]}'],
+      ['escaped, upper-case hex', '{"message":"Invalid parameter","parameters":[{"name":"1","value":"Mar\\u00EDa"},' +
+        '{"name":"7","value":"\\uD83D\\uDC91 Cita en pareja con Mar\\u00EDa: Mimosa Relax - 60 min + Piedras Calientes - 60 min"}]}'],
+    ])('values repeated %s are in neither the log nor the reason', async (_how, body) => {
+      const send = await load()
+      global.fetch = vi.fn(async () => new Response(body, { status: 400 })) as unknown as typeof fetch
+
+      const answer = await send('50766124546', 'confirmacion_cita2', parameters, { secret: true })
+
+      expect(answer.result).toBe(false)
+      expect(answer.error).toContain('HTTP 400')
+      expect(answer.error).toContain('Invalid parameter')
+      for (const form of NAME_FORMS) {
+        expect(answer.error).not.toContain(form)
+        expect(written()).not.toContain(form)
+      }
+      expect(written()).toContain('400')
+    })
+
+    it('a whole value repeated escaped (upper-case hex, the emoji as its surrogate pair) is masked whole', async () => {
+      const send = await load()
+      const body = '{"parameters":[{"name":"7","value":"\\uD83D\\uDC91 Cita en pareja con Mar\\u00EDa: Mimosa Relax - 60 min + Piedras Calientes - 60 min"}]}'
+      global.fetch = vi.fn(async () => new Response(body, { status: 400 })) as unknown as typeof fetch
+
+      const answer = await send('50766124546', 'confirmacion_cita2', [{ name: '7', value: COUPLES }], { secret: true })
+
+      expect(answer.error).toBe('HTTP 400: {"parameters":[{"name":"7","value":"[not logged]"}]}')
+      for (const form of NAME_FORMS) expect(written()).not.toContain(form)
+    })
+
+    it('an ordinary send still logs what WATI answers, as before', async () => {
+      const send = await load()
+      global.fetch = vi.fn(async () => new Response('Bad request: "María" is not valid', { status: 400 })) as unknown as typeof fetch
+
+      const answer = await send('50766124546', 'confirmacion_cita2', parameters)
+
+      expect(answer.error).toBe('HTTP 400: Bad request: "María" is not valid')
+      expect(written()).toContain('Bad request: "María" is not valid')
+    })
+
+    const confirmation = {
+      clientName: 'Mariela Quintero',
+      clientPhone: '50766124546',
+      locationName: 'Mimosa Costa del Este',
+      date: '10 de enero de 2030',
+      time: '10:00 a. m.',
+      services: [COUPLES],
+      totalDuration: 60,
+      therapistName: 'Por asignar',
+    }
+    const loadConfirmation = async () => {
+      await load()
+      return (await import('./wati')).sendBookingConfirmation
+    }
+
+    it('a booking confirmation sent as secret keeps its values out of the log and the reason', async () => {
+      const sendBookingConfirmation = await loadConfirmation()
+      global.fetch = vi.fn(async () =>
+        new Response('{"parameters":[{"name":"7","value":"\\ud83d\\udc91 Cita en pareja con Mar\\u00eda: Mimosa Relax - 60 min + Piedras Calientes - 60 min"}]}', { status: 400 })
+      ) as unknown as typeof fetch
+
+      const answer = await sendBookingConfirmation(confirmation, { secret: true })
+
+      expect(answer.result).toBe(false)
+      for (const form of NAME_FORMS) {
+        expect(answer.error).not.toContain(form)
+        expect(written()).not.toContain(form)
+      }
+    })
+
+    it('a booking confirmation sent without options is an ordinary send, as before', async () => {
+      const sendBookingConfirmation = await loadConfirmation()
+      global.fetch = vi.fn(async () => new Response('Bad request: "María"', { status: 400 })) as unknown as typeof fetch
+
+      const answer = await sendBookingConfirmation(confirmation)
+
+      expect(answer.error).toBe('HTTP 400: Bad request: "María"')
+      const init = (global.fetch as unknown as { mock: { calls: unknown[][] } }).mock.calls[0][1] as RequestInit
+      expect(JSON.parse(String(init.body)).parameters[6]).toEqual({ name: '7', value: COUPLES })
+    })
+  })
+
   it('does not call WATI for a number too short to be complete', async () => {
     const send = await load()
     global.fetch = vi.fn() as unknown as typeof fetch
