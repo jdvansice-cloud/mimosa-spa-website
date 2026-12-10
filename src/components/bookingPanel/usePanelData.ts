@@ -88,6 +88,12 @@ function loadRecommended(): Promise<number[]> {
   return cache.load(RECOMMENDED, async () => toRecommendedIds(await getJson('/api/booking/recommended')))
 }
 
+// The same `{ ids }` answer as the recommended route's.
+const COUPLES = 'couples'
+function loadCouplesTreatments(): Promise<number[]> {
+  return cache.load(COUPLES, async () => toRecommendedIds(await getJson('/api/booking/couples-treatments')))
+}
+
 const loadServicesKey = (key: string) => {
   loadServices(idOf(key), key.split(':')[2] as ServiceType).catch(() => {})
 }
@@ -102,6 +108,9 @@ const loadPromotionsKey = () => {
 }
 const loadRecommendedKey = () => {
   loadRecommended().catch(() => {})
+}
+const loadCouplesKey = () => {
+  loadCouplesTreatments().catch(() => {})
 }
 
 /**
@@ -165,6 +174,22 @@ export function usePromotions(wanted: boolean): Resource<PanelPromotionRow[]> | 
 export function useRecommended(wanted: boolean): Resource<number[]> | undefined {
   const snap = useLoadMissing(wanted ? RECOMMENDED : '', loadRecommendedKey)
   return snap.get(RECOMMENDED) as Resource<number[]> | undefined
+}
+
+/**
+ * The ids of the treatments ticked "Disponible en pareja", for the "Para mí /
+ * Para dos" switch and the couples screen: undefined while loading (or while
+ * `wanted` is false and they were never read), `{ status: 'error' }` when the
+ * read failed (no switch then; the couples screen offers a retry).
+ */
+export function useCouplesTreatments(wanted: boolean): Resource<number[]> | undefined {
+  const snap = useLoadMissing(wanted ? COUPLES : '', loadCouplesKey)
+  return snap.get(COUPLES) as Resource<number[]> | undefined
+}
+
+/** Ask again for the ticked treatments after a failed read (the mounted hooks reload them). */
+export function retryCouplesTreatments(): void {
+  cache.forget(COUPLES)
 }
 
 /** The bookable spas; undefined while loading (never fails: falls back to the known two). */

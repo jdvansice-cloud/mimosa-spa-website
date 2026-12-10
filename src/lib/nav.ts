@@ -14,6 +14,7 @@ export const FEATURES = {
   bookingPanel: true,
   // Homepage redesign (docs/superpowers/specs/2026-12-09-homepage-redesign-design.md)
   homeRedesign: true,
+  couplesBooking: false, // "Para mí / Para dos" in the booking panel (spec 2026-12-09 couples). /reservar?couples=1 works with it off.
 } as const
 
 // Where the "Gift Cards" nav entries point. Flip to '/giftcards' when the

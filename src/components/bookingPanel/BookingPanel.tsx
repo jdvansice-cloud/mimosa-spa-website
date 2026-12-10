@@ -2,9 +2,11 @@
 
 import { useEffect, useLayoutEffect, useRef } from 'react'
 import { selectBackLocked, useBookingPanel, type PanelStep } from '@/lib/bookingPanel/store'
+import { panelStepNumber } from '@/lib/bookingPanel/couplesStep'
 import { track } from '@/lib/track'
 import { PanelFrame } from './PanelFrame'
 import { StepTreatment } from './StepTreatment'
+import { StepCouples } from './StepCouples'
 import { StepSpa } from './StepSpa'
 import { StepTherapist } from './StepTherapist'
 import { StepDateTime } from './StepDateTime'
@@ -30,8 +32,11 @@ export function BookingPanel({ locale }: { locale: string }) {
   const backLocked = useBookingPanel(selectBackLocked)
 
   // Reschedule changes day, time and therapist only: steps 1–2 are never shown.
+  // Couples mode has no therapist step: a 3 there shows the day and time.
+  const couples = mode === 'couples'
   const floor: PanelStep = mode === 'reschedule' ? 3 : 1
-  const shown: PanelStep = step < floor ? floor : step
+  const shown: PanelStep = step < floor ? floor : couples && step === 3 ? 4 : step
+  const counter = panelStepNumber(mode, shown)
 
   // Development only: the store on window (`__bookingPanel`), to open the
   // panel in any state from the browser console while testing it.
@@ -57,14 +62,28 @@ export function BookingPanel({ locale }: { locale: string }) {
   useEffect(() => {
     if (!isOpen) return
     sent.current = new Set()
-    const { entry, location } = useBookingPanel.getState()
-    track('booking_start', { locale, locationId: location?.id, meta: { entry } })
+    const { entry, location, mode: openedAs } = useBookingPanel.getState()
+    track('booking_start', {
+      locale,
+      locationId: location?.id,
+      meta: { entry, ...(openedAs === 'couples' ? { mode: 'couples' } : {}) },
+    })
   }, [isOpen, locale])
   useEffect(() => {
     const event = isOpen ? STEP_EVENTS[shown] : undefined
     if (!event || sent.current.has(event)) return
     sent.current.add(event)
-    const { treatments, location } = useBookingPanel.getState()
+    const { treatments, location, mode: now, companion } = useBookingPanel.getState()
+    if (now === 'couples') {
+      // Both people's treatments (the same one twice when they share it).
+      const services = [treatments[0], companion].filter((t) => !!t).map((t) => t.name)
+      track(event, {
+        locale,
+        locationId: location?.id,
+        meta: { services, service_count: services.length, mode: 'couples' },
+      })
+      return
+    }
     track(event, {
       locale,
       locationId: location?.id,
@@ -76,13 +95,14 @@ export function BookingPanel({ locale }: { locale: string }) {
     <PanelFrame
       open={isOpen}
       locale={locale}
-      step={shown}
+      step={counter.n}
+      of={counter.of}
       onClose={close}
       onBack={shown > floor && !backLocked ? back : undefined}
     >
-      {shown === 1 && <StepTreatment locale={locale} />}
+      {shown === 1 && (couples ? <StepCouples locale={locale} /> : <StepTreatment locale={locale} />)}
       {shown === 2 && <StepSpa locale={locale} />}
-      {shown === 3 && <StepTherapist locale={locale} />}
+      {shown === 3 && !couples && <StepTherapist locale={locale} />}
       {shown === 4 && <StepDateTime locale={locale} />}
     </PanelFrame>
   )
