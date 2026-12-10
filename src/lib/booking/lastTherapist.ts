@@ -28,3 +28,38 @@ export async function lastTherapistFor(
   if (!row?.staff_name) return null
   return { staffId: Number(row.staff_id), staffName: row.staff_name }
 }
+
+/** What this client had the last time at this spa, and who did it (null when no therapist is on record). */
+export async function lastVisitFor(
+  supabase: SupabaseClient,
+  clientId: number,
+  locationId: number,
+  now: Date
+): Promise<{ sessionTypeId: number; staffId: number | null; staffName: string | null } | null> {
+  const { data, error } = await supabase
+    .from('mb_appointments')
+    .select('session_type_id, staff_id, staff_name')
+    .eq('client_id', String(clientId))
+    .eq('location_id', locationId)
+    .lt('start_datetime', panamaLocal(now))
+    .not('status', 'in', '(Cancelled,LateCancelled,NoShow)')
+    .order('start_datetime', { ascending: false })
+    .limit(1)
+  if (error) throw new Error(error.message)
+
+  const row = (
+    data as Array<{
+      session_type_id: number | string | null
+      staff_id: number | string | null
+      staff_name: string | null
+    }> | null
+  )?.[0]
+  // A visit with no treatment on record cannot be offered again.
+  if (!row || row.session_type_id == null) return null
+  const hasStaff = row.staff_id != null && !!row.staff_name
+  return {
+    sessionTypeId: Number(row.session_type_id),
+    staffId: hasStaff ? Number(row.staff_id) : null,
+    staffName: hasStaff ? row.staff_name : null,
+  }
+}

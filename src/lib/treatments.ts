@@ -60,6 +60,12 @@ async function getAllVisibleTreatments(): Promise<TreatmentRow[]> {
   }
 }
 
+/** One visible treatment by its Mindbody service id; null when hidden, unknown or the menu could not be read. */
+export async function getVisibleTreatmentById(id: number): Promise<TreatmentRow | null> {
+  const all = await getAllVisibleTreatments()
+  return all.find((row) => row.mindbody_service_id === id) ?? null
+}
+
 /** Visible treatments for the given Mindbody programs, de-duplicated by name. */
 export async function getVisibleTreatments(programIds: number[]): Promise<TreatmentRow[]> {
   const all = await getAllVisibleTreatments()
