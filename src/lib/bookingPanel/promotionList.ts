@@ -10,7 +10,14 @@ export interface PanelPromotionRow {
   durationMinutes: number | null
   /** False: the same treatment twice or more, which reception books (WhatsApp). */
   bookableOnline: boolean
+  /** The promotion's own text, plain; '' when there is none. */
+  descriptionEs: string
+  descriptionEn: string
+  /** Its treatments by name ("Facial ×2" for a repeated one); none when not sent. */
+  includes: string[]
 }
+
+const text = (v: unknown): string => (typeof v === 'string' ? v.trim() : '')
 
 /** The route's answer as rows; a row without an id, a title or a price is left out. */
 export function toPromotionRows(data: unknown): PanelPromotionRow[] {
@@ -30,6 +37,9 @@ export function toPromotionRows(data: unknown): PanelPromotionRow[] {
       priceCents: p.priceCents,
       durationMinutes: typeof p.durationMinutes === 'number' && p.durationMinutes > 0 ? p.durationMinutes : null,
       bookableOnline: p.bookableOnline !== false,
+      descriptionEs: text(p.descriptionEs),
+      descriptionEn: text(p.descriptionEn),
+      includes: Array.isArray(p.includes) ? p.includes.map(text).filter(Boolean) : [],
     })
   }
   return rows
@@ -37,4 +47,9 @@ export function toPromotionRows(data: unknown): PanelPromotionRow[] {
 
 export function promotionName(p: Pick<PanelPromotionRow, 'titleEs' | 'titleEn'>, en: boolean): string {
   return en && p.titleEn ? p.titleEn : p.titleEs
+}
+
+/** The promotion's text in the page's language; the Spanish one when there is no English. */
+export function promotionDescription(p: Pick<PanelPromotionRow, 'descriptionEs' | 'descriptionEn'>, en: boolean): string {
+  return en && p.descriptionEn ? p.descriptionEn : p.descriptionEs
 }
