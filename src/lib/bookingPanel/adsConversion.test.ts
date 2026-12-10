@@ -1,5 +1,12 @@
-import { describe, expect, it, vi } from 'vitest'
-import { BOOKING_CONVERSION_SEND_TO, conversionSentKey, sendBookingConversion } from './adsConversion'
+import { afterEach, describe, expect, it, vi } from 'vitest'
+import {
+  BOOKING_CONVERSION_SEND_TO,
+  conversionSentKey,
+  paidConversionKey,
+  sendBookingConversion,
+  sendPaidBookingConversion,
+  whenGtag,
+} from './adsConversion'
 import type { BookedRecord } from './afterReserve'
 
 const record = (confirmationNumber: string, at = '2026-12-10T15:00:00.000Z'): BookedRecord => ({
@@ -65,5 +72,80 @@ describe('sendBookingConversion', () => {
     }
     expect(sendBookingConversion(record('MIM-1'), { gtag, storage: broken })).toBe(true)
     expect(gtag).toHaveBeenCalledTimes(1)
+  })
+})
+
+describe('sendPaidBookingConversion', () => {
+  it('sends the same conversion for a booking paid online, with the order number as its transaction', () => {
+    const gtag = vi.fn()
+    expect(sendPaidBookingConversion('MO-0004AB', { gtag, storage: memoryStorage() })).toBe(true)
+    expect(gtag).toHaveBeenCalledWith('event', 'conversion', {
+      send_to: 'AW-965602203/sZRACL3F-IccEJvXt8wD',
+      transaction_id: 'MO-0004AB',
+    })
+  })
+
+  it('sends once per order in this tab: the thank-you page refreshing or reloaded sends nothing', () => {
+    const gtag = vi.fn()
+    const storage = memoryStorage()
+    sendPaidBookingConversion('MO-0004AB', { gtag, storage })
+    expect(sendPaidBookingConversion('MO-0004AB', { gtag, storage })).toBe(false)
+    expect(sendPaidBookingConversion('MO-0004AC', { gtag, storage })).toBe(true)
+    expect(gtag).toHaveBeenCalledTimes(2)
+  })
+
+  it('never shares its mark with a panel booking', () => {
+    expect(paidConversionKey('MIM-1')).not.toBe(conversionSentKey(record('MIM-1')))
+  })
+
+  it('without gtag nothing is sent or marked', () => {
+    const storage = memoryStorage()
+    expect(sendPaidBookingConversion('MO-0004AB', { storage })).toBe(false)
+    expect(storage.getItem(paidConversionKey('MO-0004AB'))).toBeNull()
+  })
+})
+
+describe('whenGtag', () => {
+  afterEach(() => {
+    vi.useRealTimers()
+  })
+
+  it('runs at once when the Google tag is ready', () => {
+    const gtag = vi.fn()
+    const run = vi.fn()
+    whenGtag(run, () => gtag)
+    expect(run).toHaveBeenCalledWith(gtag)
+  })
+
+  it('waits for the Google tag, which loads after the page', () => {
+    vi.useFakeTimers()
+    const tag: { gtag?: (...a: unknown[]) => void } = {}
+    const run = vi.fn()
+    whenGtag(run, () => tag.gtag)
+    vi.advanceTimersByTime(1000)
+    expect(run).not.toHaveBeenCalled()
+    tag.gtag = vi.fn()
+    vi.advanceTimersByTime(250)
+    expect(run).toHaveBeenCalledTimes(1)
+    vi.advanceTimersByTime(5000)
+    expect(run).toHaveBeenCalledTimes(1)
+  })
+
+  it('gives up after ten seconds without it (blocked), and stops when cancelled', () => {
+    vi.useFakeTimers()
+    const getGtag = vi.fn(() => undefined)
+    const run = vi.fn()
+    whenGtag(run, getGtag)
+    vi.advanceTimersByTime(60_000)
+    expect(run).not.toHaveBeenCalled()
+    expect(getGtag).toHaveBeenCalledTimes(40)
+
+    const later = vi.fn()
+    const tag: { gtag?: (...a: unknown[]) => void } = {}
+    const cancel = whenGtag(later, () => tag.gtag)
+    cancel()
+    tag.gtag = vi.fn()
+    vi.advanceTimersByTime(1000)
+    expect(later).not.toHaveBeenCalled()
   })
 })
