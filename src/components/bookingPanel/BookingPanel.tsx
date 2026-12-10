@@ -9,6 +9,7 @@ import { PanelFrame } from './PanelFrame'
 import { StepAddons } from './StepAddons'
 import { StepTreatment } from './StepTreatment'
 import { StepCouples } from './StepCouples'
+import { StepCouplesAddons } from './StepCouplesAddons'
 import { StepSpa } from './StepSpa'
 import { StepTherapist } from './StepTherapist'
 import { StepDateTime } from './StepDateTime'
@@ -103,8 +104,7 @@ export function BookingPanel({ locale }: { locale: string }) {
       onBack={hasBack && !backLocked ? back : undefined}
     >
       {shown === 'treatment' && (couples ? <StepCouples locale={locale} /> : <StepTreatment locale={locale} />)}
-      {/* Couples draws nothing at 'addons' yet (its own step comes with Task 5). */}
-      {shown === 'addons' && !couples && <StepAddons locale={locale} />}
+      {shown === 'addons' && (couples ? <StepCouplesAddons locale={locale} /> : <StepAddons locale={locale} />)}
       {shown === 'spa' && <StepSpa locale={locale} />}
       {shown === 'staff' && !couples && <StepTherapist locale={locale} />}
       {shown === 'time' && <StepDateTime locale={locale} />}

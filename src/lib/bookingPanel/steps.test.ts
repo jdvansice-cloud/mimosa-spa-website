@@ -9,7 +9,8 @@ describe('panelSteps', () => {
   })
 
   it('couples has no therapist step', () => {
-    expect(panelSteps('couples', true)).toEqual(['treatment', 'spa', 'time']) // today's; Task 5 adds 'addons'
+    expect(panelSteps('couples', true)).toEqual(['treatment', 'addons', 'spa', 'time'])
+    expect(panelSteps('couples', false)).toEqual(['treatment', 'addons', 'spa', 'time']) // couples always has it
   })
 })
 
@@ -35,9 +36,11 @@ describe('stepAfter / stepBefore', () => {
   it('moves along the steps the mode has; the last and the first stay', () => {
     expect(stepAfter('book', 'treatment', false)).toBe('spa')
     expect(stepAfter('book', 'treatment', true)).toBe('addons')
+    expect(stepAfter('couples', 'treatment', false)).toBe('addons')
     expect(stepAfter('couples', 'spa', false)).toBe('time')
     expect(stepAfter('book', 'time', true)).toBe('time')
     expect(stepBefore('couples', 'time', false)).toBe('spa')
+    expect(stepBefore('couples', 'spa', false)).toBe('addons')
     expect(stepBefore('book', 'spa', true)).toBe('addons')
     expect(stepBefore('book', 'spa', false)).toBe('treatment')
     expect(stepBefore('book', 'treatment', true)).toBe('treatment')
@@ -53,8 +56,8 @@ describe('stepCounter', () => {
   it('counts the shown step among the mode\'s steps', () => {
     expect(stepCounter('book', 'time', false)).toEqual({ n: 4, of: 4 }) // today's counter
     expect(stepCounter('book', 'time', true)).toEqual({ n: 5, of: 5 })
-    expect(stepCounter('couples', 'time', false)).toEqual({ n: 3, of: 3 }) // today's
-    expect(stepCounter('couples', 'staff', false)).toEqual({ n: 3, of: 3 })
+    expect(stepCounter('couples', 'time', false)).toEqual({ n: 4, of: 4 })
+    expect(stepCounter('couples', 'staff', false)).toEqual({ n: 4, of: 4 })
     expect(stepCounter('reschedule', 'staff', false)).toEqual({ n: 3, of: 4 }) // today's counter
     expect(stepCounter('promotion', 'treatment', false)).toEqual({ n: 1, of: 4 })
   })

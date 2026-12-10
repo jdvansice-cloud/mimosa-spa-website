@@ -7,11 +7,11 @@ const ORDER: readonly PanelStep[] = ['treatment', 'addons', 'spa', 'staff', 'tim
 
 /**
  * The steps a mode shows, in order. book / promotion / reschedule: treatment,
- * [addons when addonsStep], spa, staff, time. couples: treatment, spa, time
- * (no therapist choice; the add-on step joins it with Task 5).
+ * [addons when addonsStep], spa, staff, time. couples: treatment, addons, spa,
+ * time (no therapist choice; the add-on step is always there).
  */
 export function panelSteps(mode: PanelMode, addonsStep: boolean): PanelStep[] {
-  if (mode === 'couples') return ['treatment', 'spa', 'time']
+  if (mode === 'couples') return ['treatment', 'addons', 'spa', 'time']
   return ORDER.filter((s) => s !== 'addons' || addonsStep)
 }
 
