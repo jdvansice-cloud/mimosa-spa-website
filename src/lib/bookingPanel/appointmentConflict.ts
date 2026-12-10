@@ -72,7 +72,8 @@ export function canAddToAppointment(existing: Pick<BagSession, 'couples'>, incom
 }
 
 /** The conflict dialog's question about the bag's appointment. */
-export function conflictMessage(session: BagSession, locale: string): string {
+/** `canAdd` false (an appointment for two is involved): the question is only whether to replace it. */
+export function conflictMessage(session: BagSession, locale: string, canAdd = true): string {
   const en = locale === 'en'
   const all = sessionServices(session)
   const main = all.filter((s) => !s.isAddon)
@@ -80,8 +81,8 @@ export function conflictMessage(session: BagSession, locale: string): string {
   const date = session.startDateTime.slice(0, 10)
   const time = timeLabel(session.startDateTime.slice(11, 16), locale)
   if (en) {
-    return `Your bag already has an appointment (${treatments}, ${shortDate(date, locale)} ${time}). Add this treatment to that appointment, or replace it?`
+    return `Your bag already has an appointment (${treatments}, ${shortDate(date, locale)} ${time}). ${canAdd ? 'Add this treatment to that appointment, or replace it?' : 'Do you want to replace it?'}`
   }
   const day = shortDate(date, locale).toLowerCase()
-  return `Tu bolsa ya tiene una cita (${treatments}, ${day} ${time}). ¿Añadir este tratamiento a esa cita o reemplazarla?`
+  return `Tu bolsa ya tiene una cita (${treatments}, ${day} ${time}). ${canAdd ? '¿Añadir este tratamiento a esa cita o reemplazarla?' : '¿Quieres reemplazarla?'}`
 }

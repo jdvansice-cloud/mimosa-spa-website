@@ -66,7 +66,7 @@ export function AppointmentConflictDialog({ locale, session, busy = false, onAdd
         className="w-full rounded-2xl bg-white p-5 shadow-2xl"
       >
         <p id={messageId} className="text-base leading-snug text-dark">
-          {conflictMessage(session, locale)}
+          {conflictMessage(session, locale, !!onAdd)}
         </p>
         <div className="mt-4 flex flex-col gap-2">
           {onAdd && (

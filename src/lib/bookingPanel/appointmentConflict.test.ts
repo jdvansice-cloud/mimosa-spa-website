@@ -141,3 +141,24 @@ describe('couples appointments and the conflict question', () => {
     expect(m).toContain('Piedras Calientes')
   })
 })
+
+describe('conflictMessage when adding is not offered', () => {
+  const svc = { sessionTypeId: 101, name: 'Mimosa Relax - 60 min', priceCents: 7900, durationMinutes: 60 }
+  const s: BagSession = { locationId: 1, locationName: 'CDE', services: [svc], startDateTime: '2030-01-10T10:00:00' }
+  it('ends in the replace question only (ES)', () => {
+    const m = conflictMessage(s, 'es', false)
+    expect(m).toContain('Mimosa Relax')
+    expect(m.endsWith('¿Quieres reemplazarla?')).toBe(true)
+    expect(m).not.toContain('Añadir')
+  })
+  it('ends in the replace question only (EN)', () => {
+    const m = conflictMessage(s, 'en', false)
+    expect(m.endsWith('Do you want to replace it?')).toBe(true)
+    expect(m).not.toContain('Add this treatment')
+  })
+  it('the add form is unchanged', () => {
+    expect(conflictMessage(s, 'es')).toBe(conflictMessage(s, 'es', true))
+    expect(conflictMessage(s, 'es')).toContain('¿Añadir este tratamiento a esa cita o reemplazarla?')
+    expect(conflictMessage(s, 'en')).toContain('Add this treatment to that appointment, or replace it?')
+  })
+})
