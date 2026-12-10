@@ -3,6 +3,7 @@
 import { create } from 'zustand'
 import { persist, createJSONStorage, type StateStorage } from 'zustand/middleware'
 import { sessionPrice } from './appointmentPrice'
+import { bagOpenMeta } from '@/lib/bookingPanel/funnelMeta'
 import { FEATURES } from '@/lib/nav'
 import { track } from '@/lib/track'
 import type { DeliveryMethod } from '@/lib/giftshop/delivery'
@@ -152,11 +153,7 @@ export const useBagStore = create<BagState>()(
       openBag: () => {
         const { session, giftCards } = useBagStore.getState()
         track('bag_open', {
-          meta: {
-            services: session?.services.length ?? 0,
-            giftCards: giftCards.length,
-            valueCents: bagDisplayTotals({ session, giftCards }).totalCents,
-          },
+          meta: bagOpenMeta(session, giftCards.length, bagDisplayTotals({ session, giftCards }).totalCents),
         })
         set({ isOpen: true })
       },

@@ -4,6 +4,7 @@ import { useEffect, useId, useRef } from 'react'
 import type { PaymentChoices } from '@/lib/bookingPanel/paymentChoices'
 import type { PayChoice } from '@/lib/bookingPanel/checkoutTotals'
 import { CANCEL_RULE, giftCardsLine, onlineDiscountLine, reasonLine } from '@/lib/bookingPanel/paymentNotes'
+import { stepConfirmMeta } from '@/lib/bookingPanel/funnelMeta'
 import { track } from '@/lib/track'
 
 // "¿Cómo quieres pagar tu cita?" at checkout, for a bag with an appointment:
@@ -24,6 +25,8 @@ interface PaymentChoiceProps {
   bookingAs?: string | null
   /** For booking_step_confirm. */
   locationId?: number
+  /** A couples appointment: booking_step_confirm carries mode couples. */
+  couples?: boolean
   disabled?: boolean
 }
 
@@ -48,6 +51,7 @@ export function PaymentChoice({
   giftCards,
   bookingAs,
   locationId,
+  couples,
   disabled,
 }: PaymentChoiceProps) {
   const en = locale === 'en'
@@ -61,9 +65,9 @@ export function PaymentChoice({
     track('booking_step_confirm', {
       locale,
       locationId,
-      meta: { online: choices.online, spa: choices.spa, reason: choices.reason },
+      meta: stepConfirmMeta(choices, !!couples),
     })
-  }, [locale, locationId, choices])
+  }, [locale, locationId, choices, couples])
 
   const options = (['online', 'spa'] as const).filter((c) => choices[c])
   const reason = reasonLine(choices.reason, peakDays, en)

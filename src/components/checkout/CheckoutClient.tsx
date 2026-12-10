@@ -710,6 +710,7 @@ export function CheckoutClient({ locale }: { locale: string }) {
             giftCards={{ count: giftCards.length, cents: totals.giftCardsCents }}
             bookingAs={clientName}
             locationId={session?.locationId}
+            couples={couplesBag}
             disabled={submitting || payAtSpa.reserving}
           />
         )}
