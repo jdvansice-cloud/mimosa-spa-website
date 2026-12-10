@@ -644,6 +644,33 @@ describe('couples state', () => {
     expect(s().couplesUnlocked).toBe(true)
   })
 
+  describe('dropStaleCouples', () => {
+    const resume = () =>
+      s().open({
+        resume: { choice: { location: cde, treatments: [relax60], addons: [], staff: null, couples: { companion: facial } }, date: '2026-12-12', time: '10:00' },
+        entry: 'bag',
+      })
+    it('the companion stale: step 1, the companion and the time cleared, the booker kept', () => {
+      resume()
+      s().dropStaleCouples({ mine: false, companion: true })
+      expect(s()).toMatchObject({ mode: 'couples', step: 1, treatments: [relax60], companion: null, companionSame: false, date: null, time: null })
+    })
+    it('the booker stale: step 1, the booker cleared, the companion kept', () => {
+      resume()
+      s().dropStaleCouples({ mine: true, companion: false })
+      expect(s()).toMatchObject({ mode: 'couples', step: 1, treatments: [], companion: facial, date: null, time: null })
+    })
+    it('the same treatment on both sides, stale: both cleared', () => {
+      s().open({
+        resume: { choice: { location: cde, treatments: [relax60], addons: [], staff: null, couples: { companion: relax60 } } },
+        entry: 'bag',
+      })
+      expect(s().companionSame).toBe(true)
+      s().dropStaleCouples({ mine: true, companion: true })
+      expect(s()).toMatchObject({ step: 1, treatments: [], companion: null, companionSame: false })
+    })
+  })
+
   it('open({ resume }) with a couples choice unlocks the switch ("Para mí" stays offered after a reload)', () => {
     useBookingPanel.setState({ couplesUnlocked: false })
     s().open({

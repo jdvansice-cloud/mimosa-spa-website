@@ -14,6 +14,7 @@ import {
 } from '@/lib/bookingPanel/appointmentConflict'
 import { appointmentView, type AppointmentView } from '@/lib/bookingPanel/appointmentView'
 import { showBagAfterAdd } from '@/lib/bookingPanel/bagLine'
+import { couplesStalePicks } from '@/lib/bookingPanel/couplesStale'
 import { couplesAble, couplesDays, couplesTotals } from '@/lib/bookingPanel/couplesStep'
 import { DAY_PARTS, pickedTimeGone, qualifiedOnly, recapLine, timeStepView } from '@/lib/bookingPanel/dateTimeStep'
 import {
@@ -50,6 +51,8 @@ import {
   retryTherapists,
   useAppointmentQuery,
   useAvailabilityWeek,
+  useCouplesTreatments,
+  useServiceLists,
   useSignedIn,
   useTherapists,
 } from './usePanelData'
@@ -120,6 +123,22 @@ export function StepDateTime({ locale }: { locale: string }) {
   const promotion = useBookingPanel((s) => s.promotion)
   const companion = useBookingPanel((s) => s.companion)
   const couples = mode === 'couples'
+
+  // A couples appointment from the bag whose treatment is no longer ticked for two (or no
+  // longer 60/90 minutes): back to the couples screen, the stale pick cleared, instead of
+  // times the reservation would refuse (spec 6.5). Waits while the lists load; a read that
+  // failed moves nothing. Reads nothing outside couples mode.
+  const dropStaleCouples = useBookingPanel((s) => s.dropStaleCouples)
+  const staleMainRes = useServiceLists(couples && location ? [location.id] : [], 'main', couples)[location?.id ?? 0]
+  const staleTickedRes = useCouplesTreatments(couples)
+  const stale = couples
+    ? couplesStalePicks({ mine: treatments[0] ?? null, companion, main: staleMainRes, ticked: staleTickedRes })
+    : null
+  const staleMine = stale?.mine ?? false
+  const staleCompanion = stale?.companion ?? false
+  useEffect(() => {
+    if (staleMine || staleCompanion) dropStaleCouples({ mine: staleMine, companion: staleCompanion })
+  }, [staleMine, staleCompanion, dropStaleCouples])
 
   const [today] = useState(todayInPanama)
   const [week, setWeek] = useState(firstWeek)

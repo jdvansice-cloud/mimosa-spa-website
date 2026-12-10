@@ -67,6 +67,8 @@ interface PanelState {
   /** The "Para mí / Para dos" switch; does nothing in promotion or reschedule mode. */
   setParty(party: 'one' | 'two', eligible: readonly PanelTreatment[]): void
   setCouplesMinutes(m: CouplesLength): void
+  /** Couples mode: a pick is no longer offered for two. Back to step 1 with that pick (and the time) cleared. */
+  dropStaleCouples(stale: { mine: boolean; companion: boolean }): void
   pickMine(t: PanelTreatment): void
   pickCompanion(t: PanelTreatment | 'same'): void
   setLength(t: PanelTreatment): void
@@ -238,6 +240,19 @@ export const useBookingPanel = create<PanelState>()((set, get) => ({
 
   setCouplesMinutes: (m) =>
     set({ couplesMinutes: m, treatments: [], companion: null, companionSame: false, date: null, time: null }),
+
+  dropStaleCouples: (stale) =>
+    set((s) => {
+      if (s.mode !== 'couples') return {}
+      return {
+        step: 1 as PanelStep,
+        treatments: stale.mine ? [] : s.treatments,
+        companion: stale.companion ? null : s.companion,
+        companionSame: stale.mine || stale.companion ? false : s.companionSame,
+        date: null,
+        time: null,
+      }
+    }),
 
   pickMine: (t) =>
     set((s) => ({ treatments: [t], ...(s.companionSame ? { companion: t } : {}), date: null, time: null })),
