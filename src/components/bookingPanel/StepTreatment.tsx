@@ -1,6 +1,6 @@
 'use client'
 
-import { useId, useState, type ReactNode } from 'react'
+import { useId, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
 import { useTranslations } from 'next-intl'
 import { Check, ChevronDown, Clock, Info, Loader2, Plus, Star, Tag } from 'lucide-react'
 import { useBookingPanel } from '@/lib/bookingPanel/store'
@@ -110,7 +110,7 @@ export function StepTreatment({ locale }: { locale: string }) {
     const description = descriptionOf(t.id)
     const name = displayName(t.name)
     return (
-      <div key={t.id} className="mb-2 rounded-2xl border-[1.5px] border-gold-600 bg-gold-50 p-4">
+      <div key={t.id} data-chosen-id={t.id} className="mb-2 rounded-2xl border-[1.5px] border-gold-600 bg-gold-50 p-4">
         <div className="flex items-start justify-between gap-3">
           <h3 className="text-base font-bold text-dark">{name}</h3>
           {treatments.length > 1 && (
@@ -236,7 +236,7 @@ export function StepTreatment({ locale }: { locale: string }) {
       message={tPromo('whatsappMessage', { title: promotionName(p, en) })}
       cta="booking_panel_promotion"
       variant="link"
-      className="text-xs"
+      className="min-h-[44px] text-xs"
     />
   )
   const stretched =
@@ -323,7 +323,7 @@ export function StepTreatment({ locale }: { locale: string }) {
             </>
           )}
           {/* Reception books it (the same treatment twice or more). */}
-          {!p.bookableOnline && <div className="relative z-10 mt-1">{promoWhatsApp(p)}</div>}
+          {!p.bookableOnline && <div className="relative z-10 -mb-3">{promoWhatsApp(p)}</div>}
         </div>
         {failedPromo === p.id && (
           <div className="mt-1 px-1">
@@ -356,7 +356,7 @@ export function StepTreatment({ locale }: { locale: string }) {
             kind={mixed ? kindLabel(r.category, en) : null}
             price={price}
             minutes={minutes}
-            onPick={() => add(r)}
+            onPick={() => pickFromList(r)}
             info={
               description
                 ? {
@@ -389,7 +389,7 @@ export function StepTreatment({ locale }: { locale: string }) {
               className={chooseClass}
               onClick={() => {
                 closeDetails()
-                add(row)
+                pickFromList(row)
               }}
             >
               {en ? 'Choose this treatment' : 'Elegir este tratamiento'}
@@ -426,157 +426,175 @@ export function StepTreatment({ locale }: { locale: string }) {
   }
 
   const add = (r: ServiceRow) => addTreatment(toPanelTreatment(r))
+  // A pick from the list closes its sections, and the list grows shorter under the
+  // finger: bring the chosen card back into view, with its lengths ("Desde" on the
+  // tile promised them), instead of leaving the panel on the extras.
+  const bodyRef = useRef<HTMLDivElement>(null)
+  const revealRef = useRef<number | null>(null)
+  const pickFromList = (r: ServiceRow) => {
+    revealRef.current = r.id
+    add(r)
+  }
+  useLayoutEffect(() => {
+    const id = revealRef.current
+    if (id === null) return
+    revealRef.current = null
+    bodyRef.current?.querySelector(`[data-chosen-id="${id}"]`)?.scrollIntoView({ block: 'nearest' })
+  })
 
   return (
     <>
       <PanelBody>
-        <PanelHeading
-          title={isPromotion ? (en ? 'Your promotion' : 'Tu promoción') : en ? 'Your treatment' : 'Tu tratamiento'}
-          sub={
-            treatments.length === 0
-              ? en ? 'Choose a treatment.' : 'Elige un tratamiento.'
-              : en ? 'You can add extras; we adjust the length.' : 'Puedes sumar complementos; ajustamos la duración.'
-          }
-        />
+        {/* No box of its own: only here to find the chosen card in. */}
+        <div ref={bodyRef} className="contents">
+          <PanelHeading
+            title={isPromotion ? (en ? 'Your promotion' : 'Tu promoción') : en ? 'Your treatment' : 'Tu tratamiento'}
+            sub={
+              treatments.length === 0
+                ? en ? 'Choose a treatment.' : 'Elige un tratamiento.'
+                : en ? 'You can add extras; we adjust the length.' : 'Puedes sumar complementos; ajustamos la duración.'
+            }
+          />
 
-        {isPromotion ? (
-          <div className="mb-2 rounded-2xl border-[1.5px] border-gold-600 bg-gold-50 p-4">
-            <div className="flex items-center justify-between gap-3">
-              <p className="text-[11px] font-bold uppercase tracking-[0.08em] text-gold-700">
-                {en ? 'Promotion' : 'Promoción'}
-              </p>
-              {/* Back to the list, for another promotion or a treatment. */}
-              <button
-                type="button"
-                onClick={changePromotion}
-                className="-my-3 -mr-2 min-h-[44px] shrink-0 px-2 text-xs font-bold text-gold-700 hover:underline"
-              >
-                {en ? 'Change' : 'Cambiar'}
-              </button>
-            </div>
-            {/* One line with the promotion and its price; its treatments under it, without prices. */}
-            <div className="mt-0.5 flex items-baseline justify-between gap-3">
-              <h3 className="text-base font-bold text-dark">{promotion?.name}</h3>
-              {promotion?.priceCents !== undefined && (
-                <span className="shrink-0 text-base font-bold text-dark">{usdWhole(promotion.priceCents)}</span>
-              )}
-            </div>
-            <ul className="mt-2 space-y-1 text-sm text-warm-gray">
-              {(included.length > 0 ? included : treatments).map((t) => (
-                <li key={t.id}>
-                  {displayName(t.name)} · {t.durationMinutes} min
-                </li>
-              ))}
-            </ul>
-          </div>
-        ) : null}
-        {/* Beside a promotion, extra treatments are cards of their own (the promotion's are listed in it). */}
-        {(!isPromotion || included.length > 0) && extras.map((t) => treatmentCard(t))}
-
-        {/* The list stays under what is chosen, to add more (owner, Dec 9 2026): the
-            promotions, the recommendations, then each category, as the old widget had them. */}
-        {mode !== 'reschedule' && (
-          <div id={listId} className="mt-1">
-            {treatments.length > 0 && (
-              <p className="mb-2 mt-4 text-[11px] uppercase tracking-[0.08em] text-warm-gray">
-                {en ? 'Add another treatment · optional' : 'Añade otro tratamiento · opcional'}
-              </p>
-            )}
-            {promos.length > 0 &&
-              goldSection(
-                PROMOTIONS_GROUP,
-                'promotions',
-                <Tag className="h-4 w-4" />,
-                en ? 'Active promotions' : 'Promociones activas',
-                promos.length,
-                () => promos.map(promotionCard),
-              )}
-            {mainRes === undefined && (
-              <p className="flex items-center gap-2 py-3 text-sm text-warm-gray" role="status">
-                <Loader2 className="h-4 w-4 animate-spin text-gold" />
-                {en ? 'Loading treatments…' : 'Cargando tratamientos…'}
-              </p>
-            )}
-            {mainRes?.status === 'error' && (
-              <div className="py-2">
-                <p id={errorId} role="alert" className="text-sm text-red-700">
-                  {en ? 'We couldn’t load the treatments.' : 'No pudimos cargar los tratamientos.'}
+          {isPromotion ? (
+            <div className="mb-2 rounded-2xl border-[1.5px] border-gold-600 bg-gold-50 p-4">
+              <div className="flex items-center justify-between gap-3">
+                <p className="text-[11px] font-bold uppercase tracking-[0.08em] text-gold-700">
+                  {en ? 'Promotion' : 'Promoción'}
                 </p>
+                {/* Back to the list, for another promotion or a treatment. */}
                 <button
                   type="button"
-                  onClick={() => retryServices(spaId, 'main')}
-                  aria-describedby={errorId}
-                  className="min-h-[44px] text-sm font-bold text-gold-700 hover:underline"
+                  onClick={changePromotion}
+                  className="-my-3 -mr-2 min-h-[44px] shrink-0 px-2 text-xs font-bold text-gold-700 hover:underline"
                 >
-                  {en ? 'Try again' : 'Reintentar'}
+                  {en ? 'Change' : 'Cambiar'}
                 </button>
               </div>
-            )}
-            {recommended.length > 0 &&
-              goldSection(
-                RECOMMENDED_GROUP,
-                'recommended',
-                <Star className="h-4 w-4" />,
-                en ? 'Our recommendations' : 'Nuestras recomendaciones',
-                recommended.length,
-                () => tiles(recommended, true),
-              )}
-            {/* Each category starts closed and opens on a tap (owner, Dec 9 2026); rows
-                without a category have no heading to tap, so they show as they are. */}
-            {byCategory(addable).map((g, i) => {
-              const open = !g.category || isOpen(g.category)
-              const rowsId = `${listId}-cat-${i}`
-              return (
-                <div key={g.category || '-'} className="mb-2">
-                  {g.category && groupHeader(g.category, g.category, g.rows.length, open, rowsId)}
-                  {open && (
-                    <div id={rowsId} className={g.category ? 'mt-2' : ''}>
-                      {tiles(g.rows, false)}
-                    </div>
-                  )}
-                </div>
-              )
-            })}
-          </div>
-        )}
+              {/* One line with the promotion and its price; its treatments under it, without prices. */}
+              <div className="mt-0.5 flex items-baseline justify-between gap-3">
+                <h3 className="text-base font-bold text-dark">{promotion?.name}</h3>
+                {promotion?.priceCents !== undefined && (
+                  <span className="shrink-0 text-base font-bold text-dark">{usdWhole(promotion.priceCents)}</span>
+                )}
+              </div>
+              <ul className="mt-2 space-y-1 text-sm text-warm-gray">
+                {(included.length > 0 ? included : treatments).map((t) => (
+                  <li key={t.id}>
+                    {displayName(t.name)} · {t.durationMinutes} min
+                  </li>
+                ))}
+              </ul>
+            </div>
+          ) : null}
+          {/* Beside a promotion, extra treatments are cards of their own (the promotion's are listed in it). */}
+          {(!isPromotion || included.length > 0) && extras.map((t) => treatmentCard(t))}
 
-        {/* Extras complete a treatment: none offered before one is chosen. */}
-        {treatments.length > 0 && addonRows.length > 0 && (
-          <>
-            <p className="mb-2 mt-4 text-[11px] uppercase tracking-[0.08em] text-warm-gray">
-              {en ? 'Complete your visit · optional' : 'Complementa tu cita · opcional'}
-            </p>
-            {addonRows.map((a) => {
-              const on = addons.some((x) => x.id === a.id)
-              return (
-                <button
-                  key={a.id}
-                  type="button"
-                  aria-pressed={on}
-                  onClick={() => toggleAddon(toPanelTreatment(a))}
-                  className={`mb-1.5 flex min-h-[44px] w-full items-center justify-between gap-3 rounded-xl px-3 py-2 text-left text-sm text-dark transition-colors ${
-                    on ? 'border border-gold-600 bg-gold-50' : 'border border-beige-300 bg-white hover:border-gold-600'
-                  }`}
-                >
-                  <span>
-                    {a.name}
-                    <small className="block text-xs text-warm-gray">
-                      {a.durationMinutes > 0 ? `${a.durationMinutes} min · ` : ''}+{usdWhole(a.priceCents)}
-                    </small>
-                  </span>
-                  <span
-                    aria-hidden
-                    className={`grid h-6 w-6 shrink-0 place-items-center rounded-full ${
-                      on ? 'bg-gold-600 text-white' : 'border border-beige-500 text-warm-gray'
+          {/* The list stays under what is chosen, to add more (owner, Dec 9 2026): the
+              promotions, the recommendations, then each category, as the old widget had them. */}
+          {mode !== 'reschedule' && (
+            <div id={listId} className="mt-1">
+              {treatments.length > 0 && (
+                <p className="mb-2 mt-4 text-[11px] uppercase tracking-[0.08em] text-warm-gray">
+                  {en ? 'Add another treatment · optional' : 'Añade otro tratamiento · opcional'}
+                </p>
+              )}
+              {promos.length > 0 &&
+                goldSection(
+                  PROMOTIONS_GROUP,
+                  'promotions',
+                  <Tag className="h-4 w-4" />,
+                  en ? 'Active promotions' : 'Promociones activas',
+                  promos.length,
+                  () => promos.map(promotionCard),
+                )}
+              {mainRes === undefined && (
+                <p className="flex items-center gap-2 py-3 text-sm text-warm-gray" role="status">
+                  <Loader2 className="h-4 w-4 animate-spin text-gold" />
+                  {en ? 'Loading treatments…' : 'Cargando tratamientos…'}
+                </p>
+              )}
+              {mainRes?.status === 'error' && (
+                <div className="py-2">
+                  <p id={errorId} role="alert" className="text-sm text-red-700">
+                    {en ? 'We couldn’t load the treatments.' : 'No pudimos cargar los tratamientos.'}
+                  </p>
+                  <button
+                    type="button"
+                    onClick={() => retryServices(spaId, 'main')}
+                    aria-describedby={errorId}
+                    className="min-h-[44px] text-sm font-bold text-gold-700 hover:underline"
+                  >
+                    {en ? 'Try again' : 'Reintentar'}
+                  </button>
+                </div>
+              )}
+              {recommended.length > 0 &&
+                goldSection(
+                  RECOMMENDED_GROUP,
+                  'recommended',
+                  <Star className="h-4 w-4" />,
+                  en ? 'Our recommendations' : 'Nuestras recomendaciones',
+                  recommended.length,
+                  () => tiles(recommended, true),
+                )}
+              {/* Each category starts closed and opens on a tap (owner, Dec 9 2026); rows
+                  without a category have no heading to tap, so they show as they are. */}
+              {byCategory(addable).map((g, i) => {
+                const open = !g.category || isOpen(g.category)
+                const rowsId = `${listId}-cat-${i}`
+                return (
+                  <div key={g.category || '-'} className="mb-2">
+                    {g.category && groupHeader(g.category, g.category, g.rows.length, open, rowsId)}
+                    {open && (
+                      <div id={rowsId} className={g.category ? 'mt-2' : ''}>
+                        {tiles(g.rows, false)}
+                      </div>
+                    )}
+                  </div>
+                )
+              })}
+            </div>
+          )}
+
+          {/* Extras complete a treatment: none offered before one is chosen. */}
+          {treatments.length > 0 && addonRows.length > 0 && (
+            <>
+              <p className="mb-2 mt-4 text-[11px] uppercase tracking-[0.08em] text-warm-gray">
+                {en ? 'Complete your visit · optional' : 'Complementa tu cita · opcional'}
+              </p>
+              {addonRows.map((a) => {
+                const on = addons.some((x) => x.id === a.id)
+                return (
+                  <button
+                    key={a.id}
+                    type="button"
+                    aria-pressed={on}
+                    onClick={() => toggleAddon(toPanelTreatment(a))}
+                    className={`mb-1.5 flex min-h-[44px] w-full items-center justify-between gap-3 rounded-xl px-3 py-2 text-left text-sm text-dark transition-colors ${
+                      on ? 'border border-gold-600 bg-gold-50' : 'border border-beige-300 bg-white hover:border-gold-600'
                     }`}
                   >
-                    {on ? <Check className="h-3.5 w-3.5" /> : <Plus className="h-3.5 w-3.5" />}
-                  </span>
-                </button>
-              )
-            })}
-          </>
-        )}
+                    <span>
+                      {a.name}
+                      <small className="block text-xs text-warm-gray">
+                        {a.durationMinutes > 0 ? `${a.durationMinutes} min · ` : ''}+{usdWhole(a.priceCents)}
+                      </small>
+                    </span>
+                    <span
+                      aria-hidden
+                      className={`grid h-6 w-6 shrink-0 place-items-center rounded-full ${
+                        on ? 'bg-gold-600 text-white' : 'border border-beige-500 text-warm-gray'
+                      }`}
+                    >
+                      {on ? <Check className="h-3.5 w-3.5" /> : <Plus className="h-3.5 w-3.5" />}
+                    </span>
+                  </button>
+                )
+              })}
+            </>
+          )}
+        </div>
       </PanelBody>
       <PanelFooter
         locale={locale}
