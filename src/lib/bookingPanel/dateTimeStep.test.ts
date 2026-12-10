@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest'
-import { qualifiedOnly, recapLine, timeStepView } from './dateTimeStep'
+import { pickedTimeGone, qualifiedOnly, recapLine, timeStepView } from './dateTimeStep'
 import { toBagSession } from './toBagSession'
 import type { AvailabilityDay, PanelChoice, PanelTreatment } from './types'
 
@@ -157,5 +157,23 @@ describe('recapLine', () => {
     expect(recapLine({ treatments: [relax], addons: [], staffName: null, locationName: 'San Francisco' }, 'es')).toBe(
       'Mimosa Relax 60 · 60 min · cualquier terapeuta · San Francisco',
     )
+  })
+})
+
+describe('pickedTimeGone', () => {
+  const view = (date: string | null) => timeStepView({ dates, days, staffId: null, date, time: null, part: null })
+
+  it('is true when the asked time is not offered on the shown day', () => {
+    expect(pickedTimeGone(view('2026-12-10'), { date: '2026-12-10', time: '10:00' }, false)).toBe(true)
+  })
+  it('is false when it is still offered', () => {
+    expect(pickedTimeGone(view('2026-12-10'), { date: '2026-12-10', time: '13:00' }, false)).toBe(false)
+  })
+  it('is true when the asked day is no longer open', () => {
+    expect(pickedTimeGone(view('2026-12-12'), { date: '2026-12-12', time: '11:00' }, false)).toBe(true)
+  })
+  it('is false while loading or without an asked time', () => {
+    expect(pickedTimeGone(view('2026-12-10'), { date: '2026-12-10', time: '10:00' }, true)).toBe(false)
+    expect(pickedTimeGone(view('2026-12-10'), null, false)).toBe(false)
   })
 })

@@ -81,6 +81,20 @@ export function timeStepView(input: {
   return { open, shownDate, groups, part, shownTime, slot, anyTimes: shownDate !== null }
 }
 
+/**
+ * A homepage chip's time is gone: the fresh times are in, and they no longer
+ * offer it (on its day, or that day is closed). Only explains why no time is picked.
+ */
+export function pickedTimeGone(
+  view: TimeStepView,
+  asked: { date: string; time: string } | null,
+  loading: boolean,
+): boolean {
+  if (loading || !asked) return false
+  if (view.open[asked.date] !== true) return true
+  return view.shownDate === asked.date && !Object.values(view.groups).some((list) => list.includes(asked.time))
+}
+
 /** A treatment as the recap names it: "Mimosa Relax 60" (its length kept short), an add-on by its name. */
 function recapName(t: PanelTreatment): string {
   const short = displayName(t.name)

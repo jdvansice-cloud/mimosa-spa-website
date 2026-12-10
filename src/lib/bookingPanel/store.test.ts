@@ -27,6 +27,47 @@ beforeEach(() => {
   useBookingPanel.getState().open({})
 })
 
+describe('open from the homepage', () => {
+  const choice = { location: cde, treatments: [relax60], addons: [], staff: null }
+
+  it('a card opens step 1 with entry home', () => {
+    s().open({ treatment: relax60, entry: 'home' })
+    expect(s()).toMatchObject({ step: 1, entry: 'home', askedTime: null })
+  })
+
+  it('a time chip opens step 4 and remembers the asked time', () => {
+    s().open({ resume: { choice, date: '2026-12-11', time: '10:00' }, entry: 'home' })
+    expect(s()).toMatchObject({ step: 4, entry: 'home', date: '2026-12-11', time: '10:00' })
+    expect(s().askedTime).toEqual({ date: '2026-12-11', time: '10:00' })
+  })
+
+  it('does not remember it from any other entry', () => {
+    s().open({ resume: { choice, date: '2026-12-11', time: '10:00' }, entry: 'bag' })
+    expect(s().askedTime).toBeNull()
+  })
+
+  it('needs both date and time', () => {
+    s().open({ resume: { choice, date: '2026-12-11' }, entry: 'home' })
+    expect(s().askedTime).toBeNull()
+  })
+
+  it('setTime, setDate and close clear it; a later open does not carry it', () => {
+    const ask = () => s().open({ resume: { choice, date: '2026-12-11', time: '10:00' }, entry: 'home' })
+    ask()
+    s().setTime('11:00')
+    expect(s().askedTime).toBeNull()
+    ask()
+    s().setDate('2026-12-12')
+    expect(s().askedTime).toBeNull()
+    ask()
+    s().close()
+    expect(s().askedTime).toBeNull()
+    ask()
+    s().open({ treatment: relax60, entry: 'menu' })
+    expect(s().askedTime).toBeNull()
+  })
+})
+
 describe('open', () => {
   it('book mode starts at step 1 with the treatment and catalog', () => {
     s().open({ treatment: relax60, allTreatments: [relax60, relax90], entry: 'reservar' })

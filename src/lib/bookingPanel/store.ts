@@ -4,7 +4,7 @@ import type { PanelChoice, PanelStaff, PanelTreatment } from './types'
 
 export type PanelMode = 'book' | 'promotion' | 'reschedule'
 export type PanelStep = 1 | 2 | 3 | 4
-export type PanelEntry = 'menu' | 'promotion' | 'reservar' | 'reschedule' | 'bag'
+export type PanelEntry = 'menu' | 'promotion' | 'reservar' | 'reschedule' | 'bag' | 'home'
 
 export interface OpenOptions {
   treatment?: PanelTreatment
@@ -35,6 +35,8 @@ interface PanelState {
   date: string | null
   time: string | null
   notice: string | null
+  /** The time a homepage chip offered, until the visitor picks a date or time (or closes). */
+  askedTime: { date: string; time: string } | null
   replaceAppointmentId: number | null
   /**
    * The appointment whose "Cambiar mi cita" is on the wire, or null. Not reset
@@ -89,6 +91,7 @@ const fresh = {
   date: null as string | null,
   time: null as string | null,
   notice: null as string | null,
+  askedTime: null as { date: string; time: string } | null,
   replaceAppointmentId: null as number | null,
   rescheduled: false,
 }
@@ -123,6 +126,8 @@ export const useBookingPanel = create<PanelState>()((set, get) => ({
         staff: c.staff,
         date: o.resume.date ?? null,
         time: o.resume.time ?? null,
+        askedTime:
+          o.entry === 'home' && o.resume.date && o.resume.time ? { date: o.resume.date, time: o.resume.time } : null,
       })
       return
     }
@@ -150,7 +155,7 @@ export const useBookingPanel = create<PanelState>()((set, get) => ({
     set({ ...base, treatments: o.treatment ? [o.treatment] : [] })
   },
 
-  close: () => set({ isOpen: false }),
+  close: () => set({ isOpen: false, askedTime: null }),
 
   goTo: (step) => set({ step }),
   next: () => set((s) => ({ step: Math.min(4, s.step + 1) as PanelStep })),
@@ -208,8 +213,8 @@ export const useBookingPanel = create<PanelState>()((set, get) => ({
 
   setStaffMode: (m) => set((s) => ({ staffMode: m, staff: m === 'best' ? null : s.staff })),
   setStaff: (staff) => set({ staff }),
-  setDate: (date) => set({ date, time: null }),
-  setTime: (time) => set({ time }),
+  setDate: (date) => set({ date, time: null, askedTime: null }),
+  setTime: (time) => set({ time, askedTime: null }),
 
   choice: () => {
     const s = get()

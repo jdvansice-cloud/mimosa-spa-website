@@ -9,7 +9,7 @@ import { useBagStore, type BagSession } from '@/lib/bag/store'
 import { addToBagAction, mergeIntoAppointment, offeredAtSpa } from '@/lib/bookingPanel/appointmentConflict'
 import { appointmentView, type AppointmentView } from '@/lib/bookingPanel/appointmentView'
 import { showBagAfterAdd } from '@/lib/bookingPanel/bagLine'
-import { DAY_PARTS, qualifiedOnly, recapLine, timeStepView } from '@/lib/bookingPanel/dateTimeStep'
+import { DAY_PARTS, pickedTimeGone, qualifiedOnly, recapLine, timeStepView } from '@/lib/bookingPanel/dateTimeStep'
 import {
   MAX_WEEKS,
   dayChip,
@@ -101,6 +101,7 @@ export function StepDateTime({ locale }: { locale: string }) {
   const staff = useBookingPanel((s) => s.staff)
   const date = useBookingPanel((s) => s.date)
   const time = useBookingPanel((s) => s.time)
+  const askedTime = useBookingPanel((s) => s.askedTime)
   const setDate = useBookingPanel((s) => s.setDate)
   const setTime = useBookingPanel((s) => s.setTime)
   const setStaffMode = useBookingPanel((s) => s.setStaffMode)
@@ -154,6 +155,7 @@ export function StepDateTime({ locale }: { locale: string }) {
     time,
     part,
   })
+  const timeGone = pickedTimeGone(view, askedTime, loading)
   // A kept therapist (bag "Cambiar", "Añadir a esa cita") may not do a treatment added since.
   const personUnqualified = !!person && !!qualifiedIds && !qualifiedIds.includes(person.id)
   const { minutes, priceCents } = panelTotals(treatments, addons, promotion)
@@ -508,6 +510,12 @@ export function StepDateTime({ locale }: { locale: string }) {
               </>
             )}
           </div>
+        )}
+
+        {timeGone && (
+          <p role="status" className="mb-3 rounded-xl border border-dashed border-beige-500 bg-cream px-3 py-2.5 text-sm text-dark">
+            {en ? 'That time was just taken. Pick another.' : 'Ese horario se acaba de ocupar. Elige otro.'}
+          </p>
         )}
 
         {view.shownDate && (
