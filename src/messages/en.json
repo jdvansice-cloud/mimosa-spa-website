@@ -47,6 +47,16 @@
       "title": "Monthly Promotions",
       "viewAll": "View All"
     },
+    "strip": {
+      "title": "Book now",
+      "treatments": "Treatments",
+      "promotions": "Promotions",
+      "seeTimes": "See times",
+      "again": "Book again",
+      "with": "with",
+      "menu": "See the full menu",
+      "minutes": "{n} min"
+    },
     "locations": {
       "title": "Our Locations",
       "costaDelEste": {

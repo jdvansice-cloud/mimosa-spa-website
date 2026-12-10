@@ -23,4 +23,8 @@ export const ALLOWED_EVENTS: ReadonlySet<string> = new Set([
   'checkout_paid',
   // A click on a homepage hero button: meta says which hero and which button.
   'hero_click',
+  // A tap on the homepage "Reserva directo" strip: meta says kind, tab, id, position.
+  'home_strip_click',
+  // A tap on the phone's sticky bottom bar: meta says which button and on which page.
+  'sticky_click',
 ])
