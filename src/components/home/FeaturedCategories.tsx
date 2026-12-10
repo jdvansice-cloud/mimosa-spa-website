@@ -30,12 +30,13 @@ export function FeaturedCategories({ images }: FeaturedCategoriesProps) {
   const tCommon = useTranslations('common')
   const locale = useLocale()
 
+  // Same order as the menu's grid (owner, Dec 9 2026): Promociones, Faciales, Masajes, Paquetes.
   const categories = [
     {
-      id: 'body',
-      image: images?.body || DEFAULT_IMAGES.body,
-      titleKey: 'body',
-      href: '/menu/corporales',
+      id: 'promotions',
+      image: images?.promotions || DEFAULT_IMAGES.promotions,
+      titleKey: 'promotions',
+      href: '/promociones',
     },
     {
       id: 'facial',
@@ -44,16 +45,16 @@ export function FeaturedCategories({ images }: FeaturedCategoriesProps) {
       href: '/menu/faciales',
     },
     {
+      id: 'body',
+      image: images?.body || DEFAULT_IMAGES.body,
+      titleKey: 'body',
+      href: '/menu/corporales',
+    },
+    {
       id: 'packages',
       image: images?.packages || DEFAULT_IMAGES.packages,
       titleKey: 'packages',
       href: '/menu/paquetes',
-    },
-    {
-      id: 'promotions',
-      image: images?.promotions || DEFAULT_IMAGES.promotions,
-      titleKey: 'promotions',
-      href: '/promociones',
     },
   ]
 

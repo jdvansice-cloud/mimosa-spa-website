@@ -5,61 +5,143 @@
 import type { ReactNode } from 'react'
 import Image from 'next/image'
 import Link from 'next/link'
-import { ChevronRight } from 'lucide-react'
+import { ChevronRight, Info } from 'lucide-react'
+import { Modal } from '@/components/ui/Modal'
 import { KNOWN_SPAS } from '@/lib/bookingPanel/spas'
 import { timeChipLabel, type NextTime } from '@/lib/home/nextTimes'
 import { cn } from '@/lib/utils'
 
-/** Phones: a row between hairlines, as in the mockup. Computers: a card in the grid. */
+/**
+ * Phones: a row between hairlines, as in the mockup. Computers: a card in the grid.
+ * `relative`: the card's own tap target (its name) is stretched over it.
+ */
 export const rowClass =
-  'flex items-center gap-3 py-3 md:rounded-xl md:border md:border-beige-200 md:bg-white md:p-3 md:shadow-card'
+  'relative flex items-center gap-3 py-3 md:rounded-xl md:border md:border-beige-200 md:bg-white md:p-3 md:shadow-card'
 export const focusRing = 'focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-gold-600'
+// The name's tap target covers the whole card; the chip and the ⓘ sit above it (z-10).
+const stretched =
+  "after:absolute after:inset-0 after:rounded-xl after:content-[''] focus-visible:outline-none focus-visible:after:ring-2 focus-visible:after:ring-gold-600"
+const nameClass = 'line-clamp-2 text-sm font-semibold leading-snug text-dark'
 // Chips and their placeholder share one width (labels measure 125-132 px), so a row doesn't jump when times arrive.
 const CHIP_WIDTH = 'min-w-[8.5rem]'
 const chipClass = cn(
-  'inline-flex min-h-9 flex-none items-center justify-center whitespace-nowrap rounded-full text-xs font-semibold text-dark transition-colors',
+  'relative z-10 inline-flex min-h-9 flex-none items-center justify-center whitespace-nowrap rounded-full text-xs font-semibold text-dark transition-colors',
   CHIP_WIDTH,
   focusRing,
 )
 
-/** Photo (a quiet brand block when there is none), name, "{min} min · $price". */
-export function CardBody({ photo, name, meta }: { photo: string | null; name: string; meta: string }) {
+/**
+ * Photo (a quiet brand block when there is none), the name (`title`: the
+ * card's tap target, or plain text), "{min} min · $price" and the ⓘ.
+ */
+export function CardBody({ photo, title, meta, info }: { photo: string | null; title: ReactNode; meta: string; info?: ReactNode }) {
   return (
     <>
       <span className="relative block h-14 w-14 flex-none overflow-hidden rounded-lg bg-beige-300 md:h-16 md:w-16">
         {photo && <Image src={photo} alt="" fill sizes="64px" className="object-cover" />}
       </span>
-      <span className="min-w-0">
-        <span className="line-clamp-2 text-sm font-semibold leading-snug text-dark">{name}</span>
-        {meta && <span className="mt-0.5 block text-xs text-warm-gray">{meta}</span>}
+      <span className="min-w-0 flex-1">
+        {title}
+        {(meta || info) && (
+          <span className="mt-0.5 flex items-center gap-1 text-xs text-warm-gray">
+            {meta && <span>{meta}</span>}
+            {info}
+          </span>
+        )}
       </span>
     </>
   )
 }
 
-/** The card's own tap target (the chip beside it is another). */
+/** The name of a card with no tap target of its own (a promotion reception books). */
+export function CardName({ children }: { children: ReactNode }) {
+  return <span className={nameClass}>{children}</span>
+}
+
+/** The card's own tap target: its name, stretched over the whole card (the chip and the ⓘ are others). */
 export function CardButton({ onClick, disabled, children }: { onClick: () => void; disabled?: boolean; children: ReactNode }) {
   return (
-    <button
-      type="button"
-      disabled={disabled}
-      onClick={onClick}
-      className={cn('flex min-w-0 flex-1 items-center gap-3 rounded-lg text-left disabled:opacity-60', focusRing)}
-    >
-      {children}
+    <button type="button" disabled={disabled} onClick={onClick} className={cn('block w-full text-left disabled:opacity-60', stretched)}>
+      <span className={nameClass}>{children}</span>
     </button>
   )
 }
 
-/** A whole card linking to /reservar (booking panel off). */
-export function LinkRow({ href, onClick, children }: { href: string; onClick: () => void; children: ReactNode }) {
+/** The name as a link to /reservar, stretched over the card (booking panel off). */
+export function CardLink({ href, onClick, children }: { href: string; onClick: () => void; children: ReactNode }) {
   return (
-    <li className={rowClass}>
-      <Link href={href} onClick={onClick} className={cn('flex min-w-0 flex-1 items-center gap-3 rounded-lg', focusRing)}>
-        {children}
-        <ChevronRight aria-hidden className="ml-auto h-4 w-4 flex-none text-warm-gray-400" />
-      </Link>
-    </li>
+    <Link href={href} onClick={onClick} className={cn('block', stretched)}>
+      <span className={nameClass}>{children}</span>
+    </Link>
+  )
+}
+
+/** The arrow at the end of a card that links to /reservar. */
+export function LinkArrow() {
+  return <ChevronRight aria-hidden className="ml-auto h-4 w-4 flex-none text-warm-gray-400" />
+}
+
+/** The ⓘ beside "{min} min · $price": opens the card's details. */
+export function InfoButton({ label, onClick }: { label: string; onClick: () => void }) {
+  return (
+    <button
+      type="button"
+      onClick={onClick}
+      aria-label={label}
+      aria-haspopup="dialog"
+      title={label}
+      className={cn(
+        'relative z-10 -my-2 inline-flex h-8 w-8 flex-none items-center justify-center rounded-full text-warm-gray transition-colors hover:text-dark',
+        focusRing,
+      )}
+    >
+      <Info aria-hidden className="h-4 w-4" />
+    </button>
+  )
+}
+
+export interface CardDetailsContent {
+  name: string
+  meta: string
+  description: string
+  /** A promotion's treatments; empty for a treatment. */
+  includes: string[]
+}
+
+/** The card's details: its description, a promotion's treatments, and how to book it. */
+export function CardDetails({
+  content,
+  lang,
+  action,
+  onClose,
+}: {
+  content: CardDetailsContent | null
+  lang: 'es' | 'en'
+  action?: ReactNode
+  onClose: () => void
+}) {
+  return (
+    <Modal isOpen={content !== null} onClose={onClose} title={content?.name} size="md">
+      {content && (
+        <div>
+          {content.meta && <p className="text-sm text-warm-gray">{content.meta}</p>}
+          {content.description && <p className="mt-3 text-sm leading-relaxed text-dark">{content.description}</p>}
+          {content.includes.length > 0 && (
+            <>
+              <p className="mt-4 text-[11px] font-semibold uppercase tracking-[0.08em] text-warm-gray">
+                {lang === 'en' ? 'Includes' : 'Incluye'}
+              </p>
+              <ul className="mt-1.5 list-disc space-y-1 pl-5 text-sm text-dark">
+                {content.includes.map((n) => (
+                  <li key={n}>{n}</li>
+                ))}
+              </ul>
+            </>
+          )}
+          {action && <div className="mt-6">{action}</div>}
+        </div>
+      )}
+    </Modal>
   )
 }
 

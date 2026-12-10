@@ -49,8 +49,8 @@ export default async function BookingPage({ params }: { params: Promise<{ locale
  * With the booking panel, /reservar keeps its address (emails, WhatsApp,
  * Camila and campaigns link here) and shows the menu under a "Reservar"
  * header; every "Reservar" there opens the panel. ReservarParams opens it
- * straight away for ?serviceId=, ?promotionId= and ?replace=, and keeps
- * ?promo= and ?gc= as today.
+ * straight away: on the treatment list, or for ?serviceId=, ?promotionId= and
+ * ?replace=; it keeps ?promo= and ?gc= as today.
  */
 async function PanelBookingPage({ locale }: { locale: string }) {
   const en = locale === 'en'

@@ -24,19 +24,28 @@ const DEFAULT_IMAGES = {
 }
 
 export function MenuCategories({ locale, categoryImages }: MenuCategoriesProps) {
-  // Build categories with images from database (falling back to defaults)
+  // Build categories with images from database (falling back to defaults).
+  // The owner's order (Dec 9 2026): Promociones, Faciales, Masajes, Paquetes,
+  // Gift Cards, Privilege.
   const categories = [
     {
-      id: 'body',
-      titleKey: 'body',
-      image: categoryImages.category_body_treatments || DEFAULT_IMAGES.body,
-      href: '/menu/corporales',
+      id: 'promotions',
+      titleKey: 'promotions',
+      image: categoryImages.category_promotions || DEFAULT_IMAGES.promotions,
+      href: '/promociones',
+      special: true,
     },
     {
       id: 'facial',
       titleKey: 'facial',
       image: categoryImages.category_facial_treatments || DEFAULT_IMAGES.facial,
       href: '/menu/faciales',
+    },
+    {
+      id: 'body',
+      titleKey: 'body',
+      image: categoryImages.category_body_treatments || DEFAULT_IMAGES.body,
+      href: '/menu/corporales',
     },
     ...(FEATURES.parejas
       ? [
@@ -55,23 +64,16 @@ export function MenuCategories({ locale, categoryImages }: MenuCategoriesProps) 
       href: '/menu/paquetes',
     },
     {
-      id: 'membership',
-      titleKey: 'membership',
-      image: categoryImages.category_membership || DEFAULT_IMAGES.membership,
-      href: '/menu/membresia',
-    },
-    {
       id: 'giftcards',
       titleKey: 'giftcards',
       image: categoryImages.category_giftcards || DEFAULT_IMAGES.giftcards,
       href: '/menu/giftcards',
     },
     {
-      id: 'promotions',
-      titleKey: 'promotions',
-      image: categoryImages.category_promotions || DEFAULT_IMAGES.promotions,
-      href: '/promociones',
-      special: true,
+      id: 'membership',
+      titleKey: 'membership',
+      image: categoryImages.category_membership || DEFAULT_IMAGES.membership,
+      href: '/menu/membresia',
     },
   ]
   const t = useTranslations('menu.categories')

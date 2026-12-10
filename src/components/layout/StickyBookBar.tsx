@@ -57,17 +57,6 @@ export function StickyBookBar({ locale, giftSeason }: { locale: string; giftSeas
 
   if (!mounted || !stickyVisible({ pathname, panelOpen, bagOpen, hideMarkerInView })) return null
 
-  const isHome = pathname === `/${locale}` || pathname === `/${locale}/`
-
-  // Decided at tap time: scroll when the strip is on the page, else the booking flow opens.
-  const scrollToStrip = (): boolean => {
-    const el = document.getElementById('reserva-directo')
-    if (!el) return false
-    const reduce = window.matchMedia('(prefers-reduced-motion: reduce)').matches
-    el.scrollIntoView({ behavior: reduce ? 'auto' : 'smooth', block: 'start' })
-    return true
-  }
-
   const trackTap = (button: 'book' | 'gift') =>
     track('sticky_click', { locale, meta: { button, path: pathname } })
 
@@ -81,7 +70,6 @@ export function StickyBookBar({ locale, giftSeason }: { locale: string; giftSeas
           locale={locale}
           className={BOOK_CLASS}
           onClick={() => trackTap('book')}
-          intercept={isHome ? scrollToStrip : undefined}
         >
           {t('book')}
         </HomeBookingButton>

@@ -64,6 +64,10 @@ export function addableTreatments(main: ServiceRow[], chosen: PanelTreatment[]):
 }
 
 /** Rows grouped by category, in the order the categories first appear. */
+/** The owner's order (Dec 9 2026): Faciales, Masajes, then the packages. */
+const CATEGORY_ORDER = ['Faciales', 'Masajes', 'Rituales Mimosa']
+
+/** Rows grouped by category: the owner's order first, any other category after, first seen first. */
 export function byCategory(rows: ServiceRow[]): { category: string; rows: ServiceRow[] }[] {
   const groups = new Map<string, ServiceRow[]>()
   for (const r of rows) {
@@ -71,5 +75,12 @@ export function byCategory(rows: ServiceRow[]): { category: string; rows: Servic
     if (list) list.push(r)
     else groups.set(r.category, [r])
   }
-  return [...groups].map(([category, list]) => ({ category, rows: list }))
+  const rank = (category: string) => {
+    const i = CATEGORY_ORDER.indexOf(category)
+    return i === -1 ? CATEGORY_ORDER.length : i
+  }
+  // Array sort is stable: categories outside the order keep their first-seen order.
+  return [...groups]
+    .map(([category, list]) => ({ category, rows: list }))
+    .sort((a, b) => rank(a.category) - rank(b.category))
 }

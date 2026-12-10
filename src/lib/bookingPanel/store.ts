@@ -4,7 +4,8 @@ import type { PanelChoice, PanelStaff, PanelTreatment } from './types'
 
 export type PanelMode = 'book' | 'promotion' | 'reschedule'
 export type PanelStep = 1 | 2 | 3 | 4
-export type PanelEntry = 'menu' | 'promotion' | 'reservar' | 'reschedule' | 'bag' | 'home'
+/** Where the panel was opened from; 'button' = a site-wide Reservar button (header, hero, sticky bar, homepage section). */
+export type PanelEntry = 'menu' | 'promotion' | 'reservar' | 'reschedule' | 'bag' | 'home' | 'button'
 
 export interface OpenOptions {
   treatment?: PanelTreatment

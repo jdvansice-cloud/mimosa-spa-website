@@ -11,7 +11,7 @@ vi.mock('@supabase/supabase-js', () => ({
       const q: Record<string, unknown> = {
         then: (ok: (v: unknown) => unknown, ko: (e: unknown) => unknown) => Promise.resolve(result).then(ok, ko),
       }
-      for (const m of ['select', 'eq', 'gte', 'order']) q[m] = () => q
+      for (const m of ['select', 'eq', 'gte', 'order', 'in']) q[m] = () => q
       return q
     }
     return {
@@ -28,6 +28,7 @@ import {
   categoryPhotoKey,
   getStripPromotions,
   getStripTreatments,
+  includedTreatments,
   pickStripTreatments,
   stripPromotionsOrThrow,
   stripTreatmentsOrThrow,
@@ -66,12 +67,24 @@ describe('the strip readers for a cache that must not keep a failure', () => {
   it('read lists come through', async () => {
     db.promotions = {
       data: [
-        { id: 'p1', title_es: 'Promo', title_en: null, price: '99', duration_minutes: 90, image_url: null, mindbody_service_ids: [5, 6], valid_until: '2026-12-31' },
+        { id: 'p1', title_es: 'Promo', title_en: null, price: '99', duration_minutes: 90, image_url: null, mindbody_service_ids: [5, 6], valid_until: '2026-12-31', description_es: '<p>Dos &amp; dos</p>', description_en: null },
       ],
       error: null,
     }
+    // treatment_settings: the names of its treatments.
+    db.treatments = { data: [{ mindbody_service_id: 5, service_name: 'Relax' }, { mindbody_service_id: 6, service_name: 'Facial' }], error: null }
     const [p] = await stripPromotionsOrThrow()
     expect(p).toMatchObject({ id: 'p1', priceCents: 9900, serviceIds: [5, 6], bookableOnline: true })
+    expect(p).toMatchObject({ descriptionEs: 'Dos & dos', descriptionEn: '', includes: ['Relax', 'Facial'] })
+  })
+
+  it('promotions: throw when their treatments’ names cannot be read', async () => {
+    db.promotions = {
+      data: [{ id: 'p1', title_es: 'Promo', title_en: null, price: '99', duration_minutes: 90, image_url: null, mindbody_service_ids: [5], valid_until: '2026-12-31', description_es: null, description_en: null }],
+      error: null,
+    }
+    db.treatments = { data: null, error: { message: 'connection reset' } }
+    await expect(stripPromotionsOrThrow()).rejects.toThrow('connection reset')
   })
 })
 
@@ -112,7 +125,30 @@ describe('categoryPhotoKey', () => {
   })
 })
 
+describe('includedTreatments (what the ⓘ of a promotion lists)', () => {
+  const names = new Map([
+    [51, 'Mimosa Relax - 60 min'],
+    [71, 'Facial de Limpieza Express  - 30 min'],
+  ])
+  it('names each treatment once, in the promotion order, a repeated one with ×N', () => {
+    expect(includedTreatments([51, 71, 51], names)).toEqual(['Mimosa Relax - 60 min ×2', 'Facial de Limpieza Express - 30 min'])
+  })
+  it('leaves out an id with no name, and gives nothing for no ids', () => {
+    expect(includedTreatments([999, 51], names)).toEqual(['Mimosa Relax - 60 min'])
+    expect(includedTreatments([], names)).toEqual([])
+  })
+})
+
 describe('pickStripTreatments', () => {
+  it('carries the menu description as plain text, empty when there is none', () => {
+    const out = pickStripTreatments(
+      [row(1, { home_rank: 1, description: '<p style="text-align: left">Pura serenidad &amp; calma.</p>' }), row(2, { home_rank: 2, description: null })],
+      [],
+      photos
+    )
+    expect(out.map(t => t.description)).toEqual(['Pura serenidad & calma.', ''])
+  })
+
   it('puts ranked rows in rank order', () => {
     const out = pickStripTreatments([row(1, { home_rank: 2 }), row(2, { home_rank: 1 }), row(3)], [3], photos)
     expect(out.map(t => t.id)).toEqual([2, 1])

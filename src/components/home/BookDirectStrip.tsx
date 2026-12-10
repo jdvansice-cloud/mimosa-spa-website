@@ -28,13 +28,18 @@ import { WhatsAppBookingLink } from '@/components/shared/WhatsAppBookingLink'
 import {
   CardBody,
   CardButton,
+  CardDetails,
+  CardLink,
+  CardName,
   ChipPlaceholder,
-  LinkRow,
+  InfoButton,
+  LinkArrow,
   SeeTimesChip,
   SpaToggle,
   TimeChip,
   focusRing,
   rowClass,
+  type CardDetailsContent,
 } from './BookDirectStripParts'
 
 // "Reserva directo": the homepage's booking strip, right under the hero. Cards
@@ -43,7 +48,7 @@ import {
 // /reservar and show no times, no spa and no "Reservar de nuevo".
 
 type Tab = 'treatments' | 'promotions'
-type Kind = 'card' | 'time' | 'again' | 'whatsapp' | 'see_times'
+type Kind = 'card' | 'time' | 'again' | 'whatsapp' | 'see_times' | 'info'
 type Times = NextTimesAnswer | 'failed'
 
 const ID = 'reserva-directo'
@@ -90,8 +95,11 @@ export function BookDirectStrip({ locale, treatments, promotions, panelOn }: Boo
   const spa = known ? { id: known.id, name: known.name } : null
 
   // The tab tapped; the one shown is that one while it has cards (see `tabs` below).
-  const [chosenTab, setTab] = useState<Tab>('treatments')
+  // Promociones first (owner, Dec 9 2026); Tratamientos when there is no promotion.
+  const [chosenTab, setTab] = useState<Tab>('promotions')
   const tabRefs = useRef<Record<Tab, HTMLButtonElement | null>>({ treatments: null, promotions: null })
+  // The card whose ⓘ details are open.
+  const [infoOf, setInfoOf] = useState<{ kind: 'treatment'; id: number } | { kind: 'promotion'; id: string } | null>(null)
   // No cards, no strip: nothing is asked.
   const hasCards = treatments.length + promotions.length > 0
 
@@ -156,7 +164,7 @@ export function BookDirectStrip({ locale, treatments, promotions, panelOn }: Boo
   const shownTreatments = visibleCards(treatments, answer?.offered ?? null)
   const again = againKey ? againBy[againKey] : null
   // A tab with no cards is not shown; the strip then opens on the other.
-  const tabs = (['treatments', 'promotions'] as const).filter((k) =>
+  const tabs = (['promotions', 'treatments'] as const).filter((k) =>
     k === 'treatments' ? shownTreatments.length > 0 : promotions.length > 0,
   )
   const tab = tabs.includes(chosenTab) ? chosenTab : tabs[0]
@@ -203,31 +211,56 @@ export function BookDirectStrip({ locale, treatments, promotions, panelOn }: Boo
       .filter(Boolean)
       .join(' · ')
 
+  const bookTreatment = (c: StripTreatment, position: number) => {
+    report('card', c.id, position)
+    keepShownSpa()
+    openPanel(openForCard(c))
+  }
+  const bookPromotion = (p: StripPromotion, position: number) => {
+    report('card', p.id, position)
+    keepShownSpa()
+    void openPromotion(p.id, promotionEntry)
+  }
+  const promoTitle = (p: StripPromotion) => (lang === 'en' && p.titleEn?.trim() ? p.titleEn : p.titleEs)
+  const promoDescription = (p: StripPromotion) =>
+    (lang === 'en' && p.descriptionEn?.trim() ? p.descriptionEn : p.descriptionEs) ?? ''
+
+  /** The ⓘ of a card with something to tell; none when it has no description (nor, for a promotion, treatments). */
+  const infoButton = (name: string, has: boolean, onOpen: () => void): ReactNode =>
+    has ? <InfoButton label={lang === 'en' ? `Details of ${name}` : `Detalles de ${name}`} onClick={onOpen} /> : undefined
+
   const treatmentRow = (c: StripTreatment, i: number) => {
     const position = i + 1
-    const body = <CardBody photo={c.photo} name={c.name} meta={meta(c.durationMinutes, c.priceCents)} />
+    const info = infoButton(c.name, !!c.description, () => {
+      report('info', c.id, position)
+      setInfoOf({ kind: 'treatment', id: c.id })
+    })
+    const metaLine = meta(c.durationMinutes, c.priceCents)
     if (!panelOn) {
       return (
-        <LinkRow
-          key={c.id}
-          href={reservarHref(locale, { kind: 'treatment', id: c.id })}
-          onClick={() => report('card', c.id, position)}
-        >
-          {body}
-        </LinkRow>
+        <li key={c.id} className={rowClass}>
+          <CardBody
+            photo={c.photo}
+            title={
+              <CardLink href={reservarHref(locale, { kind: 'treatment', id: c.id })} onClick={() => report('card', c.id, position)}>
+                {c.name}
+              </CardLink>
+            }
+            meta={metaLine}
+            info={info}
+          />
+          <LinkArrow />
+        </li>
       )
     }
     return (
       <li key={c.id} className={rowClass}>
-        <CardButton
-          onClick={() => {
-            report('card', c.id, position)
-            keepShownSpa()
-            openPanel(openForCard(c))
-          }}
-        >
-          {body}
-        </CardButton>
+        <CardBody
+          photo={c.photo}
+          title={<CardButton onClick={() => bookTreatment(c, position)}>{c.name}</CardButton>}
+          meta={metaLine}
+          info={info}
+        />
         {chip(
           answer?.treatments[String(c.id)],
           (at) => {
@@ -245,8 +278,12 @@ export function BookDirectStrip({ locale, treatments, promotions, panelOn }: Boo
 
   const promotionRow = (p: StripPromotion, i: number) => {
     const position = i + 1
-    const title = lang === 'en' && p.titleEn?.trim() ? p.titleEn : p.titleEs
-    const body = <CardBody photo={p.photo} name={title} meta={meta(p.durationMinutes, p.priceCents)} />
+    const title = promoTitle(p)
+    const metaLine = meta(p.durationMinutes, p.priceCents)
+    const info = infoButton(title, !!promoDescription(p) || (p.includes?.length ?? 0) > 0, () => {
+      report('info', p.id, position)
+      setInfoOf({ kind: 'promotion', id: p.id })
+    })
     const failed = failedPromos.has(p.id)
 
     // Reception books it: more than one of the same treatment, or the panel couldn't take it.
@@ -254,7 +291,9 @@ export function BookDirectStrip({ locale, treatments, promotions, panelOn }: Boo
       return (
         <li key={p.id} className={rowClass}>
           <div className="min-w-0 flex-1">
-            <div className="flex items-center gap-3">{body}</div>
+            <div className="flex items-center gap-3">
+              <CardBody photo={p.photo} title={<CardName>{title}</CardName>} meta={metaLine} info={info} />
+            </div>
             {failed && (
               <p role="status" className="mt-2 text-xs text-warm-gray">
                 {lang === 'en'
@@ -276,28 +315,34 @@ export function BookDirectStrip({ locale, treatments, promotions, panelOn }: Boo
     }
     if (!panelOn) {
       return (
-        <LinkRow
-          key={p.id}
-          href={reservarHref(locale, { kind: 'promotion', id: p.id })}
-          onClick={() => report('card', p.id, position)}
-        >
-          {body}
-        </LinkRow>
+        <li key={p.id} className={rowClass}>
+          <CardBody
+            photo={p.photo}
+            title={
+              <CardLink href={reservarHref(locale, { kind: 'promotion', id: p.id })} onClick={() => report('card', p.id, position)}>
+                {title}
+              </CardLink>
+            }
+            meta={metaLine}
+            info={info}
+          />
+          <LinkArrow />
+        </li>
       )
     }
     const loading = loadingPromo === p.id
     return (
       <li key={p.id} className={rowClass} aria-busy={loading || undefined}>
-        <CardButton
-          disabled={loading}
-          onClick={() => {
-            report('card', p.id, position)
-            keepShownSpa()
-            void openPromotion(p.id, promotionEntry)
-          }}
-        >
-          {body}
-        </CardButton>
+        <CardBody
+          photo={p.photo}
+          title={
+            <CardButton disabled={loading} onClick={() => bookPromotion(p, position)}>
+              {title}
+            </CardButton>
+          }
+          meta={metaLine}
+          info={info}
+        />
         {loading ? (
           <Loader2 aria-hidden className="mx-3 h-5 w-5 flex-none animate-spin text-gold-600" />
         ) : (
@@ -315,6 +360,47 @@ export function BookDirectStrip({ locale, treatments, promotions, panelOn }: Boo
         )}
       </li>
     )
+  }
+
+  // The open ⓘ: what it shows, and its "Reservar" (as the card's own tap does).
+  const bookLabel = lang === 'en' ? 'Book' : 'Reservar'
+  const closeInfo = () => setInfoOf(null)
+  let details: CardDetailsContent | null = null
+  let detailsAction: ReactNode = null
+  if (infoOf?.kind === 'treatment') {
+    const i = treatments.findIndex((c) => c.id === infoOf.id)
+    const c = treatments[i]
+    if (c) {
+      details = { name: c.name, meta: meta(c.durationMinutes, c.priceCents), description: c.description ?? '', includes: [] }
+      detailsAction = panelOn ? (
+        <button type="button" autoFocus className="btn-primary w-full" onClick={() => { closeInfo(); bookTreatment(c, i + 1) }}>
+          {bookLabel}
+        </button>
+      ) : (
+        <Link href={reservarHref(locale, { kind: 'treatment', id: c.id })} className="btn-primary block w-full text-center">
+          {bookLabel}
+        </Link>
+      )
+    }
+  } else if (infoOf?.kind === 'promotion') {
+    const i = promotions.findIndex((x) => x.id === infoOf.id)
+    const p = promotions[i]
+    if (p) {
+      const title = promoTitle(p)
+      details = { name: title, meta: meta(p.durationMinutes, p.priceCents), description: promoDescription(p), includes: p.includes ?? [] }
+      detailsAction =
+        !p.bookableOnline || failedPromos.has(p.id) ? (
+          <WhatsAppBookingLink message={tPromo('whatsappMessage', { title })} cta="home_strip" />
+        ) : panelOn ? (
+          <button type="button" autoFocus className="btn-primary w-full" onClick={() => { closeInfo(); bookPromotion(p, i + 1) }}>
+            {bookLabel}
+          </button>
+        ) : (
+          <Link href={reservarHref(locale, { kind: 'promotion', id: p.id })} className="btn-primary block w-full text-center">
+            {bookLabel}
+          </Link>
+        )
+    }
   }
 
   return (
@@ -391,6 +477,7 @@ export function BookDirectStrip({ locale, treatments, promotions, panelOn }: Boo
           {t('menu')} →
         </Link>
       </div>
+      <CardDetails content={details} lang={lang} action={detailsAction} onClose={closeInfo} />
     </section>
   )
 }

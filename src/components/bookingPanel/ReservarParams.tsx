@@ -22,6 +22,7 @@ import { PanelBody, PanelFrame, PanelHeading } from './PanelFrame'
 import { loadServices, markSignedIn } from './usePanelData'
 
 // /reservar with the booking panel: what the address asks for.
+//  - nothing     the panel on the treatment list, as every Reservar button
 //  - ?serviceId=   the panel on that treatment
 //  - ?promotionId= promotion mode
 //  - ?replace=     reschedule mode, only once GET /api/booking/appointment
@@ -157,7 +158,11 @@ export function ReservarParams({ locale }: { locale: string }) {
     handled.current = key
     store(PROMO_STORAGE_KEY, query.promoCode)
     store(GIFT_CODE_STORAGE_KEY, query.giftCode)
-    if (!query.open) return
+    // Nothing asked: the panel opens on the treatment list, as every Reservar does.
+    if (!query.open) {
+      useBookingPanel.getState().open({ entry: 'reservar' })
+      return
+    }
     const mine = ++run.current
     void start(query.open, mine).finally(() => {
       if (mine === run.current) setDoneKey(key)
