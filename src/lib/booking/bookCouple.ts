@@ -88,7 +88,8 @@ const idsOf = (c: SeatChain) => (c.addon ? [c.sessionTypeId, c.addon.sessionType
  * attempt added, newest first; if any of those cannot be removed the booking
  * stops with them listed as left over, so an attempt never leaves a half couple.
  *
- * Throws only when `freeStaff` or `qualified` throws, before anything is booked.
+ * Throws only before anything is booked: when `freeStaff` or `qualified`
+ * throws, or an input is unusable (a duration that is not a finite number).
  */
 export async function bookCouple(input: CoupleBookingInput, deps: CoupleBookingDeps): Promise<CoupleBookingResult> {
   const mineIds = idsOf(input.mine)
@@ -115,6 +116,18 @@ export async function bookCouple(input: CoupleBookingInput, deps: CoupleBookingD
   const nameFor = (a: BookedAppointment, staffId: number, list: { id: number; name: string }[]) =>
     staffName(a) ?? (list.find((q) => q.id === staffId)?.name || null)
 
+  // Every step of both chains is worked out before the first add, so nothing
+  // that can throw runs once an appointment exists.
+  const stepsOf = (chain: SeatChain): Array<[number, string]> => {
+    const steps: Array<[number, string]> = [[chain.sessionTypeId, input.startDateTime]]
+    if (chain.addon) steps.push([chain.addon.sessionTypeId, plusMinutes(input.startDateTime, chain.duration)])
+    return steps
+  }
+  const seats = [
+    { seat: 'booker' as const, chain: input.mine, note: input.notes.booker, steps: stepsOf(input.mine) },
+    { seat: 'companion' as const, chain: input.companion, note: input.notes.companion, steps: stepsOf(input.companion) },
+  ]
+
   const refused = new Set<number>()
   let lastError: string | undefined
   for (let attempt = 0; attempt < MAX_PAIR_ATTEMPTS; attempt++) {
@@ -126,13 +139,9 @@ export async function bookCouple(input: CoupleBookingInput, deps: CoupleBookingD
     const bookedBy = { booker: [] as BookedAppointment[], companion: [] as BookedAppointment[] }
     let refusal: { seat: 'booker' | 'companion'; error: string | undefined } | null = null
 
-    const seats = [
-      { seat: 'booker' as const, staffId: x, chain: input.mine, note: input.notes.booker },
-      { seat: 'companion' as const, staffId: y, chain: input.companion, note: input.notes.companion },
-    ]
-    for (const { seat, staffId, chain, note } of seats) {
-      const steps: Array<[number, string]> = [[chain.sessionTypeId, input.startDateTime]]
-      if (chain.addon) steps.push([chain.addon.sessionTypeId, plusMinutes(input.startDateTime, chain.duration)])
+    const staffOf = { booker: x, companion: y }
+    for (const { seat, note, steps } of seats) {
+      const staffId = staffOf[seat]
       for (const [sessionTypeId, start] of steps) {
         const one = await addOne(deps, request(staffId, sessionTypeId, start, note))
         if (!one.booked) {

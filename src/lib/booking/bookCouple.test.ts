@@ -283,6 +283,14 @@ describe('bookCouple', () => {
       await bookCouple({ ...CHAINS, startDateTime: '2026-12-14T23:30:00', mine: { ...CHAINS.mine, duration: 90 } }, f.deps)
 
       expect(f.adds()[1].StartDateTime).toBe('2026-12-15T01:00:00')
+      expect(f.adds()[3].StartDateTime).toBe('2026-12-15T00:30:00')
+    })
+
+    it("a companion's bad duration throws before anything is booked", async () => {
+      const f = fake([booked(701), booked(702), booked(703), booked(704)])
+
+      await expect(bookCouple({ ...CHAINS, companion: { ...CHAINS.companion, duration: NaN } }, f.deps)).rejects.toThrow()
+      expect(f.add).not.toHaveBeenCalled()
     })
 
     it("the companion's add-on refused (retryable): the three added come off newest first, then the next pair books", async () => {
