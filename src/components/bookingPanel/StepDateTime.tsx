@@ -132,14 +132,25 @@ export function StepDateTime({ locale }: { locale: string }) {
   const dropStaleCouples = useBookingPanel((s) => s.dropStaleCouples)
   const staleMainRes = useServiceLists(couples && location ? [location.id] : [], 'main', couples)[location?.id ?? 0]
   const staleTickedRes = useCouplesTreatments(couples)
+  const mineAddon = couples ? (addons[0] ?? null) : null
+  const staleAddonsRes = useServiceLists(couples && location && (mineAddon || companionAddon) ? [location.id] : [], 'addons', couples)[location?.id ?? 0]
   const stale = couples
-    ? couplesStalePicks({ mine: treatments[0] ?? null, companion, main: staleMainRes, ticked: staleTickedRes })
+    ? couplesStalePicks({
+        mine: treatments[0] ?? null,
+        companion,
+        mineAddon,
+        companionAddon,
+        main: staleMainRes,
+        addons: staleAddonsRes,
+        ticked: staleTickedRes,
+      })
     : null
   const staleMine = stale?.mine ?? false
   const staleCompanion = stale?.companion ?? false
+  const staleAddons = stale?.addons ?? false
   useEffect(() => {
-    if (staleMine || staleCompanion) dropStaleCouples({ mine: staleMine, companion: staleCompanion })
-  }, [staleMine, staleCompanion, dropStaleCouples])
+    if (staleMine || staleCompanion || staleAddons) dropStaleCouples({ mine: staleMine, companion: staleCompanion, addons: staleAddons })
+  }, [staleMine, staleCompanion, staleAddons, dropStaleCouples])
 
   const [today] = useState(todayInPanama)
   const [week, setWeek] = useState(firstWeek)

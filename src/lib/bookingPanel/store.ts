@@ -76,7 +76,7 @@ interface PanelState {
   setParty(party: 'one' | 'two', eligible: readonly PanelTreatment[]): void
   setCouplesMinutes(m: CouplesLength): void
   /** Couples mode: a pick is no longer offered for two. Back to the treatment step with that pick (and the time) cleared. */
-  dropStaleCouples(stale: { mine: boolean; companion: boolean }): void
+  dropStaleCouples(stale: { mine: boolean; companion: boolean; addons: boolean }): void
   pickMine(t: PanelTreatment): void
   pickCompanion(t: PanelTreatment | 'same'): void
   /** Couples mode: the add-on length for both (0 = none). Clears both add-ons and the time. */
@@ -265,6 +265,9 @@ export const useBookingPanel = create<PanelState>()((set, get) => ({
   dropStaleCouples: (stale) =>
     set((s) => {
       if (s.mode !== 'couples') return {}
+      if (!stale.mine && !stale.companion) {
+        return { step: 'addons' as PanelStep, ...noExtras, date: null, time: null }
+      }
       return {
         step: 'treatment' as PanelStep,
         treatments: stale.mine ? [] : s.treatments,

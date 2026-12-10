@@ -668,13 +668,22 @@ describe('couples state', () => {
       })
     it('the companion stale: step 1, the companion and the time cleared, the booker kept', () => {
       resume()
-      s().dropStaleCouples({ mine: false, companion: true })
+      s().dropStaleCouples({ mine: false, companion: true, addons: false })
       expect(s()).toMatchObject({ mode: 'couples', step: 'treatment', treatments: [relax60], companion: null, companionSame: false, date: null, time: null })
     })
     it('the booker stale: step 1, the booker cleared, the companion kept', () => {
       resume()
-      s().dropStaleCouples({ mine: true, companion: false })
+      s().dropStaleCouples({ mine: true, companion: false, addons: false })
       expect(s()).toMatchObject({ mode: 'couples', step: 'treatment', treatments: [], companion: facial, date: null, time: null })
+    })
+    it('only the add-ons stale: step Complementos, extra and add-ons cleared, treatments kept', () => {
+      s().open({
+        resume: { choice: { location: cde, treatments: [relax60], addons: [], staff: null, couples: { companion: facial } }, date: '2026-12-12', time: '10:00' },
+        entry: 'bag',
+      })
+      useBookingPanel.setState({ couplesExtra: 15, companionAddonSame: false })
+      s().dropStaleCouples({ mine: false, companion: false, addons: true })
+      expect(s()).toMatchObject({ step: 'addons', treatments: [relax60], companion: facial, couplesExtra: 0, companionAddon: null, companionAddonSame: true, addons: [], date: null, time: null })
     })
     it('the same treatment on both sides, stale: both cleared', () => {
       s().open({
@@ -682,7 +691,7 @@ describe('couples state', () => {
         entry: 'bag',
       })
       expect(s().companionSame).toBe(true)
-      s().dropStaleCouples({ mine: true, companion: true })
+      s().dropStaleCouples({ mine: true, companion: true, addons: false })
       expect(s()).toMatchObject({ step: 'treatment', treatments: [], companion: null, companionSame: false })
     })
   })
@@ -796,7 +805,7 @@ describe('add-ons for two', () => {
     ['pickMine', () => s().pickMine(relax90)],
     ['pickCompanion', () => s().pickCompanion(relax60)],
     ['setParty one', () => s().setParty('one', eligible2)],
-    ['dropStaleCouples', () => s().dropStaleCouples({ mine: false, companion: true })],
+    ['dropStaleCouples', () => s().dropStaleCouples({ mine: false, companion: true, addons: false })],
   ])('%s clears the extra and both add-ons', (_n, act) => {
     withExtras()
     act()
