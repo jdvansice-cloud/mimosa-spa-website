@@ -1,7 +1,10 @@
 import { NextRequest, NextResponse } from 'next/server'
+import { revalidateTag } from 'next/cache'
 import { createClient, SupabaseClient } from '@supabase/supabase-js'
 import { requireAdmin } from '@/lib/auth/require-admin'
 import { panamaToday } from '@/lib/giftshop/treatmentOptions'
+import { HOME_STRIP_TAG } from '@/lib/home/strip'
+import { HOME_TIMES_TAG } from '@/lib/home/nextTimes'
 
 // Lazy-initialized Supabase client to avoid build-time errors
 let supabaseAdmin: SupabaseClient | null = null
@@ -14,6 +17,12 @@ function getSupabaseAdmin() {
     )
   }
   return supabaseAdmin
+}
+
+// A promotion change reaches the homepage strip and its times at once.
+function dropHomeCaches() {
+  revalidateTag(HOME_STRIP_TAG, { expire: 0 })
+  revalidateTag(HOME_TIMES_TAG, { expire: 0 })
 }
 
 // GET /api/promotions - Fetch all promotions
@@ -106,6 +115,7 @@ export async function POST(request: NextRequest) {
       return NextResponse.json({ error: error.message }, { status: 500 })
     }
 
+    dropHomeCaches()
     return NextResponse.json({ data }, { status: 201 })
   } catch (err) {
     console.error('POST /api/promotions error:', err)
@@ -152,6 +162,7 @@ export async function PUT(request: NextRequest) {
       return NextResponse.json({ error: error.message }, { status: 500 })
     }
 
+    dropHomeCaches()
     return NextResponse.json({ data })
   } catch (err) {
     console.error('PUT /api/promotions error:', err)
@@ -186,6 +197,7 @@ export async function DELETE(request: NextRequest) {
       return NextResponse.json({ error: error.message }, { status: 500 })
     }
 
+    dropHomeCaches()
     return NextResponse.json({ success: true })
   } catch (err) {
     console.error('DELETE /api/promotions error:', err)
