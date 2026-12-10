@@ -155,7 +155,7 @@ export function StepDateTime({ locale }: { locale: string }) {
     time,
     part,
   })
-  const timeGone = pickedTimeGone(view, askedTime, loading)
+  const timeGone = pickedTimeGone(view, askedTime, loading || failed)
   // A kept therapist (bag "Cambiar", "Añadir a esa cita") may not do a treatment added since.
   const personUnqualified = !!person && !!qualifiedIds && !qualifiedIds.includes(person.id)
   const { minutes, priceCents } = panelTotals(treatments, addons, promotion)

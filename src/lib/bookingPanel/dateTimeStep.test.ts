@@ -176,4 +176,15 @@ describe('pickedTimeGone', () => {
     expect(pickedTimeGone(view('2026-12-10'), { date: '2026-12-10', time: '10:00' }, true)).toBe(false)
     expect(pickedTimeGone(view('2026-12-10'), null, false)).toBe(false)
   })
+  it('is false when the times failed to load (no day looks open, but nothing is known)', () => {
+    // A failed read leaves no days: the asked day looks closed. Step 4 passes `loading || failed`.
+    const failedView = timeStepView({ dates, days: [], staffId: null, date: '2026-12-11', time: null, part: null })
+    expect(failedView.open['2026-12-11']).toBe(false)
+    expect(pickedTimeGone(failedView, { date: '2026-12-11', time: '10:00' }, true)).toBe(false)
+  })
+  it('is false when the asked day is in another week than the one shown', () => {
+    const nextWeek = ['2026-12-17', '2026-12-18', '2026-12-19', '2026-12-20', '2026-12-21', '2026-12-22', '2026-12-23']
+    const v = timeStepView({ dates: nextWeek, days: [], staffId: null, date: '2026-12-11', time: null, part: null })
+    expect(pickedTimeGone(v, { date: '2026-12-11', time: '10:00' }, false)).toBe(false)
+  })
 })

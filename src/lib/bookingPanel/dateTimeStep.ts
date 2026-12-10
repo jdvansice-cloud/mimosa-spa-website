@@ -84,13 +84,15 @@ export function timeStepView(input: {
 /**
  * A homepage chip's time is gone: the fresh times are in, and they no longer
  * offer it (on its day, or that day is closed). Only explains why no time is picked.
+ * Never while the times are unknown (`timesUnknown`: loading, or the read failed),
+ * nor while another week is shown (the asked day is not on the page).
  */
 export function pickedTimeGone(
   view: TimeStepView,
   asked: { date: string; time: string } | null,
-  loading: boolean,
+  timesUnknown: boolean,
 ): boolean {
-  if (loading || !asked) return false
+  if (timesUnknown || !asked || !(asked.date in view.open)) return false
   if (view.open[asked.date] !== true) return true
   return view.shownDate === asked.date && !Object.values(view.groups).some((list) => list.includes(asked.time))
 }
