@@ -54,17 +54,21 @@ ORDER BY 1 DESC;
 The strip and the sticky bar also record their own taps (`home_strip_click`, `sticky_click`), so you can see
 which cards and times people use.
 
-## What it costs in Mindbody calls (measured Dec 9 2026)
+## What it costs in Mindbody calls (measured Dec 9 2026, after the review fixes)
 
-- One refresh of the times for one spa = **15 Mindbody calls**, and it takes about 7.5 seconds:
+- A fresh lookup of the times for one spa = **15 Mindbody calls**, and it took about 3 seconds:
   - 1 staff list
   - 2 for the bookable services
-  - 1 schedule
-  - 11 "which therapists can do this treatment" checks (one per card and promotion treatment)
-- The answer is shared by every visitor for 5 minutes. Measured: the second and third requests took 12 ms and
-  7 ms and made **no** calls.
-- At most one refresh per spa every 5 minutes, and only when someone opens the homepage. The worst case is
-  180 calls an hour per spa during busy hours; a quiet hour costs nothing.
+  - 1 schedule (about 2 of the 3 seconds)
+  - 11 "which therapists can do this treatment" checks, one per treatment on the cards, all sent at once
+- A server that did a lookup in the last hour remembers the therapist checks, so its next lookups cost
+  **4 calls**.
+- The answer is shared by every visitor for each 5-minute window of the clock. Measured: a repeat request
+  took 8 ms and made **no** calls. An empty strip makes no calls.
+- At most one lookup per spa in each 5-minute window, and only when someone opens the homepage. The worst
+  case is about 180 calls an hour per spa during busy hours (less once the therapist checks are remembered);
+  a quiet hour costs nothing. If two visitors arrive in the very same seconds at the start of a window, each
+  can start its own lookup.
 
 ## Good to know
 
