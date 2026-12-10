@@ -24,6 +24,7 @@ import {
   MessageCircle,
   Printer,
   PackageCheck,
+  Home,
 } from 'lucide-react'
 import { FEATURES } from '@/lib/nav'
 
@@ -92,6 +93,7 @@ export const NAV_GROUPS: NavGroup[] = [
     id: 'sitio',
     label: 'Sitio web',
     items: [
+      { href: '/admin/inicio', label: 'Inicio · Reserva directo', icon: Home },
       { href: '/admin/galeria', label: 'Galería', icon: Image },
       { href: '/admin/imagenes', label: 'Imágenes del Sitio', icon: ImagePlus },
     ],
