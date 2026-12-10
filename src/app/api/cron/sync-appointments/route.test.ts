@@ -296,4 +296,60 @@ describe('GET /api/cron/sync-appointments, a booking for two the site made', () 
     expect(tables.current.bookings[0].status).toBe('cancelled')
     expect(wati.sendBookingCancellation).toHaveBeenCalledTimes(1)
   })
+
+  describe('with add-ons (four appointments)', () => {
+    const chain = (ids: [number, number, number, number]) => ({
+      ...booking(ids[0], COMPLETE),
+      id: 'booking-pair4',
+      confirmation_number: 'MIM-PAIR4',
+      is_couples: true,
+      mindbody_appointment_ids: ids,
+      services: [
+        { sessionTypeId: 77, name: 'Masaje relajante', duration: 60, seat: 'booker', therapistName: 'Ana' },
+        { sessionTypeId: 88, name: 'Reflexología', duration: 15, seat: 'booker', therapistName: 'Ana', isAddon: true },
+        { sessionTypeId: 77, name: 'Masaje relajante', duration: 60, seat: 'companion', therapistName: 'Eva' },
+        { sessionTypeId: 88, name: 'Exfoliación', duration: 15, seat: 'companion', therapistName: 'Eva', isAddon: true },
+      ],
+    })
+
+    it('is not cancelled while only the booker\'s add-on is in Mindbody', async () => {
+      tables.current.bookings = [chain([9401, 9402, 9403, 9404])]
+      mindbodyLists([appointment(9402, 73)])
+
+      const res = await sync()
+
+      expect(await res.json()).toMatchObject({ upcomingCancelled: 0, cancellationNoticesSent: 0 })
+      expect(tables.current.bookings[0].status).toBe('confirmed')
+      expect(wati.sendBookingCancellation).not.toHaveBeenCalled()
+    })
+
+    it('is cancelled once when none of the four is in Mindbody', async () => {
+      tables.current.bookings = [chain([9401, 9402, 9403, 9404])]
+
+      const res = await sync()
+
+      expect(await res.json()).toMatchObject({ upcomingCancelled: 1, cancellationNoticesSent: 1 })
+      expect(tables.current.bookings[0].status).toBe('cancelled')
+      expect(wati.sendBookingCancellation).toHaveBeenCalledTimes(1)
+    })
+
+    it('is rescheduled when both treatments and both add-ons moved: one notice naming both chains, length 75', async () => {
+      tables.current.bookings = [chain([9401, 9402, 9403, 9404])]
+      mindbodyLists([appointment(9401, 74), appointment(9402, 75), appointment(9403, 74), appointment(9404, 75)])
+
+      const res = await sync()
+
+      expect(await res.json()).toMatchObject({ rescheduled: 1, changeNoticesSent: 1 })
+      expect(new Date(tables.current.bookings[0].appointment_start as string).getTime()).toBe(
+        new Date(`${mindbodyTime(74)}-05:00`).getTime()
+      )
+      expect(wati.sendBookingChange).toHaveBeenCalledTimes(1)
+      expect(wati.sendBookingChange).toHaveBeenCalledWith(
+        expect.objectContaining({
+          services: ['💑 Cita en pareja: Masaje relajante + Reflexología / Masaje relajante + Exfoliación'],
+          totalDuration: 75,
+        })
+      )
+    })
+  })
 })

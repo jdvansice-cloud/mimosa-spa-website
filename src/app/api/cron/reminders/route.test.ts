@@ -224,4 +224,46 @@ describe('GET /api/cron/reminders, the run that checks Mindbody', () => {
     expect(await res.json()).toEqual({ sent: 1, emailed: 0, failed: 0, cancelled: 0 })
     expect(wati.sendBookingReminder).toHaveBeenCalledWith(expect.objectContaining({ appointmentId: '555001' }))
   })
+
+  describe('a pair with add-ons (four appointments)', () => {
+    const chain = () => ({
+      ...pair(),
+      mindbody_appointment_ids: [777001, 777002, 777003, 777004],
+      services: [
+        { name: 'Masaje relajante', seat: 'booker', therapistName: 'Ana' },
+        { name: 'Reflexología', seat: 'booker', therapistName: 'Ana', isAddon: true },
+        { name: 'Masaje relajante', seat: 'companion', therapistName: 'Eva' },
+        { name: 'Exfoliación', seat: 'companion', therapistName: 'Eva', isAddon: true },
+      ],
+    })
+
+    it('is not cancelled while only an add-on is there, and its link is the first treatment', async () => {
+      tables.current.bookings = [chain()]
+      mindbodyHas(777004)
+
+      const res = await run()
+
+      expect(await res.json()).toEqual({ sent: 1, emailed: 0, failed: 0, cancelled: 0 })
+      expect(tables.current.bookings[0].status).toBe('confirmed')
+      expect(wati.sendBookingReminder).toHaveBeenCalledWith(expect.objectContaining({ appointmentId: '777001' }))
+    })
+
+    it('links the second treatment when the booker\'s are gone', async () => {
+      tables.current.bookings = [chain()]
+      mindbodyHas(777003, 777004)
+
+      await run()
+
+      expect(wati.sendBookingReminder).toHaveBeenCalledWith(expect.objectContaining({ appointmentId: '777003' }))
+    })
+
+    it('is cancelled when none of the four is there', async () => {
+      tables.current.bookings = [chain()]
+      mindbodyHas(123)
+
+      const res = await run()
+
+      expect(await res.json()).toEqual({ sent: 0, emailed: 0, failed: 0, cancelled: 1 })
+    })
+  })
 })
