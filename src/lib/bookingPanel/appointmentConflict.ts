@@ -71,8 +71,10 @@ export function canAddToAppointment(existing: Pick<BagSession, 'couples'>, incom
   return !existing.couples && !incoming.couples
 }
 
-/** The conflict dialog's question about the bag's appointment. */
-/** `canAdd` false (an appointment for two is involved): the question is only whether to replace it. */
+/**
+ * The conflict dialog's question about the bag's appointment. `canAdd` false (an
+ * appointment for two is involved): the question is only whether to replace it.
+ */
 export function conflictMessage(session: BagSession, locale: string, canAdd = true): string {
   const en = locale === 'en'
   const all = sessionServices(session)

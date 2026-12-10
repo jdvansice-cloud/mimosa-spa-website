@@ -57,10 +57,16 @@ function PanelBagLine({ locale, session, onRemove }: { locale: string; session: 
 
   return (
     <div className={`rounded-xl border p-4 ${v.past ? 'border-amber-300 bg-amber-50' : 'border-gray-200'}`}>
-      <p className="flex items-center gap-1.5 text-xs font-semibold uppercase tracking-wide text-gold-700">
-        <Calendar className="h-3.5 w-3.5" aria-hidden />
-        {v.couples ? (en ? 'Couples appointment' : 'Cita en pareja') : en ? 'Appointment' : 'Cita'}
-      </p>
+      {/* The couples line keeps a heading (the single line has its title's h3): its label is the h3. */}
+      {(() => {
+        const Label = v.couples ? 'h3' : 'p'
+        return (
+          <Label className="flex items-center gap-1.5 text-xs font-semibold uppercase tracking-wide text-gold-700">
+            <Calendar className="h-3.5 w-3.5" aria-hidden />
+            {v.couples ? (en ? 'Couples appointment' : 'Cita en pareja') : en ? 'Appointment' : 'Cita'}
+          </Label>
+        )
+      })()}
       {v.couples ? (
         // The two treatments side by side; a list keyed by position, never by treatment id (both may be the same).
         <ul className="mt-1 space-y-0.5 text-sm font-semibold text-dark">
