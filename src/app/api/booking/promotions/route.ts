@@ -19,6 +19,11 @@ export async function GET() {
         priceCents: p.priceCents,
         durationMinutes: p.durationMinutes,
         bookableOnline: p.bookableOnline,
+        // What the card's ⓘ and "Ver N tratamientos incluidos" show.
+        descriptionEs: p.descriptionEs,
+        descriptionEn: p.descriptionEn,
+        includes: p.includes,
+        includedCount: p.serviceIds.length,
       })),
     })
   } catch (e) {

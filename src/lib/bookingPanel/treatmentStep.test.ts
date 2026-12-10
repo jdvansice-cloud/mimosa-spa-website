@@ -2,10 +2,18 @@ import { describe, expect, it } from 'vitest'
 import {
   addableTreatments,
   byCategory,
+  countLabel,
   displayName,
+  includesLabel,
+  kindLabel,
   lengthChoices,
+  minutesLabel,
   panelTotals,
   promotionTreatments,
+  recommendedRows,
+  tileOffer,
+  toRecommendedIds,
+  toggled,
 } from './treatmentStep'
 import type { ServiceRow } from './services'
 import type { PanelTreatment } from './types'
@@ -123,5 +131,135 @@ describe('promotionTreatments (step 1 in promotion mode)', () => {
   it('without a promotion, or with one of its treatments missing, every treatment is ordinary', () => {
     expect(promotionTreatments([relax, pies], null)).toEqual({ included: [], extras: [relax, pies] })
     expect(promotionTreatments([relax, pies], promotion)).toEqual({ included: [], extras: [relax, pies] })
+  })
+})
+
+describe('step 1\'s sections', () => {
+  const main = [
+    row(1, 'Mimosa Relax - 60 min', 60, 7900, 'Masajes'),
+    row(2, 'Mimosa Relax - 90 min', 90, 10900, 'Masajes'),
+    row(3, 'Day Spa - 150 min', 150, 16900, 'Rituales Mimosa'),
+    row(4, 'Facial Profundo', 60, 7900, 'Faciales'),
+  ]
+
+  describe('recommendedRows', () => {
+    it('lists the starred treatments in the length starred, highest price first', () => {
+      expect(recommendedRows(main, [2, 4, 3], []).map((r) => r.id)).toEqual([3, 2, 4])
+    })
+
+    it('keeps the spa list\'s order among treatments of the same price', () => {
+      expect(recommendedRows(main, [4, 1], []).map((r) => r.id)).toEqual([1, 4])
+    })
+
+    it('is empty when nothing is starred', () => {
+      expect(recommendedRows(main, [], [])).toEqual([])
+    })
+
+    it('leaves out a starred treatment the spa\'s list lacks', () => {
+      expect(recommendedRows(main, [99, 3], []).map((r) => r.id)).toEqual([3])
+    })
+
+    it('leaves out a treatment already chosen, in any length', () => {
+      expect(recommendedRows(main, [2, 3], [t(1, 'Mimosa Relax - 60 min', 60, 7900)]).map((r) => r.id)).toEqual([3])
+    })
+
+    it('never lists an add-on', () => {
+      expect(recommendedRows([{ ...main[0], isAddon: true }], [1], [])).toEqual([])
+    })
+  })
+
+  describe('kindLabel', () => {
+    it('names the kind of a tile in a mixed list', () => {
+      expect(kindLabel('Masajes', false)).toBe('Masaje')
+      expect(kindLabel('Masajes', true)).toBe('Massage')
+      expect(kindLabel('Faciales', false)).toBe('Facial')
+      expect(kindLabel('Faciales', true)).toBe('Facial')
+      expect(kindLabel('Rituales Mimosa', false)).toBe('Ritual')
+      expect(kindLabel('Paquetes de Masajes', false)).toBe('Ritual')
+      expect(kindLabel('Rituales Mimosa', true)).toBe('Ritual')
+    })
+
+    it('has no word for any other category', () => {
+      expect(kindLabel('Eventos', false)).toBeNull()
+      expect(kindLabel('', true)).toBeNull()
+    })
+  })
+
+  describe('tileOffer', () => {
+    it('a treatment in two lengths: both lengths and a "from" price', () => {
+      expect(tileOffer(main[0], main)).toEqual({ minutes: [60, 90], from: true })
+    })
+
+    it('a treatment in one length: that length, its own price', () => {
+      expect(tileOffer(main[3], main)).toEqual({ minutes: [60], from: false })
+    })
+
+    it('a treatment whose length is not known says no length', () => {
+      expect(tileOffer({ ...main[3], durationMinutes: 0 }, [])).toEqual({ minutes: [], from: false })
+    })
+  })
+
+  it('minutesLabel writes the lengths on one line', () => {
+    expect(minutesLabel([60, 90])).toBe('60 · 90 min')
+    expect(minutesLabel([60])).toBe('60 min')
+    expect(minutesLabel([])).toBe('')
+  })
+
+  describe('countLabel', () => {
+    it('counts the promotions', () => {
+      expect(countLabel('promotions', 1, false)).toBe('1 oferta especial')
+      expect(countLabel('promotions', 2, false)).toBe('2 ofertas especiales')
+      expect(countLabel('promotions', 1, true)).toBe('1 special offer')
+      expect(countLabel('promotions', 3, true)).toBe('3 special offers')
+    })
+
+    it('counts the recommendations', () => {
+      expect(countLabel('recommended', 6, false)).toBe('6 tratamientos destacados')
+      expect(countLabel('recommended', 1, false)).toBe('1 tratamiento destacado')
+      expect(countLabel('recommended', 6, true)).toBe('6 featured treatments')
+      expect(countLabel('recommended', 1, true)).toBe('1 featured treatment')
+    })
+
+    it('counts a category\'s treatments', () => {
+      expect(countLabel('category', 11, false)).toBe('11 tratamientos')
+      expect(countLabel('category', 1, false)).toBe('1 tratamiento')
+      expect(countLabel('category', 11, true)).toBe('11 treatments')
+      expect(countLabel('category', 1, true)).toBe('1 treatment')
+    })
+  })
+
+  it('toggled opens a closed section and closes an open one', () => {
+    expect(toggled(['a'], 'b')).toEqual(['a', 'b'])
+    expect(toggled(['a', 'b'], 'a')).toEqual(['b'])
+  })
+})
+
+describe('toRecommendedIds (the recommended route\'s answer)', () => {
+  it('keeps the ids, in the order sent', () => {
+    expect(toRecommendedIds({ ids: [201, 101] })).toEqual([201, 101])
+  })
+
+  it('drops what is not an id', () => {
+    expect(toRecommendedIds({ ids: [101, '102', null, NaN, 1.5, 201] })).toEqual([101, 201])
+  })
+
+  it('is empty for an answer without a list', () => {
+    expect(toRecommendedIds({ ids: 'x' })).toEqual([])
+    expect(toRecommendedIds({ error: 'No disponible' })).toEqual([])
+    expect(toRecommendedIds(null)).toEqual([])
+  })
+})
+
+describe('includesLabel (a promotion card\'s "what is included" toggle)', () => {
+  it('says how many treatments it will list', () => {
+    expect(includesLabel(5, false, false)).toBe('Ver 5 tratamientos incluidos')
+    expect(includesLabel(1, false, false)).toBe('Ver 1 tratamiento incluido')
+    expect(includesLabel(5, false, true)).toBe('See the 5 treatments included')
+    expect(includesLabel(1, false, true)).toBe('See the 1 treatment included')
+  })
+
+  it('offers to hide them once they show', () => {
+    expect(includesLabel(5, true, false)).toBe('Ocultar los tratamientos incluidos')
+    expect(includesLabel(5, true, true)).toBe('Hide the treatments included')
   })
 })

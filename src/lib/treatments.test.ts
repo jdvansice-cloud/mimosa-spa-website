@@ -10,7 +10,7 @@ vi.mock('next/cache', async () => (await import('@/lib/testing/keptDataCache')).
 
 import { forgetKeptAnswers } from '@/lib/testing/keptDataCache'
 import { db, failedReads, startDb } from '@/lib/testing/unansweredDb'
-import { getVisibleTreatmentById, getVisibleTreatments } from './treatments'
+import { getVisibleTreatmentById, getVisibleTreatments, topPickIdsOrThrow } from './treatments'
 
 const BODY = 1
 const FACIALS = 2
@@ -98,5 +98,29 @@ describe('getVisibleTreatmentById', () => {
   it('answers null when the menu could not be read', async () => {
     db.down = true
     expect(await getVisibleTreatmentById(101)).toBeNull()
+  })
+})
+
+describe('topPickIdsOrThrow (the booking panel\'s recommendations)', () => {
+  const starred = (row: ReturnType<typeof treatment>) => ({ ...row, is_top_pick: true })
+
+  it('lists the starred treatments among the visible ones, in the menu\'s order', async () => {
+    db.tables.treatment_settings = [
+      starred(treatment(101, 'Aromaterapia 60', BODY, 1)),
+      treatment(102, 'Piedras 60', BODY, 2),
+      starred(treatment(201, 'Facial Hidratante', FACIALS, 3)),
+      starred(treatment(301, 'Masaje Retirado', BODY, 4, false)),
+    ]
+
+    expect(await topPickIdsOrThrow()).toEqual([101, 201])
+  })
+
+  it('is an empty list when nothing is starred', async () => {
+    expect(await topPickIdsOrThrow()).toEqual([])
+  })
+
+  it.each(failedReads)('rejects when %s: a failed read is not "nothing starred"', async (_why, { fail }) => {
+    fail()
+    await expect(topPickIdsOrThrow()).rejects.toThrow()
   })
 })

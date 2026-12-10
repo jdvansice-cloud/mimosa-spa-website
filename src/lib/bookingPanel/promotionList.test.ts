@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { promotionName, toPromotionRows } from './promotionList'
+import { promotionDescription, promotionName, toPromotionRows } from './promotionList'
 
 const row = {
   id: 'p1',
@@ -33,5 +33,51 @@ describe('the panel’s promotions list', () => {
     expect(promotionName(row, true)).toBe('Mom’s Day Spa')
     expect(promotionName({ ...row, titleEn: null }, true)).toBe('Day Spa para Mamá')
     expect(promotionName(row, false)).toBe('Day Spa para Mamá')
+  })
+})
+
+describe('a promotion\'s details', () => {
+  it('an answer from before the details were sent still lists the promotion', () => {
+    expect(toPromotionRows({ promotions: [row] })[0]).toMatchObject({
+      id: 'p1',
+      descriptionEs: '',
+      descriptionEn: '',
+      includes: [],
+    })
+  })
+
+  it('keeps the texts and the names of what it includes, dropping what is not a name', () => {
+    const rows = toPromotionRows({
+      promotions: [{ ...row, descriptionEs: 'Texto', descriptionEn: 'Text', includes: ['Relax', '', 7, 'Facial ×2', '  '] }],
+    })
+    expect(rows[0]).toMatchObject({ descriptionEs: 'Texto', descriptionEn: 'Text', includes: ['Relax', 'Facial ×2'] })
+  })
+
+  it('a list of includes that is not a list is no list', () => {
+    expect(toPromotionRows({ promotions: [{ ...row, includes: 'Relax' }] })[0].includes).toEqual([])
+  })
+
+  it('the English text falls back to the Spanish one', () => {
+    expect(promotionDescription({ descriptionEs: 'Texto', descriptionEn: '' }, true)).toBe('Texto')
+    expect(promotionDescription({ descriptionEs: 'Texto', descriptionEn: 'Text' }, true)).toBe('Text')
+    expect(promotionDescription({ descriptionEs: 'Texto', descriptionEn: 'Text' }, false)).toBe('Texto')
+  })
+})
+
+describe('how many treatments a promotion holds', () => {
+  it('keeps the count sent: a treatment held twice counts twice', () => {
+    const rows = toPromotionRows({ promotions: [{ ...row, includes: ['Relax ×2', 'Facial ×2'], includedCount: 4 }] })
+    expect(rows[0].includedCount).toBe(4)
+  })
+
+  it('without a count, counts the names listed', () => {
+    expect(toPromotionRows({ promotions: [{ ...row, includes: ['Relax', 'Facial'] }] })[0].includedCount).toBe(2)
+    expect(toPromotionRows({ promotions: [row] })[0].includedCount).toBe(0)
+  })
+
+  it('never says fewer than the names it lists', () => {
+    const rows = toPromotionRows({ promotions: [{ ...row, includes: ['Relax', 'Facial'], includedCount: 1 }] })
+    expect(rows[0].includedCount).toBe(2)
+    expect(toPromotionRows({ promotions: [{ ...row, includes: ['Relax'], includedCount: 'x' }] })[0].includedCount).toBe(1)
   })
 })
