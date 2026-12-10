@@ -161,4 +161,29 @@ describe('a couples appointment', () => {
   })
   it('a bag saved before couples reads as a single appointment', () =>
     expect(fromBagSession(toBagSession(choice, [7])).choice.couples).toBeUndefined())
+  describe('with add-ons for two', () => {
+    const p15 = { id: 80, name: 'Extra Piedras Calientes (15 min)', durationMinutes: 15, priceCents: 1500, isAddon: true }
+    const c15 = { id: 81, name: 'Extra Craneo Facial (15 min)', durationMinutes: 15, priceCents: 1500, isAddon: true }
+    const withAddons: PanelChoice = { ...choice, addons: [p15], couples: { companion, companionAddon: c15 } }
+    it('keeps both add-ons in the bag', () => {
+      const s = toBagSession(withAddons, [7, 8])
+      expect(s.services.map((x) => x.sessionTypeId)).toEqual([49, 80])
+      expect(s.services[1].isAddon).toBe(true)
+      expect(s.couples).toEqual({
+        companionService: { sessionTypeId: 102, name: 'Piedras Calientes - 60 min', priceCents: 8900, durationMinutes: 60, isAddon: false },
+        companionAddon: { sessionTypeId: 81, name: 'Extra Craneo Facial (15 min)', priceCents: 1500, durationMinutes: 15, isAddon: true },
+      })
+    })
+    it('round trips', () => {
+      const back = fromBagSession(toBagSession(withAddons, [7, 8])).choice
+      expect(back.treatments).toEqual(withAddons.treatments)
+      expect(back.addons).toEqual([p15])
+      expect(back.couples).toEqual({ companion, companionAddon: c15 })
+    })
+    it('a bag saved before add-ons has no companionAddon key', () => {
+      const s = toBagSession(withCouples, [7, 8])
+      expect('companionAddon' in (s.couples ?? {})).toBe(false)
+      expect('companionAddon' in (fromBagSession(s).choice.couples ?? {})).toBe(false)
+    })
+  })
 })

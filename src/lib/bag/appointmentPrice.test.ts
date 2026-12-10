@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest'
-import { appointmentPrice, appointmentTitle, promotionSplit, sessionMinutes, sessionPrice, sessionServices, type PricedItem } from './appointmentPrice'
+import { couplesLines, appointmentPrice, appointmentTitle, promotionSplit, sessionMinutes, sessionPrice, sessionServices, type PricedItem } from './appointmentPrice'
 import { bagCount, bagDisplayTotals, selectBagCount, type BagSession } from './store'
 import { FEATURES } from '@/lib/nav'
 import { checkoutTotals } from '@/lib/bookingPanel/checkoutTotals'
@@ -215,5 +215,25 @@ describe('a couples appointment', () => {
     expect(sessionMinutes({ services: [relax, para] })).toBe(75)
     expect(sessionMinutes({ services: [{ ...relax, durationMinutes: undefined }] })).toBeNull()
     expect(sessionMinutes({ services: [] })).toBeNull()
+  })
+  describe('with add-ons for two', () => {
+    const p15 = { sessionTypeId: 80, name: 'Extra Piedras Calientes (15 min)', priceCents: 1500, durationMinutes: 15, isAddon: true }
+    const c15 = { sessionTypeId: 81, name: 'Extra Craneo Facial (15 min)', priceCents: 1000, durationMinutes: 15, isAddon: true }
+    const withAddons = { ...same, services: [relax, p15], couples: { companionService: relax, companionAddon: c15 } }
+    it('lists the four services', () =>
+      expect(sessionServices(withAddons).map((x) => x.sessionTypeId)).toEqual([101, 80, 101, 81]))
+    it('minutes: 75 with add-ons, 60 without', () => {
+      expect(sessionMinutes(withAddons)).toBe(75)
+      expect(sessionMinutes(same)).toBe(60)
+    })
+    it('price is the sum of all four', () => expect(sessionPrice(withAddons).subtotalCents).toBe(7900 + 1500 + 7900 + 1000))
+    it('couplesLines: one line per person', () => {
+      expect(couplesLines(withAddons)).toEqual([
+        'Mimosa Relax - 60 min + Extra Piedras Calientes (15 min)',
+        'Mimosa Relax - 60 min + Extra Craneo Facial (15 min)',
+      ])
+      expect(couplesLines(same)).toEqual(['Mimosa Relax - 60 min', 'Mimosa Relax - 60 min'])
+      expect(couplesLines({ ...same, couples: undefined })).toBeNull()
+    })
   })
 })

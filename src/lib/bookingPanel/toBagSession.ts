@@ -19,8 +19,11 @@ export function toBagSession(c: PanelChoice, slotStaffIds: number[]): BagSession
     return {
       locationId: c.location.id,
       locationName: c.location.name,
-      services: [toService(c.treatments[0])],
-      couples: { companionService: toService(c.couples.companion) },
+      services: [toService(c.treatments[0]), ...c.addons.slice(0, 1).map(toService)],
+      couples: {
+        companionService: toService(c.couples.companion),
+        ...(c.couples.companionAddon ? { companionAddon: toService(c.couples.companionAddon) } : {}),
+      },
       staffRequested: false,
       startDateTime: `${c.date}T${c.time}:00`,
     }
@@ -72,7 +75,10 @@ export function fromBagSession(s: BagSession): {
         : null,
   }
   if (s.couples) {
-    choice.couples = { companion: toTreatment(s.couples.companionService) }
+    choice.couples = {
+      companion: toTreatment(s.couples.companionService),
+      ...(s.couples.companionAddon ? { companionAddon: toTreatment(s.couples.companionAddon) } : {}),
+    }
     choice.staff = null
   }
   if (s.promotionId) {

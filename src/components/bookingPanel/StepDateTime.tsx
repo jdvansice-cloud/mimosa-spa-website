@@ -122,6 +122,7 @@ export function StepDateTime({ locale }: { locale: string }) {
   const notice = useBookingPanel((s) => s.notice)
   const promotion = useBookingPanel((s) => s.promotion)
   const companion = useBookingPanel((s) => s.companion)
+  const companionAddon = useBookingPanel((s) => s.companionAddon)
   const couples = mode === 'couples'
 
   // A couples appointment from the bag whose treatment is no longer ticked for two (or no
@@ -180,7 +181,7 @@ export function StepDateTime({ locale }: { locale: string }) {
   // alone, so qualifiedRes says who can do it; companionRes says who can do the
   // companion's (the same cached read, so one request, when it is the same
   // treatment). In every other mode it asks nothing and `able` is null.
-  const companionRes = useTherapists(couples ? (location?.id ?? null) : null, couples && companion ? [companion.id] : [])
+  const companionRes = useTherapists(couples ? (location?.id ?? null) : null, couples && companion ? [companion.id, ...(companionAddon ? [companionAddon.id] : [])] : [])
   const able = couples ? couplesAble(qualifiedRes, companionRes) : null
 
   // Couples: nobody is chosen, so no day or time is narrowed to a person.
@@ -210,7 +211,7 @@ export function StepDateTime({ locale }: { locale: string }) {
   // A kept therapist (bag "Cambiar", "Añadir a esa cita") may not do a treatment added since.
   const personUnqualified = !!person && !!qualifiedIds && !qualifiedIds.includes(person.id)
   // For two: the length once, the two prices added (as step 1's footer).
-  const forTwo = couples ? couplesTotals(treatments[0] ?? null, companion) : null
+  const forTwo = couples ? couplesTotals(treatments[0] ?? null, companion, { mine: addons[0] ?? null, companion: companionAddon }) : null
   const { minutes, priceCents } = forTwo ?? panelTotals(treatments, addons, promotion)
 
   // The arrows stay focusable at either end (aria-disabled), so focus is never dropped.
@@ -461,7 +462,7 @@ export function StepDateTime({ locale }: { locale: string }) {
                 staffName: person?.name ?? null,
                 locationName: location.name,
                 promotion,
-                ...(couples && companion ? { couples: { companion } } : {}),
+                ...(couples && companion ? { couples: { companion, ...(companionAddon ? { companionAddon } : {}) } } : {}),
               },
               locale,
             )}
