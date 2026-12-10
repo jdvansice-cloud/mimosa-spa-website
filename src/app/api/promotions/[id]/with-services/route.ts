@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from 'next/server'
 import { createClient, SupabaseClient } from '@supabase/supabase-js'
 import { getOnlineBookableServicesForPromotions } from '@/lib/booking/mindbody'
 import { isPromoBookableOnline } from '@/lib/promotions/quantities'
+import { panamaToday } from '@/lib/giftshop/treatmentOptions'
 
 // Lazy-initialized Supabase client
 let supabaseAdmin: SupabaseClient | null = null
@@ -40,9 +41,9 @@ export async function GET(
       )
     }
 
-    // Check if promotion is still valid
-    const today = new Date().toISOString().split('T')[0]
-    if (promotion.valid_until < today) {
+    // A promotion lasts until the end of its last day in Panama, not in UTC
+    // (which would end it at 19:00 there).
+    if (promotion.valid_until < panamaToday()) {
       return NextResponse.json(
         { error: 'Promotion has expired' },
         { status: 410 }

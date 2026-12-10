@@ -1,4 +1,4 @@
-import { describe, it, expect, vi, beforeEach } from 'vitest'
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 import type { NextRequest } from 'next/server'
 
 const db = vi.hoisted(() => ({ row: null as Record<string, unknown> | null }))
@@ -55,5 +55,28 @@ describe('GET /api/promotions/[id]/with-services', () => {
     expect(res.status).toBe(200)
     const { data } = await res.json()
     expect(data.services.map((s: { Id: number }) => s.Id)).toEqual([49])
+  })
+})
+
+// A promotion lasts until the end of its last day in Panama (UTC-5), not in UTC.
+describe('GET /api/promotions/[id]/with-services on the last evening of a promotion', () => {
+  beforeEach(() => {
+    getServices.mockReset()
+    getServices.mockResolvedValue([{ Id: 49, Name: 'Mimosa Relax 60', Duration: 60, Price: 79, OnlineBooking: true }])
+    db.row = { ...promo([49]), valid_until: '2026-12-24' }
+    vi.useFakeTimers()
+  })
+  afterEach(() => vi.useRealTimers())
+
+  it('still serves it at 23:30 in Panama on its last day (04:30 UTC the next day)', async () => {
+    vi.setSystemTime(new Date('2026-12-25T04:30:00Z'))
+    expect((await call()).status).toBe(200)
+  })
+
+  it('answers 410 once the day after its last day has begun in Panama', async () => {
+    vi.setSystemTime(new Date('2026-12-25T05:30:00Z'))
+    const res = await call()
+    expect(res.status).toBe(410)
+    expect(await res.json()).toEqual({ error: 'Promotion has expired' })
   })
 })
