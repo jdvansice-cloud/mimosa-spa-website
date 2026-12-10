@@ -75,6 +75,10 @@
       "button": "Agendar Cita"
     }
   },
+  "stickyBar": {
+    "book": "Reservar",
+    "gift": "Regalar"
+  },
   "menu": {
     "title": "Menú",
     "subtitle": "Nuestros Tratamientos",

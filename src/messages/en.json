@@ -75,6 +75,10 @@
       "button": "Schedule Appointment"
     }
   },
+  "stickyBar": {
+    "book": "Book",
+    "gift": "Gift"
+  },
   "menu": {
     "title": "Menu",
     "subtitle": "Our Treatments",
