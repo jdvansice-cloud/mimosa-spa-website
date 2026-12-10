@@ -307,7 +307,7 @@ export function BookDirectStrip({ locale, treatments, promotions, panelOn }: Boo
   }
 
   return (
-    <section id={ID} data-sticky-hide aria-labelledby={`${ID}-title`} className="bg-cream py-6 md:py-12">
+    <section id={ID} data-sticky-hide aria-labelledby={`${ID}-title`} className="scroll-mt-20 bg-cream py-6 md:py-12">
       <div className="container-spa">
         {/* Phones: title and spa on one line, tabs under. Computers: title, then tabs and spa on one line. */}
         <div className="flex flex-wrap items-center justify-between gap-3 md:items-end md:border-b md:border-beige-300">
