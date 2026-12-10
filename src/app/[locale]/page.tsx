@@ -129,7 +129,8 @@ export default async function HomePage({ params }: { params: Promise<{ locale: s
           </div>
         </section>
 
-        <BookingCTA />
+        {/* "Agendar Cita" and the sticky "Reservar" are never on screen together. */}
+        <BookingCTA stickyHide />
       </div>
     )
   }

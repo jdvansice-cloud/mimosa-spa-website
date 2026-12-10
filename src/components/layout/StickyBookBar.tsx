@@ -89,7 +89,7 @@ export function StickyBookBar({ locale, giftSeason }: { locale: string; giftSeas
           <Link
             href={`/${locale}${GIFT_SHOP_PATH}`}
             onClick={() => trackTap('gift')}
-            className="text-sm text-warm-gray underline underline-offset-4 hover:text-dark"
+            className="inline-flex min-h-11 items-center px-2 text-sm text-warm-gray underline underline-offset-4 hover:text-dark"
           >
             {t('gift')}
           </Link>
