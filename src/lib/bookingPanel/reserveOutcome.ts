@@ -13,7 +13,7 @@ export interface ReserveRequestBody {
   promotion?: { id: string }
   giftCode?: string
   /** A couples appointment: the companion's name (typed at checkout) and treatment; `services` is the booker's. */
-  couples?: { companionName: string; companionService: { sessionTypeId: number; name: string } }
+  couples?: { companionName: string; companionService: { sessionTypeId: number; name: string; duration?: number } }
 }
 
 /**
@@ -46,7 +46,12 @@ export function reserveRequestBody(session: BagSession, giftCode: string | null,
       ? {
           couples: {
             companionName: companionName ?? '',
-            companionService: { sessionTypeId: couples.companionService.sessionTypeId, name: couples.companionService.name },
+            // The lengths the bag showed (the booker's rides in `services`), so the route can refuse a catalogue that moved since.
+            companionService: {
+              sessionTypeId: couples.companionService.sessionTypeId,
+              name: couples.companionService.name,
+              ...(couples.companionService.durationMinutes ? { duration: couples.companionService.durationMinutes } : {}),
+            },
           },
         }
       : {}),

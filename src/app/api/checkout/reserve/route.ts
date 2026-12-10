@@ -103,6 +103,12 @@ async function checkCouples(raw: unknown, body: ReserveBody): Promise<CouplesBoo
   const mine = catalogue.find((s) => s.Id === mineId)
   const theirs = catalogue.find((s) => s.Id === companionId)
   if (!mine || !theirs || mine.Duration !== theirs.Duration || !isCouplesLength(mine.Duration)) return invalid()
+  // The bag showed a length for each person: a catalogue that moved since (60 to 90 or back) is refused,
+  // never booked at a length the client did not see. A length not sent is not compared.
+  const shownMine = body.services[0].duration
+  const shownTheirs = companionService?.duration
+  if (typeof shownMine === 'number' && shownMine !== mine.Duration) return invalid()
+  if (typeof shownTheirs === 'number' && shownTheirs !== theirs.Duration) return invalid()
   const duration = mine.Duration
   return {
     mine: { sessionTypeId: mineId, name: mine.Name, duration },

@@ -158,7 +158,10 @@ describe('a couples appointment (two people side by side, paid at the spa)', () 
     expect(body.services).toEqual([{ sessionTypeId: 101, name: 'Mimosa Relax - 60 min', duration: 60 }])
     expect(body).not.toHaveProperty('staffId')
     expect(body.staffRequested).toBe(false)
-    expect(body.couples).toEqual({ companionName: 'María', companionService: { sessionTypeId: 101, name: 'Mimosa Relax - 60 min' } })
+    expect(body.couples).toEqual({
+      companionName: 'María',
+      companionService: { sessionTypeId: 101, name: 'Mimosa Relax - 60 min', duration: 60 },
+    })
   })
 
   it('a therapist left on a couples appointment is never sent, nor asked for', () => {
@@ -170,7 +173,7 @@ describe('a couples appointment (two people side by side, paid at the spa)', () 
   it('without a name it still goes as a couples appointment (the route refuses it; never booked as one person)', () =>
     expect(reserveRequestBody(couplesSession, null).couples).toEqual({
       companionName: '',
-      companionService: { sessionTypeId: 101, name: 'Mimosa Relax - 60 min' },
+      companionService: { sessionTypeId: 101, name: 'Mimosa Relax - 60 min', duration: 60 },
     }))
 
   it('the gift code rides along as for any booking', () =>

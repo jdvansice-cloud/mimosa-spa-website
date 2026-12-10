@@ -372,16 +372,16 @@ describe('POST /api/checkout/reserve for two', () => {
     vi.restoreAllMocks()
   })
 
-  it('books it: the booking route gets the body for two, names and length from the catalogue, no therapist, the name cleaned', async () => {
+  it('books it: the booking route gets the body for two, names from the catalogue (the lengths sent are only compared), no therapist, the name cleaned', async () => {
     const res = await call(
       couplesBody(
         {
           giftCode: 'ABC',
-          services: [{ sessionTypeId: 5, name: 'Otro nombre', duration: 90 }],
+          services: [{ sessionTypeId: 5, name: 'Otro nombre', duration: 60 }],
           staffId: 9,
           staffRequested: true,
         },
-        { companionName: '  María   José ', companionService: { sessionTypeId: 7, name: 'Otro', duration: 30 } },
+        { companionName: '  María   José ', companionService: { sessionTypeId: 7, name: 'Otro', duration: 60 } },
       ),
     )
 
@@ -504,6 +504,17 @@ describe('POST /api/checkout/reserve for two', () => {
         { companionService: { sessionTypeId: companion, name: 'y', duration: 60 } },
       ),
     )
+    expect(res.status).toBe(400)
+    expect(await res.json()).toEqual({ error: 'couples_invalid' })
+    expect(fetchMock).not.toHaveBeenCalled()
+  })
+
+  it.each([
+    ['the booker\'s length moved from 60 to 90', [{ sessionTypeId: 8, name: 'x', duration: 60 }], { sessionTypeId: 8, name: 'y', duration: 90 }],
+    ['the companion\'s length moved from 60 to 90', [{ sessionTypeId: 8, name: 'x', duration: 90 }], { sessionTypeId: 8, name: 'y', duration: 60 }],
+    ['the booker\'s length moved from 90 to 60', [{ sessionTypeId: 5, name: 'x', duration: 90 }], { sessionTypeId: 5, name: 'y', duration: 60 }],
+  ])('refuses with 400 couples_invalid when %s since the bag showed it, asking nothing of Mindbody', async (_what, services, companionService) => {
+    const res = await call(couplesBody({ services }, { companionService }))
     expect(res.status).toBe(400)
     expect(await res.json()).toEqual({ error: 'couples_invalid' })
     expect(fetchMock).not.toHaveBeenCalled()
