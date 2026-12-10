@@ -4,6 +4,7 @@ import {
   byCategory,
   countLabel,
   displayName,
+  includesLabel,
   kindLabel,
   lengthChoices,
   minutesLabel,
@@ -11,6 +12,7 @@ import {
   promotionTreatments,
   recommendedRows,
   tileOffer,
+  toRecommendedIds,
   toggled,
 } from './treatmentStep'
 import type { ServiceRow } from './services'
@@ -229,5 +231,35 @@ describe('step 1\'s sections', () => {
   it('toggled opens a closed section and closes an open one', () => {
     expect(toggled(['a'], 'b')).toEqual(['a', 'b'])
     expect(toggled(['a', 'b'], 'a')).toEqual(['b'])
+  })
+})
+
+describe('toRecommendedIds (the recommended route\'s answer)', () => {
+  it('keeps the ids, in the order sent', () => {
+    expect(toRecommendedIds({ ids: [201, 101] })).toEqual([201, 101])
+  })
+
+  it('drops what is not an id', () => {
+    expect(toRecommendedIds({ ids: [101, '102', null, NaN, 1.5, 201] })).toEqual([101, 201])
+  })
+
+  it('is empty for an answer without a list', () => {
+    expect(toRecommendedIds({ ids: 'x' })).toEqual([])
+    expect(toRecommendedIds({ error: 'No disponible' })).toEqual([])
+    expect(toRecommendedIds(null)).toEqual([])
+  })
+})
+
+describe('includesLabel (a promotion card\'s "what is included" toggle)', () => {
+  it('says how many treatments it will list', () => {
+    expect(includesLabel(5, false, false)).toBe('Ver 5 tratamientos incluidos')
+    expect(includesLabel(1, false, false)).toBe('Ver 1 tratamiento incluido')
+    expect(includesLabel(5, false, true)).toBe('See the 5 treatments included')
+    expect(includesLabel(1, false, true)).toBe('See the 1 treatment included')
+  })
+
+  it('offers to hide them once they show', () => {
+    expect(includesLabel(5, true, false)).toBe('Ocultar los tratamientos incluidos')
+    expect(includesLabel(5, true, true)).toBe('Hide the treatments included')
   })
 })

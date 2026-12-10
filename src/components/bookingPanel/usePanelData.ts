@@ -15,6 +15,7 @@ import { toPromotionRows, type PanelPromotionRow } from '@/lib/bookingPanel/prom
 import { KNOWN_SPAS, toPanelSpas, type PanelSpa } from '@/lib/bookingPanel/spas'
 import { useBookingPanel } from '@/lib/bookingPanel/store'
 import { STAFF_QUERY_MAX_IDS, toPanelStaffList } from '@/lib/bookingPanel/therapistStep'
+import { toRecommendedIds } from '@/lib/bookingPanel/treatmentStep'
 import type { AvailabilityDay, PanelStaff } from '@/lib/bookingPanel/types'
 
 // The panel's reads, cached for the page's life so moving between steps (or
@@ -82,6 +83,11 @@ function loadPromotions(): Promise<PanelPromotionRow[]> {
   return cache.load(PROMOTIONS, async () => toPromotionRows(await getJson('/api/booking/promotions')))
 }
 
+const RECOMMENDED = 'recommended'
+function loadRecommended(): Promise<number[]> {
+  return cache.load(RECOMMENDED, async () => toRecommendedIds(await getJson('/api/booking/recommended')))
+}
+
 const loadServicesKey = (key: string) => {
   loadServices(idOf(key), key.split(':')[2] as ServiceType).catch(() => {})
 }
@@ -93,6 +99,9 @@ const loadSpasKey = () => {
 }
 const loadPromotionsKey = () => {
   loadPromotions().catch(() => {})
+}
+const loadRecommendedKey = () => {
+  loadRecommended().catch(() => {})
 }
 
 /**
@@ -145,6 +154,17 @@ export function retryServices(locationId: number, type: ServiceType): void {
 export function usePromotions(wanted: boolean): Resource<PanelPromotionRow[]> | undefined {
   const snap = useLoadMissing(wanted ? PROMOTIONS : '', loadPromotionsKey)
   return snap.get(PROMOTIONS) as Resource<PanelPromotionRow[]> | undefined
+}
+
+/**
+ * The ids of the treatments starred as recommended, step 1's "Nuestras
+ * recomendaciones": undefined while loading (or while `wanted` is false and
+ * they were never read), `{ status: 'error' }` when the read failed (the
+ * section is then left out; promotions and categories still show).
+ */
+export function useRecommended(wanted: boolean): Resource<number[]> | undefined {
+  const snap = useLoadMissing(wanted ? RECOMMENDED : '', loadRecommendedKey)
+  return snap.get(RECOMMENDED) as Resource<number[]> | undefined
 }
 
 /** The bookable spas; undefined while loading (never fails: falls back to the known two). */

@@ -44,6 +44,7 @@ describe('GET /api/booking/promotions', () => {
           descriptionEs: 'Texto',
           descriptionEn: '',
           includes: ['Relax'],
+          includedCount: 2,
         },
       ],
     })

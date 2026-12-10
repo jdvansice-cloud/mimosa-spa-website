@@ -146,3 +146,16 @@ export function countLabel(kind: SectionKind, n: number, en: boolean): string {
 export function toggled(open: readonly string[], key: string): string[] {
   return open.includes(key) ? open.filter((k) => k !== key) : [...open, key]
 }
+
+/** `GET /api/booking/recommended`'s answer as ids, in the order sent; none when it has no list. */
+export function toRecommendedIds(data: unknown): number[] {
+  const ids = (data as { ids?: unknown } | null)?.ids
+  return Array.isArray(ids) ? ids.filter((x): x is number => Number.isInteger(x)) : []
+}
+
+/** A promotion card's toggle: "Ver 5 tratamientos incluidos", or the offer to hide them once they show. */
+export function includesLabel(n: number, open: boolean, en: boolean): string {
+  if (open) return en ? 'Hide the treatments included' : 'Ocultar los tratamientos incluidos'
+  if (en) return `See the ${n} treatment${n === 1 ? '' : 's'} included`
+  return n === 1 ? 'Ver 1 tratamiento incluido' : `Ver ${n} tratamientos incluidos`
+}

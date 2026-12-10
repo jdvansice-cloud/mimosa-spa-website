@@ -15,6 +15,8 @@ export interface PanelPromotionRow {
   descriptionEn: string
   /** Its treatments by name ("Facial ×2" for a repeated one); none when not sent. */
   includes: string[]
+  /** How many treatments it holds, a repeated one counted each time; never fewer than the names listed. */
+  includedCount: number
 }
 
 const text = (v: unknown): string => (typeof v === 'string' ? v.trim() : '')
@@ -30,6 +32,8 @@ export function toPromotionRows(data: unknown): PanelPromotionRow[] {
     if (typeof p.id !== 'string' || !p.id) continue
     if (typeof p.titleEs !== 'string' || !p.titleEs.trim()) continue
     if (typeof p.priceCents !== 'number' || !Number.isFinite(p.priceCents)) continue
+    const includes = Array.isArray(p.includes) ? p.includes.map(text).filter(Boolean) : []
+    const count = typeof p.includedCount === 'number' && Number.isInteger(p.includedCount) ? p.includedCount : 0
     rows.push({
       id: p.id,
       titleEs: p.titleEs,
@@ -39,7 +43,8 @@ export function toPromotionRows(data: unknown): PanelPromotionRow[] {
       bookableOnline: p.bookableOnline !== false,
       descriptionEs: text(p.descriptionEs),
       descriptionEn: text(p.descriptionEn),
-      includes: Array.isArray(p.includes) ? p.includes.map(text).filter(Boolean) : [],
+      includes,
+      includedCount: Math.max(count, includes.length),
     })
   }
   return rows

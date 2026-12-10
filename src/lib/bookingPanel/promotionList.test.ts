@@ -63,3 +63,21 @@ describe('a promotion\'s details', () => {
     expect(promotionDescription({ descriptionEs: 'Texto', descriptionEn: 'Text' }, false)).toBe('Texto')
   })
 })
+
+describe('how many treatments a promotion holds', () => {
+  it('keeps the count sent: a treatment held twice counts twice', () => {
+    const rows = toPromotionRows({ promotions: [{ ...row, includes: ['Relax ×2', 'Facial ×2'], includedCount: 4 }] })
+    expect(rows[0].includedCount).toBe(4)
+  })
+
+  it('without a count, counts the names listed', () => {
+    expect(toPromotionRows({ promotions: [{ ...row, includes: ['Relax', 'Facial'] }] })[0].includedCount).toBe(2)
+    expect(toPromotionRows({ promotions: [row] })[0].includedCount).toBe(0)
+  })
+
+  it('never says fewer than the names it lists', () => {
+    const rows = toPromotionRows({ promotions: [{ ...row, includes: ['Relax', 'Facial'], includedCount: 1 }] })
+    expect(rows[0].includedCount).toBe(2)
+    expect(toPromotionRows({ promotions: [{ ...row, includes: ['Relax'], includedCount: 'x' }] })[0].includedCount).toBe(1)
+  })
+})

@@ -23,6 +23,7 @@ export async function GET() {
         descriptionEs: p.descriptionEs,
         descriptionEn: p.descriptionEn,
         includes: p.includes,
+        includedCount: p.serviceIds.length,
       })),
     })
   } catch (e) {
