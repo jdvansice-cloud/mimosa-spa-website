@@ -1,7 +1,8 @@
-import { COUPLES_LENGTHS, isCouplesLength, type CouplesLength } from '../booking/couples'
+import { COUPLES_LENGTHS, couplePairs, isCouplesLength, type CouplesLength } from '../booking/couples'
+import type { Resource } from './resourceCache'
 import type { ServiceRow } from './services'
 import type { PanelMode, PanelStep } from './store'
-import type { PanelTreatment } from './types'
+import type { AvailabilityDay, PanelStaff, PanelTreatment } from './types'
 
 /** The step the header shows: couples mode has three (1, 2, then 4 shown as 3); every other mode shows the step of four. */
 export function panelStepNumber(mode: PanelMode, step: PanelStep): { n: number; of: number } {
@@ -29,9 +30,42 @@ export function couplesTotals(
   return { minutes: mine.durationMinutes, priceCents: mine.priceCents + companion.priceCents }
 }
 
-/** The switch shows in book or couples mode, when the flag is on or the deep link unlocked it, and something is eligible. */
+/**
+ * The switch shows in book or couples mode, when the flag is on or the deep link unlocked it.
+ * In book mode only once something is eligible; in couples mode always (also while the ticked
+ * treatments load or after their read failed), so "Para mí" is always a way back.
+ */
 export function couplesOffered(i: { flag: boolean; unlocked: boolean; mode: PanelMode; eligibleCount: number }): boolean {
   if (!i.flag && !i.unlocked) return false
   if (i.mode !== 'book' && i.mode !== 'couples') return false
-  return i.eligibleCount > 0
+  return i.mode === 'couples' || i.eligibleCount > 0
+}
+
+/** Only the times with at least one pair (§8.1). A day left without times goes. Slots keep their availableStaffIds. */
+export function couplesDays(days: AvailabilityDay[], ableA: readonly number[], ableB: readonly number[]): AvailabilityDay[] {
+  const out: AvailabilityDay[] = []
+  for (const d of days) {
+    const slots = d.slots.filter((s) => couplePairs(s.availableStaffIds, ableA, ableB).length > 0)
+    if (slots.length > 0) out.push({ ...d, slots })
+  }
+  return out
+}
+
+export type CouplesAble =
+  | { status: 'loading' }
+  | { status: 'failed' }
+  | { status: 'ready'; ableA: number[]; ableB: number[] }
+
+/**
+ * Step 4 for two: who can do each person's treatment, from the two therapists reads
+ * (undefined while one is out). Failed as soon as either read failed, else loading
+ * while either is out, so the times for two are never shown unfiltered.
+ */
+export function couplesAble(
+  mine: Resource<PanelStaff[]> | undefined,
+  companion: Resource<PanelStaff[]> | undefined,
+): CouplesAble {
+  if (mine?.status === 'error' || companion?.status === 'error') return { status: 'failed' }
+  if (mine === undefined || companion === undefined) return { status: 'loading' }
+  return { status: 'ready', ableA: mine.value.map((p) => p.id), ableB: companion.value.map((p) => p.id) }
 }

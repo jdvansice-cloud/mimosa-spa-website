@@ -106,6 +106,9 @@ function recapName(t: PanelTreatment): string {
 /**
  * Step 4's recap: "Mimosa Relax 60 + Exfoliación · 80 min · con Ana · Costa del Este".
  * A promotion is named, then any extra treatment or add-on: "Day Spa para Mamá + Exfoliación · …".
+ * For two (`couples`, the booker's treatment in `treatments`): both treatments, the length
+ * once (side by side), and no therapist named:
+ * "Mimosa Relax 60 + Piedras Calientes 60 · 60 min · para dos · Dos terapeutas del equipo · Costa del Este".
  */
 export function recapLine(
   c: {
@@ -114,10 +117,17 @@ export function recapLine(
     staffName: string | null
     locationName: string
     promotion?: { name: string; serviceIds: number[] } | null
+    couples?: { companion: PanelTreatment }
   },
   locale: string,
 ): string {
   const en = locale === 'en'
+  if (c.couples) {
+    const names = [...c.treatments, c.couples.companion].map(recapName).join(' + ')
+    const { minutes } = panelTotals(c.treatments, [])
+    const team = en ? 'Two therapists from our team' : 'Dos terapeutas del equipo'
+    return [names, `${minutes} min`, en ? 'for two' : 'para dos', team, c.locationName].join(' · ')
+  }
   const names = appointmentTitle([...c.treatments, ...c.addons], c.promotion, recapName)
   const { minutes } = panelTotals(c.treatments, c.addons)
   const who = c.staffName

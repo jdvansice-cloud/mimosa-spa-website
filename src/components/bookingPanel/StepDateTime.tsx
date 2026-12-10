@@ -6,9 +6,15 @@ import { ChevronLeft, ChevronRight, Loader2 } from 'lucide-react'
 import { SignIn } from '@/components/signin/SignIn'
 import { WhatsAppBookingLink } from '@/components/shared/WhatsAppBookingLink'
 import { useBagStore, type BagSession } from '@/lib/bag/store'
-import { addToBagAction, mergeIntoAppointment, offeredAtSpa } from '@/lib/bookingPanel/appointmentConflict'
+import {
+  addToBagAction,
+  canAddToAppointment,
+  mergeIntoAppointment,
+  offeredAtSpa,
+} from '@/lib/bookingPanel/appointmentConflict'
 import { appointmentView, type AppointmentView } from '@/lib/bookingPanel/appointmentView'
 import { showBagAfterAdd } from '@/lib/bookingPanel/bagLine'
+import { couplesAble, couplesDays, couplesTotals } from '@/lib/bookingPanel/couplesStep'
 import { DAY_PARTS, pickedTimeGone, qualifiedOnly, recapLine, timeStepView } from '@/lib/bookingPanel/dateTimeStep'
 import {
   MAX_WEEKS,
@@ -41,6 +47,7 @@ import {
   loadServices,
   markSignedIn,
   retryAvailability,
+  retryTherapists,
   useAppointmentQuery,
   useAvailabilityWeek,
   useSignedIn,
@@ -55,6 +62,10 @@ import {
 // and the confirmation shows here (no bag, no payment).
 // Times are kept to therapists who can do every treatment and add-on (the
 // qualified list), since availability itself doesn't know who can.
+// Couples mode (spec 2026-12-09 couples §6.4): no therapist is chosen ("Dos
+// terapeutas del equipo"); a time is offered only when two different free
+// therapists can each do one person's treatment (couplesDays), and only once
+// both people's therapists lists are in.
 
 /** A spa list's ids, or null when it can't be read (then nothing of its kind is dropped). */
 const offeredIds = (locationId: number, type: 'main' | 'addons') =>
@@ -107,6 +118,8 @@ export function StepDateTime({ locale }: { locale: string }) {
   const setStaffMode = useBookingPanel((s) => s.setStaffMode)
   const notice = useBookingPanel((s) => s.notice)
   const promotion = useBookingPanel((s) => s.promotion)
+  const companion = useBookingPanel((s) => s.companion)
+  const couples = mode === 'couples'
 
   const [today] = useState(todayInPanama)
   const [week, setWeek] = useState(firstWeek)
@@ -144,12 +157,31 @@ export function StepDateTime({ locale }: { locale: string }) {
         ? qualifiedRes.value.map((p) => p.id)
         : undefined
 
-  const person = staffMode === 'mine' ? staff : null
-  const failed = res?.status === 'error' || appt.failed
-  const loading = !failed && (res === undefined || qualifiedIds === undefined)
+  // Couples mode (treatments = [mine], no add-ons): `ids` is the booker's treatment
+  // alone, so qualifiedRes says who can do it; companionRes says who can do the
+  // companion's (the same cached read, so one request, when it is the same
+  // treatment). In every other mode it asks nothing and `able` is null.
+  const companionRes = useTherapists(couples ? (location?.id ?? null) : null, couples && companion ? [companion.id] : [])
+  const able = couples ? couplesAble(qualifiedRes, companionRes) : null
+
+  // Couples: nobody is chosen, so no day or time is narrowed to a person.
+  const person = !couples && staffMode === 'mine' ? staff : null
+  const failed = res?.status === 'error' || appt.failed || able?.status === 'failed'
+  const loading = !failed && (res === undefined || (able ? able.status === 'loading' : qualifiedIds === undefined))
+  // For two: only the times with a pair, once both lists are in (never unfiltered).
+  const days =
+    res?.status !== 'ok'
+      ? []
+      : able
+        ? able.status === 'ready'
+          ? couplesDays(res.value, able.ableA, able.ableB)
+          : []
+        : qualifiedIds !== undefined
+          ? qualifiedOnly(res.value, qualifiedIds)
+          : []
   const view = timeStepView({
     dates,
-    days: res?.status === 'ok' && qualifiedIds !== undefined ? qualifiedOnly(res.value, qualifiedIds) : [],
+    days,
     staffId: person?.id ?? null,
     date,
     time,
@@ -158,7 +190,9 @@ export function StepDateTime({ locale }: { locale: string }) {
   const timeGone = pickedTimeGone(view, askedTime, loading || failed)
   // A kept therapist (bag "Cambiar", "Añadir a esa cita") may not do a treatment added since.
   const personUnqualified = !!person && !!qualifiedIds && !qualifiedIds.includes(person.id)
-  const { minutes, priceCents } = panelTotals(treatments, addons, promotion)
+  // For two: the length once, the two prices added (as step 1's footer).
+  const forTwo = couples ? couplesTotals(treatments[0] ?? null, companion) : null
+  const { minutes, priceCents } = forTwo ?? panelTotals(treatments, addons, promotion)
 
   // The arrows stay focusable at either end (aria-disabled), so focus is never dropped.
   const goWeek = (w: number) => {
@@ -258,7 +292,8 @@ export function StepDateTime({ locale }: { locale: string }) {
     const s = useBookingPanel.getState()
     const choice = s.choice()
     if (!choice || !view.slot) return
-    const incoming = toBagSession(choice, view.slot.availableStaffIds)
+    // For two no therapist is recorded: the booking route pairs them on fresh data.
+    const incoming = toBagSession(choice, couples ? [] : view.slot.availableStaffIds)
     const existing = useBagStore.getState().session
     if (existing && addToBagAction(existing, s.entry, new Date()) === 'ask') {
       setConflict({ existing, incoming })
@@ -310,6 +345,18 @@ export function StepDateTime({ locale }: { locale: string }) {
     mergeRun.current++
     setMerging(false)
     setConflict(null)
+  }
+
+  // "Reintentar": what failed is asked again. For two, a failed therapists list
+  // asks both people's again (ids is the booker's treatment there).
+  const retryTimes = () => {
+    if (able?.status === 'failed' && location) {
+      retryTherapists(location.id, ids)
+      if (companion) retryTherapists(location.id, [companion.id])
+      if (!appt.failed && res?.status !== 'error') return // only the lists failed
+    }
+    if (appt.failed) appt.retry()
+    else retryAvailability(query, dates[0], dates[6])
   }
 
   const dayLabel = (d: string) => {
@@ -388,7 +435,17 @@ export function StepDateTime({ locale }: { locale: string }) {
 
         {location && (
           <p className="mb-3 rounded-[10px] border border-beige-300 bg-cream px-3 py-2 text-sm leading-snug text-dark">
-            {recapLine({ treatments, addons, staffName: person?.name ?? null, locationName: location.name, promotion }, locale)}
+            {recapLine(
+              {
+                treatments,
+                addons,
+                staffName: person?.name ?? null,
+                locationName: location.name,
+                promotion,
+                ...(couples && companion ? { couples: { companion } } : {}),
+              },
+              locale,
+            )}
           </p>
         )}
         {me?.name && (
@@ -466,7 +523,7 @@ export function StepDateTime({ locale }: { locale: string }) {
             <button
               type="button"
               aria-describedby={errorId}
-              onClick={() => (appt.failed ? appt.retry() : retryAvailability(query, dates[0], dates[6]))}
+              onClick={retryTimes}
               className="min-h-[44px] text-sm font-bold text-gold-700 hover:underline"
             >
               {en ? 'Try again' : 'Reintentar'}
@@ -621,7 +678,9 @@ export function StepDateTime({ locale }: { locale: string }) {
           left:
             view.shownDate && view.shownTime
               ? `${shortDate(view.shownDate, locale)} · ${timeLabel(view.shownTime, locale)}`
-              : `${minutes} min`,
+              : forTwo
+                ? en ? `${minutes} min · for two` : `${minutes} min · para dos`
+                : `${minutes} min`,
           right: `${usdWhole(priceCents)} + ITBMS`,
         }}
         onNext={add}
@@ -634,7 +693,7 @@ export function StepDateTime({ locale }: { locale: string }) {
           locale={locale}
           session={conflict.existing}
           busy={merging}
-          onAdd={addToExisting}
+          onAdd={canAddToAppointment(conflict.existing, conflict.incoming) ? addToExisting : undefined}
           onReplace={replace}
           onCancel={cancelConflict}
         />

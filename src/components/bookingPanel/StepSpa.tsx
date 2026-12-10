@@ -27,6 +27,7 @@ export function StepSpa({ locale }: { locale: string }) {
   const t = useTranslations('home.locations')
   const mode = useBookingPanel((s) => s.mode)
   const treatments = useBookingPanel((s) => s.treatments)
+  const companion = useBookingPanel((s) => s.companion)
   const locationId = useBookingPanel((s) => s.location?.id ?? null)
   const notice = useBookingPanel((s) => s.notice)
   const setLocation = useBookingPanel((s) => s.setLocation)
@@ -48,11 +49,13 @@ export function StepSpa({ locale }: { locale: string }) {
     const r = mains[id]
     offeredBySpa[id] = r?.status === 'ok' ? r.value.map((x) => x.id) : undefined
   }
-  const shown: PanelSpa[] = !spas
-    ? []
-    : mode === 'book'
-      ? spasOffering(spas, treatments.map((x) => x.id), offeredBySpa)
-      : spas
+  // Couples mode: only the spas that offer both people's treatments (the companion's counted).
+  const couples = mode === 'couples'
+  const offerIds = treatments.map((x) => x.id)
+  if (couples && companion) offerIds.push(companion.id)
+  const filtered = mode === 'book' || couples
+  const several = couples ? new Set(offerIds).size > 1 : treatments.length > 1
+  const shown: PanelSpa[] = !spas ? [] : filtered ? spasOffering(spas, offerIds, offeredBySpa) : spas
 
   // The remembered spa comes marked, once its treatment list is known. Its
   // add-ons are the ones step 1 showed, so this first choice drops nothing.
@@ -95,8 +98,8 @@ export function StepSpa({ locale }: { locale: string }) {
         <PanelHeading
           title={en ? 'Which spa?' : '¿En cuál spa?'}
           sub={
-            mode === 'book'
-              ? treatments.length > 1
+            filtered
+              ? several
                 ? en ? 'Only the spas that offer these treatments.' : 'Solo los spas que ofrecen estos tratamientos.'
                 : en ? 'Only the spas that offer this treatment.' : 'Solo los spas que ofrecen este tratamiento.'
               : en ? 'Choose where you’d like your appointment.' : 'Elige dónde quieres tu cita.'
