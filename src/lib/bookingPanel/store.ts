@@ -4,7 +4,8 @@ import type { PanelChoice, PanelStaff, PanelTreatment } from './types'
 
 export type PanelMode = 'book' | 'promotion' | 'reschedule'
 export type PanelStep = 1 | 2 | 3 | 4
-export type PanelEntry = 'menu' | 'promotion' | 'reservar' | 'reschedule' | 'bag' | 'home'
+/** Where the panel was opened from; 'button' = a site-wide Reservar button (header, hero, sticky bar, homepage section). */
+export type PanelEntry = 'menu' | 'promotion' | 'reservar' | 'reschedule' | 'bag' | 'home' | 'button'
 
 export interface OpenOptions {
   treatment?: PanelTreatment
@@ -56,8 +57,8 @@ interface PanelState {
   addTreatment(t: PanelTreatment): void
   /**
    * Take a treatment out of the appointment; never the last one. In promotion
-   * mode only an extra one (added with "Añadir a esa cita"), never the
-   * promotion's own.
+   * mode only an extra one (added from step 1's list or with "Añadir a esa
+   * cita"), never the promotion's own.
    */
   removeTreatment(id: number): void
   toggleAddon(a: PanelTreatment): void
@@ -164,20 +165,24 @@ export const useBookingPanel = create<PanelState>()((set, get) => ({
       rescheduleLocked(s) ? {} : { step: Math.max(s.mode === 'reschedule' ? 3 : 1, s.step - 1) as PanelStep },
     ),
 
+  // In promotion mode only an extra treatment changes length; the promotion's own are fixed.
   setLength: (t) =>
     set((s) => {
-      if (s.mode === 'promotion') return {}
+      if (s.mode === 'promotion' && !s.promotion) return {}
+      const own = new Set(s.mode === 'promotion' ? (s.promotion?.serviceIds ?? []) : [])
+      if (own.has(t.id)) return {}
       const stem = lengthStem(t.name)
       return {
         treatments: s.treatments.map((x) =>
-          !x.isAddon && lengthStem(x.name) === stem ? t : x,
+          !x.isAddon && !own.has(x.id) && lengthStem(x.name) === stem ? t : x,
         ),
       }
     }),
 
+  // Beside a promotion too: an extra treatment is priced on its own (appointmentPrice).
   addTreatment: (t) =>
     set((s) => {
-      if (s.mode === 'promotion' || s.treatments.some((x) => x.id === t.id)) return {}
+      if (s.treatments.some((x) => x.id === t.id)) return {}
       return { treatments: [...s.treatments, t] }
     }),
 

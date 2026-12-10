@@ -197,14 +197,21 @@ describe('treatments', () => {
     expect(s().treatments).toEqual([relax60, facial])
   })
 
-  it('both are no-ops in promotion mode', () => {
+  it('in promotion mode an extra treatment can be added and its length changed; the promotion\'s own stay as they are', () => {
+    const facial90 = t(4, 'Facial - 90 min', 90)
     s().open({
-      allTreatments: [relax60, relax90],
+      allTreatments: [relax60, relax90, facial, facial90],
       promotion: { id: 'p1', name: 'Promo', serviceIds: [1], treatments: [relax60] },
     })
+    // The promotion's treatment keeps its length, and no extra turns into it.
     s().setLength(relax90)
-    s().addTreatment(facial)
     expect(s().treatments).toEqual([relax60])
+    s().addTreatment(facial)
+    s().addTreatment(relax60)
+    expect(s().treatments).toEqual([relax60, facial])
+    s().setLength(facial90)
+    expect(s().treatments).toEqual([relax60, facial90])
+    expect(s().mode).toBe('promotion')
   })
 
   it('removeTreatment removes one, never the last, and not in promotion mode', () => {

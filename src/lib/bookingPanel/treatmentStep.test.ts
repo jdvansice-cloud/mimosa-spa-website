@@ -92,17 +92,21 @@ describe('addableTreatments', () => {
 })
 
 describe('byCategory', () => {
-  it('groups rows by category in first-seen order', () => {
+  it('groups rows by category: Faciales, Masajes, the packages, then the others first seen first', () => {
     const rows = [
       row(1, 'A', 60, 1, 'Masajes'),
       row(2, 'B', 60, 1, 'Faciales'),
       row(3, 'C', 60, 1, 'Masajes'),
       row(4, 'D', 60, 1, ''),
+      row(5, 'E', 60, 1, 'Rituales Mimosa'),
+      row(6, 'F', 60, 1, 'Otros'),
     ]
     expect(byCategory(rows).map((g) => [g.category, g.rows.map((r) => r.id)])).toEqual([
-      ['Masajes', [1, 3]],
       ['Faciales', [2]],
+      ['Masajes', [1, 3]],
+      ['Rituales Mimosa', [5]],
       ['', [4]],
+      ['Otros', [6]],
     ])
   })
 })

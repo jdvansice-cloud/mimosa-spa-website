@@ -20,6 +20,7 @@ const RELAX: StripTreatment = {
   priceCents: 10900,
   photo: 'https://example.supabase.co/storage/v1/object/public/images/relax.jpg',
   rank: 1,
+  description: '',
 }
 const PANEL_RELAX = { id: 101, name: 'Mimosa Relax', durationMinutes: 90, priceCents: 10900, isAddon: false }
 const SF = { id: 2, name: 'San Francisco' }

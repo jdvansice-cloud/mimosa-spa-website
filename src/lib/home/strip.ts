@@ -3,6 +3,7 @@ import { unstable_cache } from 'next/cache'
 import { TREATMENTS_TAG, type TreatmentRow } from '@/lib/treatments'
 import { getSiteImages } from '@/lib/site-images'
 import { isPromoBookableOnline } from '@/lib/promotions/quantities'
+import { plainText } from '@/lib/bookingPanel/services'
 
 const supabaseUrl = process.env.NEXT_PUBLIC_SUPABASE_URL!
 const supabaseServiceKey = process.env.SUPABASE_SERVICE_ROLE_KEY!
@@ -20,6 +21,8 @@ export interface StripTreatment {
   priceCents: number
   photo: string | null
   rank: number | null
+  /** The menu's description as plain text; '' when there is none (the card then has no ⓘ). */
+  description: string
 }
 
 export interface StripPromotion {
@@ -32,6 +35,11 @@ export interface StripPromotion {
   serviceIds: number[]
   validUntil: string
   bookableOnline: boolean
+  /** The promotion's own text, plain; '' when there is none. */
+  descriptionEs: string
+  descriptionEn: string
+  /** Its treatments by name, a repeated one once with "×N": what the ⓘ lists. */
+  includes: string[]
 }
 
 type PhotoKey = 'category_body_treatments' | 'category_facial_treatments' | 'category_packages'
@@ -56,7 +64,23 @@ function toStrip(row: PickRow, photos: Record<string, string | undefined>): Stri
     priceCents: Math.round(Number(row.price ?? 0) * 100),
     photo: row.home_image_url || photos[categoryPhotoKey(row.category)] || null,
     rank: row.home_rank,
+    description: plainText(row.description),
   }
+}
+
+/**
+ * A promotion's treatments by name, in its order: a treatment it holds more
+ * than once is named once with "×N"; an id with no name is left out.
+ */
+export function includedTreatments(ids: number[], names: Map<number, string>): string[] {
+  const counts = new Map<number, number>()
+  for (const id of ids) counts.set(id, (counts.get(id) ?? 0) + 1)
+  const out: string[] = []
+  for (const [id, n] of counts) {
+    const name = names.get(id)?.replace(/\s+/g, ' ').trim()
+    if (name) out.push(n > 1 ? `${name} ×${n}` : name)
+  }
+  return out
 }
 
 /**
@@ -164,6 +188,8 @@ interface PromoRow {
   image_url: string | null
   mindbody_service_ids: number[] | null
   valid_until: string
+  description_es: string | null
+  description_en: string | null
 }
 
 /** Panama's calendar date, `YYYY-MM-DD` (UTC-5). */
@@ -173,17 +199,30 @@ function panamaDate(date: Date): string {
 
 const readStripPromotions = unstable_cache(
   async (): Promise<StripPromotion[]> => {
-    const { data, error } = await createClient(supabaseUrl, supabaseServiceKey)
+    const supabase = createClient(supabaseUrl, supabaseServiceKey)
+    const { data, error } = await supabase
       .from('promotions')
-      .select('id, title_es, title_en, price, duration_minutes, image_url, mindbody_service_ids, valid_until')
+      .select('id, title_es, title_en, price, duration_minutes, image_url, mindbody_service_ids, valid_until, description_es, description_en')
       .eq('is_active', true)
       .gte('valid_until', panamaDate(new Date()))
       .order('sort_order', { ascending: true })
     if (error) throw new Error(error.message)
     if (!data) throw new Error('promotions answered without a list')
+    const promos = data as PromoRow[]
+
+    // The names of their treatments, add-ons hidden from the menu included.
+    const ids = [...new Set(promos.flatMap(p => p.mindbody_service_ids ?? []))]
+    const names = new Map<number, string>()
+    if (ids.length > 0) {
+      const res = await supabase.from('treatment_settings').select('mindbody_service_id, service_name').in('mindbody_service_id', ids)
+      if (res.error) throw new Error(res.error.message)
+      for (const r of (res.data ?? []) as { mindbody_service_id: number; service_name: string }[]) {
+        names.set(r.mindbody_service_id, r.service_name)
+      }
+    }
 
     const { category_promotions: fallback } = await getSiteImages(['category_promotions'])
-    return (data as PromoRow[]).map(p => ({
+    return promos.map(p => ({
       id: p.id,
       titleEs: p.title_es,
       titleEn: p.title_en,
@@ -193,6 +232,9 @@ const readStripPromotions = unstable_cache(
       serviceIds: p.mindbody_service_ids ?? [],
       validUntil: p.valid_until,
       bookableOnline: isPromoBookableOnline({ mindbody_service_ids: p.mindbody_service_ids ?? [] }),
+      descriptionEs: plainText(p.description_es),
+      descriptionEn: plainText(p.description_en),
+      includes: includedTreatments(p.mindbody_service_ids ?? [], names),
     }))
   },
   ['home-strip-promotions'],

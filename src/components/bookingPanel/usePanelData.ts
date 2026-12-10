@@ -11,6 +11,7 @@ import {
 } from '@/lib/bookingPanel/availability'
 import { createResourceCache, type Resource } from '@/lib/bookingPanel/resourceCache'
 import { toServiceRows, type ServiceRow } from '@/lib/bookingPanel/services'
+import { toPromotionRows, type PanelPromotionRow } from '@/lib/bookingPanel/promotionList'
 import { KNOWN_SPAS, toPanelSpas, type PanelSpa } from '@/lib/bookingPanel/spas'
 import { useBookingPanel } from '@/lib/bookingPanel/store'
 import { STAFF_QUERY_MAX_IDS, toPanelStaffList } from '@/lib/bookingPanel/therapistStep'
@@ -76,6 +77,11 @@ function loadSpas(): Promise<PanelSpa[]> {
   })
 }
 
+const PROMOTIONS = 'promotions'
+function loadPromotions(): Promise<PanelPromotionRow[]> {
+  return cache.load(PROMOTIONS, async () => toPromotionRows(await getJson('/api/booking/promotions')))
+}
+
 const loadServicesKey = (key: string) => {
   loadServices(idOf(key), key.split(':')[2] as ServiceType).catch(() => {})
 }
@@ -84,6 +90,9 @@ const loadLastKey = (key: string) => {
 }
 const loadSpasKey = () => {
   loadSpas().catch(() => {})
+}
+const loadPromotionsKey = () => {
+  loadPromotions().catch(() => {})
 }
 
 /**
@@ -126,6 +135,16 @@ export function useServices(locationId: number, type: ServiceType): Resource<Ser
 /** Ask again for a list that failed (the mounted hooks reload it). */
 export function retryServices(locationId: number, type: ServiceType): void {
   cache.forget(servicesKey(locationId, type))
+}
+
+/**
+ * The active promotions, step 1's first group: undefined while loading (or
+ * while `wanted` is false and they were never read), `{ status: 'error' }`
+ * when the read failed (the group is then left out; treatments still show).
+ */
+export function usePromotions(wanted: boolean): Resource<PanelPromotionRow[]> | undefined {
+  const snap = useLoadMissing(wanted ? PROMOTIONS : '', loadPromotionsKey)
+  return snap.get(PROMOTIONS) as Resource<PanelPromotionRow[]> | undefined
 }
 
 /** The bookable spas; undefined while loading (never fails: falls back to the known two). */

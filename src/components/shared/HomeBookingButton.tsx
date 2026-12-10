@@ -4,6 +4,8 @@ import { useCallback, ReactNode } from 'react'
 import { useRouter } from 'next/navigation'
 import { usePortalStore, selectIsAuthenticated } from '@/lib/portal/store'
 import { useBookingStore } from '@/lib/booking/store'
+import { useBookingPanel } from '@/lib/bookingPanel/store'
+import { FEATURES } from '@/lib/nav'
 
 interface HomeBookingButtonProps {
   locale: string
@@ -15,11 +17,10 @@ interface HomeBookingButtonProps {
 }
 
 /**
- * A booking button for homepage/header that checks login status.
- * Unlike BookingButton (for menu), this does NOT pre-select any service.
- *
- * - If logged in: navigates directly to /reservar
- * - If not logged in: redirects to login with redirect back to /reservar
+ * The site's Reservar button (header, hero, sticky bar, homepage section).
+ * Unlike BookingButton (for menu), this does NOT pre-select any service: with
+ * the booking panel it opens the panel on the treatment list; without it, it
+ * goes to /reservar.
  */
 export function HomeBookingButton({ locale, children, className, onClick, intercept }: HomeBookingButtonProps) {
   const router = useRouter()
@@ -30,6 +31,13 @@ export function HomeBookingButton({ locale, children, className, onClick, interc
     // Call optional onClick handler (e.g., close mobile menu)
     onClick?.()
     if (intercept?.()) return
+
+    // With the booking panel, Reservar opens it over this page on the list of
+    // treatments by category (owner, Dec 9 2026).
+    if (FEATURES.bookingPanel) {
+      useBookingPanel.getState().open({ entry: 'button' })
+      return
+    }
 
     // If a finished booking is still on screen, start a fresh one — otherwise
     // clicking Reservar while on /reservar would just stay on the success page.
