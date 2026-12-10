@@ -81,6 +81,10 @@ describe('site couples rows by seat', () => {
     expect(siteCouplesSeats({ ...four, is_couples: false })).toBeNull()
     expect(siteCouplesSeats({ ...four, services: svc('booker', 'booker', 'booker', 'companion') })).toBeNull()
   })
+  it('siteCouplesSeats refuses ids that do not match the services count', () => {
+    expect(siteCouplesSeats({ ...two, services: svc('booker', 'companion', 'booker') })).toBeNull()
+    expect(siteCouplesSeats({ ...four, services: svc('booker', 'companion') })).toBeNull()
+  })
   it('sitePairIds gives the two treatments of a 4-id row', () => {
     expect(sitePairIds(four)).toEqual([1, 3])
   })

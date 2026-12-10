@@ -1,5 +1,5 @@
 import type { SupabaseClient } from '@supabase/supabase-js'
-import type { PairRowLike } from './couples'
+import { linkActions, type PairRowLike } from './couples'
 
 /** The confirmed bookings row holding `appointmentId` (any of its ids), or null. Throws when the read fails. */
 export async function siteBookingRowFor(
@@ -16,4 +16,42 @@ export async function siteBookingRowFor(
     .maybeSingle()
   if (error) throw new Error(error.message ?? 'booking lookup failed')
   return (data as (PairRowLike & { status: string }) | null) ?? null
+}
+
+/**
+ * What a cita link does for `askedId`: on a confirmed MIM- row, every appointment of the booking is attempted
+ * (`required` in order, then `others`; never stopping at a failure) and the answer is true only when every
+ * `required` one succeeded. Each failure is logged with the appointment id and booking number only.
+ * Any other row, or a failed lookup, acts on the asked id alone (a throw there propagates, as it always did).
+ */
+export async function actOnSiteBooking(
+  supabase: SupabaseClient,
+  askedId: number,
+  act: (appointmentId: number) => Promise<boolean>,
+): Promise<boolean> {
+  let actions: { required: number[]; others: number[] } | null = null
+  let confirmationNumber: string | null = null
+  try {
+    const row = Number.isFinite(askedId) ? await siteBookingRowFor(supabase, askedId) : null
+    actions = linkActions(row, askedId)
+    confirmationNumber = row?.confirmation_number ?? null
+  } catch {
+    console.error('Cita link: the pair lookup failed', { appointmentId: askedId })
+  }
+  if (!actions) return act(askedId)
+
+  let success = true
+  for (const id of [...actions.required, ...actions.others]) {
+    let done = false
+    try {
+      done = await act(id)
+    } catch {
+      done = false
+    }
+    if (!done) {
+      console.error('Cita link: an appointment of the booking was not done', { appointmentId: id, confirmationNumber })
+      if (actions.required.includes(id)) success = false
+    }
+  }
+  return success
 }

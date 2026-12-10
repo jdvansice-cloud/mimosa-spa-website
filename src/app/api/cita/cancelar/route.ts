@@ -1,7 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { removeAppointment } from '@/lib/booking/mindbody'
-import { linkActions } from '@/lib/booking/couples'
-import { siteBookingRowFor } from '@/lib/booking/pairLookup'
+import { actOnSiteBooking } from '@/lib/booking/pairLookup'
 import { ordersAdminClient } from '@/lib/orders/pipeline'
 
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
@@ -29,39 +28,8 @@ export async function GET(request: NextRequest) {
 
     const askedId = parseInt(appointmentId)
 
-    // A confirmed booking the site made: the link acts on every appointment of it.
-    // Any other row, or a failed lookup, keeps the single action.
-    let actions: { required: number[]; others: number[] } | null = null
-    let confirmationNumber: string | null = null
-    try {
-      const row = Number.isFinite(askedId) ? await siteBookingRowFor(ordersAdminClient(), askedId) : null
-      actions = linkActions(row, askedId)
-      confirmationNumber = row?.confirmation_number ?? null
-    } catch {
-      console.error('Cita link: the pair lookup failed', { appointmentId: askedId })
-    }
-
-    const required = actions ? actions.required : [askedId]
-    let success = true
-    for (const id of required) {
-      if (!(await removeAppointment(id))) {
-        success = false
-        break
-      }
-    }
-    if (success && actions) {
-      for (const id of actions.others) {
-        let done = false
-        try {
-          done = await removeAppointment(id)
-        } catch {
-          done = false
-        }
-        if (!done) {
-          console.error('Cita link: another appointment of the booking was not done', { appointmentId: id, confirmationNumber })
-        }
-      }
-    }
+    // A site booking: the link acts on every appointment of it (see actOnSiteBooking).
+    const success = await actOnSiteBooking(ordersAdminClient(), askedId, removeAppointment)
 
     if (!success) {
       return NextResponse.redirect(
