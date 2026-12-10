@@ -4,6 +4,7 @@ import type { StripTreatment } from './strip'
 import {
   openForAgain,
   openForCard,
+  openForPromotionSeeTimes,
   openForPromotionTime,
   openForSeeTimes,
   openForTime,
@@ -100,6 +101,23 @@ describe('openForPromotionTime', () => {
   })
 })
 
+describe('openForPromotionSeeTimes', () => {
+  it('resumes at step 4 in promotion mode with all its treatments and the spa, no day chosen', () => {
+    expect(openForPromotionSeeTimes(PROMO, SF)).toStrictEqual({
+      resume: {
+        choice: {
+          location: SF,
+          treatments: PROMO.treatments,
+          addons: [],
+          staff: null,
+          promotion: { id: 'promo-1', name: 'Relax + Facial', serviceIds: [101, 202], priceCents: 9900 },
+        },
+      },
+      entry: 'home',
+    })
+  })
+})
+
 describe('openForAgain', () => {
   const treatment = { id: 101, name: 'Mimosa Relax', durationMinutes: 90, priceCents: 10900 }
 
@@ -146,18 +164,24 @@ describe('visibleCards', () => {
     expect(visibleCards(cards, [1, 2, 9])).toStrictEqual([{ id: 1 }, { id: 2 }])
   })
 
-  it('keeps nothing when the spa offers none of them', () => {
-    expect(visibleCards(cards, [])).toStrictEqual([])
+  it('keeps every card when the spa’s list offers none of them (a bad answer, as the panel’s spa rule)', () => {
+    expect(visibleCards(cards, [])).toStrictEqual(cards)
+    expect(visibleCards(cards, [9])).toStrictEqual(cards)
+  })
+
+  it('keeps no card when there are none', () => {
+    expect(visibleCards([], [1])).toStrictEqual([])
   })
 })
 
 describe('stripPrice', () => {
-  it('writes whole dollars with no decimals', () => {
+  it('writes whole dollars', () => {
     expect(stripPrice(10900)).toBe('$109')
   })
 
-  it('writes two decimals otherwise', () => {
-    expect(stripPrice(8453)).toBe('$84.53')
-    expect(stripPrice(8450)).toBe('$84.50')
+  it('rounds to whole dollars as the menu does', () => {
+    expect(stripPrice(8453)).toBe('$85')
+    expect(stripPrice(8450)).toBe('$85')
+    expect(stripPrice(8449)).toBe('$84')
   })
 })

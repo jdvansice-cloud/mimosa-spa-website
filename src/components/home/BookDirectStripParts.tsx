@@ -14,8 +14,11 @@ import { cn } from '@/lib/utils'
 export const rowClass =
   'flex items-center gap-3 py-3 md:rounded-xl md:border md:border-beige-200 md:bg-white md:p-3 md:shadow-card'
 export const focusRing = 'focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-gold-600'
+// Chips and their placeholder share one width (labels measure 125-132 px), so a row doesn't jump when times arrive.
+const CHIP_WIDTH = 'min-w-[8.5rem]'
 const chipClass = cn(
-  'inline-flex min-h-9 flex-none items-center whitespace-nowrap rounded-full text-xs font-semibold text-dark transition-colors',
+  'inline-flex min-h-9 flex-none items-center justify-center whitespace-nowrap rounded-full text-xs font-semibold text-dark transition-colors',
+  CHIP_WIDTH,
   focusRing,
 )
 
@@ -62,7 +65,7 @@ export function LinkRow({ href, onClick, children }: { href: string; onClick: ()
 
 /** While the spa's times load: the chip's room, kept so the rows don't jump. */
 export function ChipPlaceholder() {
-  return <span aria-hidden className="h-9 w-24 flex-none rounded-full bg-beige motion-safe:animate-pulse" />
+  return <span aria-hidden className={cn('h-9 flex-none rounded-full bg-beige motion-safe:animate-pulse', CHIP_WIDTH)} />
 }
 
 /** No time in the next days: "Ver horarios". */

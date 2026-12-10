@@ -7,11 +7,12 @@ import { ChevronRight, Loader2 } from 'lucide-react'
 import { loadPromotionForPanel, type PanelPromotion } from '@/lib/bookingPanel/entryOptions'
 import { useBookingPanel, type OpenOptions } from '@/lib/bookingPanel/store'
 import { DEFAULT_SPA_ID, KNOWN_SPAS, readRememberedSpa, rememberSpa } from '@/lib/bookingPanel/spas'
-import type { NextTime, NextTimesAnswer } from '@/lib/home/nextTimes'
+import { timePassed, type NextTime, type NextTimesAnswer } from '@/lib/home/nextTimes'
 import type { StripPromotion, StripTreatment } from '@/lib/home/strip'
 import {
   openForAgain,
   openForCard,
+  openForPromotionSeeTimes,
   openForPromotionTime,
   openForSeeTimes,
   openForTime,
@@ -88,15 +89,18 @@ export function BookDirectStrip({ locale, treatments, promotions, panelOn }: Boo
   const known = KNOWN_SPAS.find((s) => s.id === spaId)
   const spa = known ? { id: known.id, name: known.name } : null
 
-  const [tab, setTab] = useState<Tab>(treatments.length === 0 && promotions.length > 0 ? 'promotions' : 'treatments')
+  // The tab tapped; the one shown is that one while it has cards (see `tabs` below).
+  const [chosenTab, setTab] = useState<Tab>('treatments')
   const tabRefs = useRef<Record<Tab, HTMLButtonElement | null>>({ treatments: null, promotions: null })
+  // No cards, no strip: nothing is asked.
+  const hasCards = treatments.length + promotions.length > 0
 
   // Next free times, one answer per spa: a late answer for another spa is kept
   // under that spa and never shows on this one.
   const [timesBySpa, setTimesBySpa] = useState<Record<number, Times>>({})
   const askedTimes = useRef(new Set<number>())
   useEffect(() => {
-    if (!panelOn || spaId === null || askedTimes.current.has(spaId)) return
+    if (!panelOn || !hasCards || spaId === null || askedTimes.current.has(spaId)) return
     askedTimes.current.add(spaId)
     const id = spaId
     fetch(`/api/home/next-times?locationId=${id}`)
@@ -106,12 +110,14 @@ export function BookDirectStrip({ locale, treatments, promotions, panelOn }: Boo
         setTimesBySpa((s) => ({ ...s, [id]: body }))
       })
       .catch(() => setTimesBySpa((s) => ({ ...s, [id]: 'failed' })))
-  }, [panelOn, spaId])
+  }, [panelOn, hasCards, spaId])
 
   // "Reservar de nuevo": per signed-in client and spa, so a different sign-in never sees another's.
+  // It shows on the Tratamientos tab, which exists only with treatment cards.
   const signedIn = usePortalStore(selectIsAuthenticated)
   const userId = usePortalStore((s) => s.user?.id ?? null)
-  const againKey = panelOn && signedIn && userId && spaId !== null ? `${userId}:${spaId}` : null
+  const againKey =
+    panelOn && treatments.length > 0 && signedIn && userId && spaId !== null ? `${userId}:${spaId}` : null
   const [againBy, setAgainBy] = useState<Record<string, AgainCard | null>>({})
   const askedAgain = useRef(new Set<string>())
   useEffect(() => {
@@ -143,13 +149,17 @@ export function BookDirectStrip({ locale, treatments, promotions, panelOn }: Boo
     [locale, loadingPromo],
   )
 
-  if (treatments.length === 0 && promotions.length === 0) return null
+  if (!hasCards) return null
 
   const times = spaId === null ? undefined : timesBySpa[spaId]
   const answer = times && times !== 'failed' ? times : null
   const shownTreatments = visibleCards(treatments, answer?.offered ?? null)
   const again = againKey ? againBy[againKey] : null
-  const tabs: Tab[] = promotions.length > 0 ? ['treatments', 'promotions'] : ['treatments']
+  // A tab with no cards is not shown; the strip then opens on the other.
+  const tabs = (['treatments', 'promotions'] as const).filter((k) =>
+    k === 'treatments' ? shownTreatments.length > 0 : promotions.length > 0,
+  )
+  const tab = tabs.includes(chosenTab) ? chosenTab : tabs[0]
 
   /** Positions count the cards of the tab from 1; the "Reservar de nuevo" line above them is 0. */
   const report = (kind: Kind, id: number | string, position: number) =>
@@ -182,7 +192,9 @@ export function BookDirectStrip({ locale, treatments, promotions, panelOn }: Boo
     if (times === 'failed') return null
     if (times === undefined) return <ChipPlaceholder />
     if (at === undefined) return null
-    if (at === null) return <SeeTimesChip label={t('seeTimes')} onClick={onSeeTimes} />
+    // Rendered only once the answer arrived (after mount): "now" is the visitor's clock.
+    // A time already begun is never offered as a time, as the panel would not offer it.
+    if (at === null || timePassed(at, new Date())) return <SeeTimesChip label={t('seeTimes')} onClick={onSeeTimes} />
     return <TimeChip at={at} lang={lang} onClick={() => onTime(at)} />
   }
 
@@ -297,8 +309,7 @@ export function BookDirectStrip({ locale, treatments, promotions, panelOn }: Boo
             },
             () => {
               report('see_times', p.id, position)
-              keepShownSpa()
-              void openPromotion(p.id, promotionEntry)
+              if (spa) void openPromotion(p.id, (loaded) => openForPromotionSeeTimes(loaded, spa))
             },
           )
         )}

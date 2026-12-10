@@ -1,34 +1,40 @@
 import { NextResponse } from 'next/server'
 import { unstable_cache } from 'next/cache'
-import { getScheduleItems, getServices, getStaff } from '@/lib/booking/mindbody'
+import { getOnlineBookableServicesForPromotions, getScheduleItems, getStaff } from '@/lib/booking/mindbody'
 import { BOOKABLE_LOCATION_IDS, getQualifiedStaff } from '@/lib/booking/qualifiedStaff'
 import { PROGRAM_IDS } from '@/lib/booking/constants'
 import { checkRateLimit, getClientIdentifier, RATE_LIMIT_STANDARD } from '@/lib/booking/rate-limit'
 import { computeNextTimes, HOME_TIMES_TAG, type NextTimesDeps } from '@/lib/home/nextTimes'
-import { getStripPromotions, getStripTreatments, HOME_STRIP_TAG } from '@/lib/home/strip'
+import { HOME_STRIP_TAG, stripPromotionsOrThrow, stripTreatmentsOrThrow } from '@/lib/home/strip'
+import { TREATMENTS_TAG } from '@/lib/treatments'
 import { FEATURES } from '@/lib/nav'
 
-// The panel's therapist route refuses more than this many treatments (all staff then).
-const MAX_QUALIFIED_IDS = 8
+const BUCKET_MS = 5 * 60 * 1000
 
 const deps: NextTimesDeps = {
   getStaff: (locationId) => getStaff(locationId),
   getScheduleItems: (p) => getScheduleItems(p),
-  getOffered: async (locationId) =>
-    (await getServices(locationId))
-      .filter((s) => s.ProgramId !== PROGRAM_IDS.ADICIONALES)
-      .map((s) => ({ id: s.Id, minutes: s.Duration })),
-  getQualifiedIds: async (locationId, ids) => {
-    if (new Set(ids).size > MAX_QUALIFIED_IDS) throw new Error('too many treatments')
-    return (await getQualifiedStaff(locationId, ids)).map((p) => p.id)
-  },
+  // One read serves both: every online service, add-ons kept, as the panel's
+  // promotion reads them (/api/promotions/[id]/with-services), and the spa's
+  // treatment list exactly as getServices filters it (no add-ons, a session type).
+  getServices: async (locationId) =>
+    (await getOnlineBookableServicesForPromotions(locationId)).map((s) => ({
+      id: s.Id,
+      productId: s.ProductId ?? null,
+      minutes: s.Duration,
+      offered: s.ProgramId !== PROGRAM_IDS.ADICIONALES && s.HasSessionTypeMatch,
+    })),
+  getQualifiedIds: async (locationId, ids) => (await getQualifiedStaff(locationId, ids)).map((p) => p.id),
   now: () => new Date(),
 }
 
-// One lookup per spa, shared by every visitor for 5 minutes. A throw is never kept.
+// One lookup per spa and 5-minute bucket, shared by every visitor. The bucket is
+// part of the key, so an answer older than its bucket is never served (Next
+// would hand out an expired entry while refreshing it), and a failure in a new
+// bucket is a 503. A throw is never kept: the strip lists throw on a read error.
 const readNextTimes = unstable_cache(
-  async (locationId: number) => {
-    const [treatments, promotions] = await Promise.all([getStripTreatments(), getStripPromotions()])
+  async (locationId: number, _bucket: number) => {
+    const [treatments, promotions] = await Promise.all([stripTreatmentsOrThrow(), stripPromotionsOrThrow()])
     return computeNextTimes(deps, {
       locationId,
       treatments: treatments.map((t) => ({ id: t.id, minutes: t.durationMinutes })),
@@ -43,7 +49,7 @@ const readNextTimes = unstable_cache(
     })
   },
   ['home-next-times'],
-  { revalidate: 300, tags: [HOME_TIMES_TAG, HOME_STRIP_TAG] }
+  { revalidate: 300, tags: [HOME_TIMES_TAG, HOME_STRIP_TAG, TREATMENTS_TAG] }
 )
 
 export async function GET(request: Request) {
@@ -63,7 +69,7 @@ export async function GET(request: Request) {
   }
 
   try {
-    return NextResponse.json(await readNextTimes(locationId))
+    return NextResponse.json(await readNextTimes(locationId, Math.floor(Date.now() / BUCKET_MS)))
   } catch (error) {
     console.error('home next-times failed:', locationId, error instanceof Error ? error.message : 'unknown')
     return NextResponse.json({ error: 'No disponible' }, { status: 503 })

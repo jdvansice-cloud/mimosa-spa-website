@@ -126,21 +126,31 @@ const readStripTreatments = unstable_cache(
 
 let loggedMissingColumns = false
 
-/** The strip's treatments; none, for this call only, when they could not be read. */
-export async function getStripTreatments(): Promise<StripTreatment[]> {
+/**
+ * The strip's treatments for a cache that must not keep a failure: throws on a
+ * read error. Before 20261209_home_strip.sql runs, the new columns / function
+ * do not exist: none (said once in the log), which may be kept.
+ */
+export async function stripTreatmentsOrThrow(): Promise<StripTreatment[]> {
   try {
     return await readStripTreatments()
   } catch (e) {
     const message = e instanceof Error ? e.message : String(e)
-    // Before 20261209_home_strip.sql runs the new columns / function do not exist: say so once.
-    if (/home_rank|home_image_url|home_most_booked/.test(message)) {
-      if (!loggedMissingColumns) {
-        loggedMissingColumns = true
-        console.error('home strip: migration 20261209_home_strip.sql not run yet, no treatments shown:', message)
-      }
-    } else {
-      console.error('home strip treatments not read, none shown for this call:', message)
+    if (!/home_rank|home_image_url|home_most_booked/.test(message)) throw e
+    if (!loggedMissingColumns) {
+      loggedMissingColumns = true
+      console.error('home strip: migration 20261209_home_strip.sql not run yet, no treatments shown:', message)
     }
+    return []
+  }
+}
+
+/** The strip's treatments; none, for this call only, when they could not be read. */
+export async function getStripTreatments(): Promise<StripTreatment[]> {
+  try {
+    return await stripTreatmentsOrThrow()
+  } catch (e) {
+    console.error('home strip treatments not read, none shown for this call:', e instanceof Error ? e.message : String(e))
     return []
   }
 }
@@ -188,6 +198,11 @@ const readStripPromotions = unstable_cache(
   ['home-strip-promotions'],
   { tags: [HOME_STRIP_TAG], revalidate: 300 }
 )
+
+/** Active promotions for a cache that must not keep a failure: throws on a read error. */
+export function stripPromotionsOrThrow(): Promise<StripPromotion[]> {
+  return readStripPromotions()
+}
 
 /** Active promotions for the strip; none, for this call only, when they could not be read. */
 export async function getStripPromotions(): Promise<StripPromotion[]> {

@@ -1,6 +1,79 @@
-import { describe, it, expect } from 'vitest'
-import { categoryPhotoKey, pickStripTreatments } from './strip'
+import { beforeEach, describe, it, expect, vi } from 'vitest'
+
+// What the database answers: a Supabase query is awaited for { data, error }.
+const db = vi.hoisted(() => ({
+  treatments: { data: [] as unknown, error: null as { message: string } | null },
+  promotions: { data: [] as unknown, error: null as { message: string } | null },
+}))
+vi.mock('@supabase/supabase-js', () => ({
+  createClient: () => {
+    const query = (result: unknown) => {
+      const q: Record<string, unknown> = {
+        then: (ok: (v: unknown) => unknown, ko: (e: unknown) => unknown) => Promise.resolve(result).then(ok, ko),
+      }
+      for (const m of ['select', 'eq', 'gte', 'order']) q[m] = () => q
+      return q
+    }
+    return {
+      from: (table: string) => query(table === 'promotions' ? db.promotions : db.treatments),
+      rpc: async () => ({ data: [], error: null }),
+    }
+  },
+}))
+// Calls through every time, like a cold cache.
+vi.mock('next/cache', () => ({ unstable_cache: (fn: (...a: unknown[]) => unknown) => fn }))
+vi.mock('@/lib/site-images', () => ({ getSiteImages: async () => ({}) }))
+
+import {
+  categoryPhotoKey,
+  getStripPromotions,
+  getStripTreatments,
+  pickStripTreatments,
+  stripPromotionsOrThrow,
+  stripTreatmentsOrThrow,
+} from './strip'
 import type { TreatmentRow } from '@/lib/treatments'
+
+beforeEach(() => {
+  db.treatments = { data: [], error: null }
+  db.promotions = { data: [], error: null }
+  vi.spyOn(console, 'error').mockImplementation(() => {})
+})
+
+describe('the strip readers for a cache that must not keep a failure', () => {
+  it('treatments: before the migration (missing columns) give none, not a throw', async () => {
+    db.treatments = { data: null, error: { message: 'column treatment_settings.home_rank does not exist' } }
+    await expect(stripTreatmentsOrThrow()).resolves.toEqual([])
+  })
+
+  it('treatments: throw on any other read error', async () => {
+    db.treatments = { data: null, error: { message: 'connection reset' } }
+    await expect(stripTreatmentsOrThrow()).rejects.toThrow('connection reset')
+  })
+
+  it('promotions: throw on a read error', async () => {
+    db.promotions = { data: null, error: { message: 'connection reset' } }
+    await expect(stripPromotionsOrThrow()).rejects.toThrow('connection reset')
+  })
+
+  it('the page’s readers still answer none for that call', async () => {
+    db.treatments = { data: null, error: { message: 'connection reset' } }
+    db.promotions = { data: null, error: { message: 'connection reset' } }
+    await expect(getStripTreatments()).resolves.toEqual([])
+    await expect(getStripPromotions()).resolves.toEqual([])
+  })
+
+  it('read lists come through', async () => {
+    db.promotions = {
+      data: [
+        { id: 'p1', title_es: 'Promo', title_en: null, price: '99', duration_minutes: 90, image_url: null, mindbody_service_ids: [5, 6], valid_until: '2026-12-31' },
+      ],
+      error: null,
+    }
+    const [p] = await stripPromotionsOrThrow()
+    expect(p).toMatchObject({ id: 'p1', priceCents: 9900, serviceIds: [5, 6], bookableOnline: true })
+  })
+})
 
 type Row = TreatmentRow & { is_visible?: boolean; home_rank: number | null; home_image_url: string | null }
 

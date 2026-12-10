@@ -47,6 +47,12 @@ export function openForPromotionTime(p: PanelPromotion, spa: Spa, at: NextTime):
   return resumeAt({ location: spa, treatments, addons: [], staff: null, promotion }, at)
 }
 
+/** A promotion's "Ver horarios": step 4 in promotion mode with all its treatments and that spa, no day chosen. */
+export function openForPromotionSeeTimes(p: PanelPromotion, spa: Spa): OpenOptions {
+  const { treatments, ...promotion } = p
+  return resumeAt({ location: spa, treatments, addons: [], staff: null, promotion })
+}
+
 /** "Reservar de nuevo": step 4 on last visit's treatment and therapist at that spa, no day chosen. */
 export function openForAgain(a: AgainCard, spa: Spa): OpenOptions {
   return resumeAt({
@@ -67,12 +73,19 @@ export function reservarHref(
     : `/${locale}/reservar?promotionId=${encodeURIComponent(card.id)}`
 }
 
-/** The cards the spa offers, in their order; all of them while its list is not known (`null`). */
+/**
+ * The cards the spa offers, in their order; all of them while its list is not
+ * known (`null`). A list that offers none of them is a bad answer, not a real
+ * gap (both spas serve the same treatments): all stay, as the panel's
+ * `spasOffering` keeps every spa.
+ */
 export function visibleCards<T extends { id: number }>(cards: T[], offered: number[] | null): T[] {
-  return offered === null ? cards : cards.filter((c) => offered.includes(c.id))
+  if (offered === null) return cards
+  const kept = cards.filter((c) => offered.includes(c.id))
+  return kept.length > 0 ? kept : cards
 }
 
-/** A card's price, tax-exclusive like the menu: "$109", "$84.53". */
+/** A card's price, tax-exclusive and in whole dollars exactly as the menu writes it: "$109", "$85". */
 export function stripPrice(cents: number): string {
-  return `$${cents % 100 === 0 ? String(cents / 100) : (cents / 100).toFixed(2)}`
+  return `$${(cents / 100).toFixed(0)}`
 }
