@@ -11,9 +11,9 @@ export const FEATURES = {
   // Admin consoles that only matter once prepaid services are sold (facturas, impresión).
   prepay: false,
   // Booking panel over the page + pay online or at the spa (spec 2026-12-09).
-  bookingPanel: false,
+  bookingPanel: true,
   // Homepage redesign (docs/superpowers/specs/2026-12-09-homepage-redesign-design.md)
-  homeRedesign: false,
+  homeRedesign: true,
 } as const
 
 // Where the "Gift Cards" nav entries point. Flip to '/giftcards' when the
