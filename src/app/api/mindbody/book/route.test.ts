@@ -1158,22 +1158,27 @@ describe('POST /api/mindbody/book, a booking for two', () => {
       expect(new URL(asked[0]).searchParams.get('duration')).toBe('75')
       expect(qualifiedStaff.getQualifiedStaff).toHaveBeenCalledWith(1, [11, 31])
       expect(qualifiedStaff.getQualifiedStaff).toHaveBeenCalledWith(1, [22, 32])
-      expect(adds().map((a) => a.SessionTypeId).sort()).toEqual([11, 22, 31, 32])
+      const AFTER_TREATMENT = new Date(`${START}Z`)
+      AFTER_TREATMENT.setUTCMinutes(AFTER_TREATMENT.getUTCMinutes() + 60)
+      const LATER = AFTER_TREATMENT.toISOString().slice(0, 19)
+      expect(adds().map((a) => [a.SessionTypeId, a.StaffId, a.StartDateTime])).toEqual([
+        [11, 55, START], [31, 55, LATER], [22, 66, START], [32, 66, LATER],
+      ])
       const row = rows()[0]
       expect(row).toMatchObject({
         status: 'confirmed',
         mindbody_appointment_ids: [7001, 7002, 7003, 7004],
-        services: [
-          { sessionTypeId: 11, name: 'Mimosa Relax - 60 min', duration: 60, seat: 'booker', therapistName: 'Laura Gómez' },
-          { sessionTypeId: 31, name: 'Exfoliación de pies', duration: 15, seat: 'booker', isAddon: true, therapistName: 'Laura Gómez' },
-          { sessionTypeId: 22, name: 'Piedras Calientes - 60 min', duration: 60, seat: 'companion', therapistName: 'Ana Ríos' },
-          { sessionTypeId: 32, name: 'Exfoliación de manos', duration: 15, seat: 'companion', isAddon: true, therapistName: 'Ana Ríos' },
-        ],
         total_duration: 75,
         total_requested: 4,
         total_booked: 4,
         therapist_name: 'Laura Gómez',
       })
+      expect(row.services).toEqual([
+          { sessionTypeId: 11, name: 'Mimosa Relax - 60 min', duration: 60, seat: 'booker', therapistName: 'Laura Gómez' },
+          { sessionTypeId: 31, name: 'Exfoliación de pies', duration: 15, seat: 'booker', isAddon: true, therapistName: 'Laura Gómez' },
+          { sessionTypeId: 22, name: 'Piedras Calientes - 60 min', duration: 60, seat: 'companion', therapistName: 'Ana Ríos' },
+          { sessionTypeId: 32, name: 'Exfoliación de manos', duration: 15, seat: 'companion', isAddon: true, therapistName: 'Ana Ríos' },
+        ])
       expect(JSON.stringify(row)).not.toContain('María')
       expect(wati.sendBookingConfirmation.mock.calls[0][0]).toMatchObject({
         services: ['💑 Cita en pareja con María: Mimosa Relax - 60 min + Exfoliación de pies / Piedras Calientes - 60 min + Exfoliación de manos'],
