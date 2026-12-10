@@ -23,6 +23,7 @@ import { rescheduleTarget, type RescheduleTarget } from '@/lib/booking/reschedul
 import { sessionClientId } from '@/lib/portal/ownClient'
 import { getQualifiedStaff } from '@/lib/booking/qualifiedStaff'
 import { bookCouple, type CoupleBookingResult } from '@/lib/booking/bookCouple'
+import { couplesServicesText, couplesPersonLines } from '@/lib/booking/couplesText'
 import { companionNameOk, isCouplesLength, type Seat } from '@/lib/booking/couples'
 
 // Made when used, never at build time; one per use, as ordersAdminClient()
@@ -69,21 +70,39 @@ const isRetryableStaffError = (msg: string | undefined) => {
   )
 }
 
-/** A booking for two as the reserve route sends it (couples spec 2026-12-09 §8.3–8.4). */
+/** One service of a booking for two: a treatment or an add-on. */
+interface CouplesService { sessionTypeId: number; name: string; duration: number }
+
+/** A booking for two as the reserve route sends it (couples spec 2026-12-09 §8.3–8.4; add-ons spec 2026-12-10 §8.3). */
 interface CouplesRequest {
-  /** The booker's treatment: the request's one service. */
-  mine: { sessionTypeId: number; name: string; duration: number }
+  /** The booker's treatment: the request's first service. */
+  mine: CouplesService
+  /** The booker's add-on: the request's second service, when there is one. */
+  mineAddon?: CouplesService
   companionName: string
-  companionService: { sessionTypeId: number; name: string; duration: number }
+  companionService: CouplesService
+  /** Present exactly when `mineAddon` is. */
+  companionAddon?: CouplesService
+}
+
+function readService(raw: unknown): CouplesService | null {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null
+  const { sessionTypeId, name, duration } = raw as Record<string, unknown>
+  if (typeof sessionTypeId !== 'number' || !Number.isSafeInteger(sessionTypeId) || sessionTypeId <= 0) return null
+  if (typeof name !== 'string' || !name.trim()) return null
+  if (typeof duration !== 'number' || !Number.isFinite(duration) || duration <= 0) return null
+  return { sessionTypeId, name, duration }
 }
 
 /**
- * The body's `couples` and its one service (the booker's), checked again
- * here though the reserve route checked both against the catalogue: exactly
- * one service with an id and a name, the companion's name (cleaned as the
- * reserve route cleans it), the companion's treatment with an id and a name,
- * both the same 60 or 90 minutes, and a total length, when sent, of that
- * length once (the free-therapist lookup is asked with it, never the sum).
+ * The body's `couples` and its one or two services (the booker's treatment,
+ * then the booker's add-on), checked again here though the reserve route
+ * checked both against the catalogue: the companion's name (cleaned as the
+ * reserve route cleans it), the companion's treatment, both treatments the
+ * same 60 or 90 minutes (the guard is on the treatment, never on the total),
+ * the add-ons present for both or neither, of one positive length and never a
+ * treatment's id, and a total length, when sent, of treatment plus add-on
+ * (the free-therapist lookup is asked with it, never the sum of both people).
  * null when any of it is not so.
  */
 function readCouples(raw: unknown, services: unknown, totalDuration: unknown): CouplesRequest | null {
@@ -91,25 +110,27 @@ function readCouples(raw: unknown, services: unknown, totalDuration: unknown): C
   const c = raw as Record<string, unknown>
   const companionName = companionNameOk(c.companionName)
   if (!companionName) return null
-  const theirs = c.companionService
-  if (!theirs || typeof theirs !== 'object' || Array.isArray(theirs)) return null
-  const { sessionTypeId, name, duration } = theirs as Record<string, unknown>
-  if (typeof sessionTypeId !== 'number' || !Number.isSafeInteger(sessionTypeId) || sessionTypeId <= 0) return null
-  if (typeof name !== 'string' || !name.trim()) return null
-  if (!isCouplesLength(duration)) return null
-  if (!Array.isArray(services) || services.length !== 1) return null
-  const mine = services[0] as Record<string, unknown> | null
-  if (!mine || typeof mine !== 'object') return null
-  const mineId = mine.sessionTypeId
-  if (typeof mineId !== 'number' || !Number.isSafeInteger(mineId) || mineId <= 0) return null
-  if (typeof mine.name !== 'string' || !mine.name.trim()) return null
-  if (mine.duration !== duration) return null
-  if (totalDuration && Number(totalDuration) !== duration) return null
-  return {
-    mine: { sessionTypeId: mineId, name: mine.name, duration },
-    companionName,
-    companionService: { sessionTypeId, name, duration },
+  const theirs = readService(c.companionService)
+  if (!theirs || !isCouplesLength(theirs.duration)) return null
+  if (!Array.isArray(services) || services.length < 1 || services.length > 2) return null
+  const mine = readService(services[0])
+  if (!mine || mine.duration !== theirs.duration) return null
+  const withAddons = services.length === 2
+  if (withAddons !== (c.companionAddon !== undefined && c.companionAddon !== null)) return null
+  let mineAddon: CouplesService | undefined
+  let companionAddon: CouplesService | undefined
+  if (withAddons) {
+    const m = readService(services[1])
+    const t = readService(c.companionAddon)
+    if (!m || !t || m.duration !== t.duration) return null
+    const treatmentIds = [mine.sessionTypeId, theirs.sessionTypeId]
+    if (treatmentIds.includes(m.sessionTypeId) || treatmentIds.includes(t.sessionTypeId)) return null
+    mineAddon = m
+    companionAddon = t
   }
+  const expected = mine.duration + (mineAddon?.duration ?? 0)
+  if (totalDuration && Number(totalDuration) !== expected) return null
+  return { mine, mineAddon, companionName, companionService: theirs, companionAddon }
 }
 
 /** The start as the bookings table keeps it (Panama's offset added when missing) and as the messages say it. */
@@ -150,8 +171,10 @@ interface ForTwo {
  */
 async function bookForTwo(t: ForTwo): Promise<NextResponse> {
   const { couples, clientId, mindbodyClient } = t
-  const { mine, companionService: theirs } = couples
-  const length = theirs.duration
+  const { mine, mineAddon, companionService: theirs, companionAddon } = couples
+  /** Treatment plus add-on: what the row keeps as its length. */
+  const length = theirs.duration + (mineAddon?.duration ?? 0)
+  const appointmentsAsked = mineAddon ? 4 : 2
   const bookerFirstName = mindbodyClient.FirstName ?? ''
   const noteFor = (seat: Seat) =>
     buildAppointmentNotes({
@@ -168,13 +191,13 @@ async function bookForTwo(t: ForTwo): Promise<NextResponse> {
         locationId: t.locationId,
         // The start a single booking hands Mindbody for the same request.
         startDateTime: new Date(t.startDateTime).toISOString().replace(/\.\d{3}Z$/, ''),
-        mine: { sessionTypeId: mine.sessionTypeId },
-        companion: { sessionTypeId: theirs.sessionTypeId },
+        mine: { sessionTypeId: mine.sessionTypeId, duration: mine.duration, ...(mineAddon ? { addon: { sessionTypeId: mineAddon.sessionTypeId } } : {}) },
+        companion: { sessionTypeId: theirs.sessionTypeId, duration: theirs.duration, ...(companionAddon ? { addon: { sessionTypeId: companionAddon.sessionTypeId } } : {}) },
         notes: { booker: noteFor('booker'), companion: noteFor('companion') },
       },
       {
         freeStaff: t.freeStaff,
-        qualified: async (id) => (await getQualifiedStaff(t.locationId, [id])).map((s) => s.id),
+        qualified: async (ids) => (await getQualifiedStaff(t.locationId, ids)).map((s) => ({ id: s.id, name: s.name })),
         add: async (a) => {
           const r = await addMultipleAppointments([a])
           return r.success ? { success: true, appointment: r.appointments[0] } : { success: false, error: r.error }
@@ -190,13 +213,20 @@ async function bookForTwo(t: ForTwo): Promise<NextResponse> {
   }
 
   const when = panamaStart(t.startDateTime)
-  /** Both treatments, each with its seat (the pair marker) and, once booked, its therapist's name. */
-  const rowServices = (therapists?: { booker: string | null; companion: string | null }) => [
-    { sessionTypeId: mine.sessionTypeId, name: mine.name, duration: mine.duration, seat: 'booker' as Seat,
-      ...(therapists ? { therapistName: therapists.booker } : {}) },
-    { sessionTypeId: theirs.sessionTypeId, name: theirs.name, duration: theirs.duration, seat: 'companion' as Seat,
-      ...(therapists ? { therapistName: therapists.companion } : {}) },
-  ]
+  /** Each person's treatment then add-on, each with its seat (the pair marker) and, once booked, its therapist's name. */
+  const rowServices = (therapists?: { booker: string | null; companion: string | null }) => {
+    const entry = (service: CouplesService, seat: Seat, isAddon: boolean) => ({
+      sessionTypeId: service.sessionTypeId, name: service.name, duration: service.duration, seat,
+      ...(isAddon ? { isAddon: true as const } : {}),
+      ...(therapists ? { therapistName: therapists[seat] } : {}),
+    })
+    return [
+      entry(mine, 'booker', false),
+      ...(mineAddon ? [entry(mineAddon, 'booker', true)] : []),
+      entry(theirs, 'companion', false),
+      ...(companionAddon ? [entry(companionAddon, 'companion', true)] : []),
+    ]
+  }
   const pricing = {
     subtotal_before_tax: t.pricing.subtotalBeforeTax || null,
     tax_amount: t.pricing.taxAmount || null,
@@ -211,10 +241,10 @@ async function bookForTwo(t: ForTwo): Promise<NextResponse> {
         { status: 409 }
       )
     }
-    const leftover = outcome.leftoverAppointmentId
-    if (leftover !== undefined) {
-      // Never silent: the appointment stays in Mindbody until the desk removes it.
-      console.error('Couples booking: an appointment could not be removed', { appointmentId: leftover, clientId })
+    const leftover = outcome.leftoverAppointmentIds ?? []
+    // Never silent: each stays in Mindbody until the desk removes it.
+    for (const appointmentId of leftover) {
+      console.error('Couples booking: an appointment could not be removed', { appointmentId, clientId })
     }
     console.error('Couples booking failed:', outcome.error)
     // The failed-attempt row, as for a single booking, with the appointment left over if any.
@@ -234,10 +264,10 @@ async function bookForTwo(t: ForTwo): Promise<NextResponse> {
         appointment_start: when.stored,
         services: rowServices(),
         total_duration: length,
-        mindbody_appointment_ids: leftover !== undefined ? [leftover] : [],
+        mindbody_appointment_ids: leftover,
         promotion_name: null,
-        total_requested: 2,
-        total_booked: leftover !== undefined ? 1 : 0,
+        total_requested: appointmentsAsked,
+        total_booked: leftover.length,
         ...pricing,
         whatsapp_sent: false,
         failure_reason: outcome.error ?? null,
@@ -259,6 +289,9 @@ async function bookForTwo(t: ForTwo): Promise<NextResponse> {
   }
 
   const { booker, companion } = outcome
+  const mineNames = [mine.name, ...(mineAddon ? [mineAddon.name] : [])]
+  const theirNames = [theirs.name, ...(companionAddon ? [companionAddon.name] : [])]
+  const appointmentIds = [...booker.appointmentIds, ...companion.appointmentIds]
   const confirmationNumber = `MIM-${Date.now().toString(36).toUpperCase()}`
 
   // One confirmation, to the booker. The therapists were assigned, not chosen.
@@ -271,7 +304,7 @@ async function bookForTwo(t: ForTwo): Promise<NextResponse> {
         locationName: t.locationName || 'Mimosa Spa Retreat',
         date: when.date,
         time: when.time,
-        services: [`\ud83d\udc91 Cita en pareja con ${couples.companionName}: ${mine.name} + ${theirs.name}`],
+        services: [couplesServicesText(couples.companionName, mineNames, theirNames)],
         totalDuration: length,
         therapistName: 'Por asignar',
       }, { secret: true, mask: [couples.companionName] }) // WATI's error text may repeat the name: kept out of the log
@@ -290,7 +323,7 @@ async function bookForTwo(t: ForTwo): Promise<NextResponse> {
         locationName: t.locationName || 'Mimosa Spa Retreat',
         date: when.date,
         time: when.time,
-        services: [mine.name, theirs.name],
+        services: couplesPersonLines(mineNames, theirNames),
         isCouples: true,
       })
       const emailResult = await sendEmail({ to: mindbodyClient.Email, ...mail, kind: 'booking' })
@@ -317,10 +350,10 @@ async function bookForTwo(t: ForTwo): Promise<NextResponse> {
       appointment_start: when.stored,
       services: rowServices({ booker: booker.staffName, companion: companion.staffName }),
       total_duration: length,
-      mindbody_appointment_ids: [booker.appointmentId, companion.appointmentId],
+      mindbody_appointment_ids: appointmentIds,
       promotion_name: null,
-      total_requested: 2,
-      total_booked: 2,
+      total_requested: appointmentsAsked,
+      total_booked: appointmentIds.length,
       ...pricing,
       whatsapp_sent: whatsappSent,
       is_couples: true,
@@ -329,7 +362,7 @@ async function bookForTwo(t: ForTwo): Promise<NextResponse> {
       console.error('Failed to save couples booking to Supabase:', {
         code: insertError.code,
         message: insertError.message,
-        appointmentIds: [booker.appointmentId, companion.appointmentId],
+        appointmentIds,
       })
     }
   } catch (supabaseError) {
@@ -340,11 +373,11 @@ async function bookForTwo(t: ForTwo): Promise<NextResponse> {
     success: true,
     confirmationNumber,
     appointments: [
-      { Id: booker.appointmentId, StaffId: booker.staffId },
-      { Id: companion.appointmentId, StaffId: companion.staffId },
+      ...booker.appointmentIds.map((Id) => ({ Id, StaffId: booker.staffId })),
+      ...companion.appointmentIds.map((Id) => ({ Id, StaffId: companion.staffId })),
     ],
-    totalBooked: 2,
-    totalRequested: 2,
+    totalBooked: appointmentIds.length,
+    totalRequested: appointmentsAsked,
     whatsappSent,
     replaced: false,
     message: 'Todos los servicios reservados exitosamente',

@@ -1132,6 +1132,138 @@ describe('POST /api/mindbody/book, a booking for two', () => {
     expectNoNames()
   })
 
+  describe('with add-ons', () => {
+    const withAddons = (over: Record<string, unknown> = {}) => ({
+      services: [
+        { sessionTypeId: 11, name: 'Mimosa Relax - 60 min', duration: 60 },
+        { sessionTypeId: 31, name: 'Exfoliación de pies', duration: 15 },
+      ],
+      totalDuration: 75,
+      couples: {
+        companionName: 'María',
+        companionService: { sessionTypeId: 22, name: 'Piedras Calientes - 60 min', duration: 60 },
+        companionAddon: { sessionTypeId: 32, name: 'Exfoliación de manos', duration: 15 },
+      },
+      ...over,
+    })
+
+    it('books each chain with the treatment length and the add-on id; the row keeps four ids, four services, the total', async () => {
+      mindbody.addMultipleAppointments
+        .mockResolvedValueOnce(booked(7001, LAURA)).mockResolvedValueOnce(booked(7002, LAURA))
+        .mockResolvedValueOnce(booked(7003, ANA)).mockResolvedValueOnce(booked(7004, ANA))
+
+      const res = await bookForTwo(withAddons())
+
+      expect(res.status).toBe(200)
+      expect(new URL(asked[0]).searchParams.get('duration')).toBe('75')
+      expect(qualifiedStaff.getQualifiedStaff).toHaveBeenCalledWith(1, [11, 31])
+      expect(qualifiedStaff.getQualifiedStaff).toHaveBeenCalledWith(1, [22, 32])
+      expect(adds().map((a) => a.SessionTypeId).sort()).toEqual([11, 22, 31, 32])
+      const row = rows()[0]
+      expect(row).toMatchObject({
+        status: 'confirmed',
+        mindbody_appointment_ids: [7001, 7002, 7003, 7004],
+        services: [
+          { sessionTypeId: 11, name: 'Mimosa Relax - 60 min', duration: 60, seat: 'booker', therapistName: 'Laura Gómez' },
+          { sessionTypeId: 31, name: 'Exfoliación de pies', duration: 15, seat: 'booker', isAddon: true, therapistName: 'Laura Gómez' },
+          { sessionTypeId: 22, name: 'Piedras Calientes - 60 min', duration: 60, seat: 'companion', therapistName: 'Ana Ríos' },
+          { sessionTypeId: 32, name: 'Exfoliación de manos', duration: 15, seat: 'companion', isAddon: true, therapistName: 'Ana Ríos' },
+        ],
+        total_duration: 75,
+        total_requested: 4,
+        total_booked: 4,
+        therapist_name: 'Laura Gómez',
+      })
+      expect(JSON.stringify(row)).not.toContain('María')
+      expect(wati.sendBookingConfirmation.mock.calls[0][0]).toMatchObject({
+        services: ['💑 Cita en pareja con María: Mimosa Relax - 60 min + Exfoliación de pies / Piedras Calientes - 60 min + Exfoliación de manos'],
+        totalDuration: 75,
+      })
+      expect(wati.sendBookingConfirmation.mock.calls[0][1]).toEqual({ secret: true, mask: ['María'] })
+      const body = await res.json()
+      expect(body).toMatchObject({ totalBooked: 4, totalRequested: 4 })
+      expectNoNames()
+    })
+
+    it('the email fallback has one line per person', async () => {
+      mindbody.addMultipleAppointments
+        .mockResolvedValueOnce(booked(7001, LAURA)).mockResolvedValueOnce(booked(7002, LAURA))
+        .mockResolvedValueOnce(booked(7003, ANA)).mockResolvedValueOnce(booked(7004, ANA))
+      wati.sendBookingConfirmation.mockResolvedValue({ result: false, error: 'HTTP 500' })
+      email.isEmailConfigured.mockImplementation(() => true)
+      email.sendEmail.mockResolvedValue({ ok: true })
+
+      await bookForTwo(withAddons())
+
+      const mail = email.sendEmail.mock.calls[0][0] as { html: string }
+      expect(mail.html).toContain('Mimosa Relax - 60 min + Exfoliación de pies, Piedras Calientes - 60 min + Exfoliación de manos')
+    })
+
+    it.each([
+      ['a total of 70 with treatments of 60 and add-ons of 15', { totalDuration: 70 }],
+      ['a treatment of 75 with add-ons of 15 and 15', {
+        services: [
+          { sessionTypeId: 11, name: 'X - 75 min', duration: 75 },
+          { sessionTypeId: 31, name: 'Exfoliación de pies', duration: 15 },
+        ],
+        totalDuration: 90,
+        couples: { companionName: 'María', companionService: { sessionTypeId: 22, name: 'Y - 75 min', duration: 75 },
+          companionAddon: { sessionTypeId: 32, name: 'Exfoliación de manos', duration: 15 } },
+      }],
+      ['add-ons of 15 and 10', { couples: { companionName: 'María',
+        companionService: { sessionTypeId: 22, name: 'Piedras Calientes - 60 min', duration: 60 },
+        companionAddon: { sessionTypeId: 32, name: 'Exfoliación de manos', duration: 10 } } }],
+      ['an add-on for one and none for the other', { couples: { companionName: 'María',
+        companionService: { sessionTypeId: 22, name: 'Piedras Calientes - 60 min', duration: 60 } } }],
+      ['an add-on that is a treatment', { couples: { companionName: 'María',
+        companionService: { sessionTypeId: 22, name: 'Piedras Calientes - 60 min', duration: 60 },
+        companionAddon: { sessionTypeId: 11, name: 'Mimosa Relax - 60 min', duration: 15 } } }],
+    ])('refuses %s with 400 and asks Mindbody nothing', async (_what, over) => {
+      const res = await bookForTwo(withAddons(over))
+
+      expect(res.status).toBe(400)
+      expect(mindbody.getClientWithCustomFields).not.toHaveBeenCalled()
+      expect(mindbody.addMultipleAppointments).not.toHaveBeenCalled()
+    })
+
+    it('a failure with two leftovers: the FAIL- row holds both ids, each is logged by id', async () => {
+      mindbody.addMultipleAppointments
+        .mockResolvedValueOnce(booked(7001, LAURA)).mockResolvedValueOnce(booked(7002, LAURA))
+        .mockResolvedValueOnce(TAKEN)
+      mindbody.removeAppointment.mockResolvedValue(false)
+
+      const res = await bookForTwo(withAddons())
+
+      expect(res.status).toBe(409)
+      expect(rows()).toEqual([
+        expect.objectContaining({
+          status: 'failed', is_couples: true, mindbody_appointment_ids: expect.arrayContaining([7001, 7002]), total_booked: 2, total_requested: 4,
+        }),
+      ])
+      expect(console.error).toHaveBeenCalledWith('Couples booking: an appointment could not be removed', { appointmentId: 7001, clientId: 222 })
+      expect(console.error).toHaveBeenCalledWith('Couples booking: an appointment could not be removed', { appointmentId: 7002, clientId: 222 })
+      expectNoNames()
+    })
+  })
+
+  it('without add-ons, a therapist Mindbody does not name is filled from the qualified list', async () => {
+    mindbody.addMultipleAppointments
+      .mockResolvedValueOnce({ success: true, appointments: [{ Id: 7001, StaffId: 55 }] })
+      .mockResolvedValueOnce({ success: true, appointments: [{ Id: 7002, StaffId: 66 }] })
+
+    await bookForTwo()
+
+    expect(rows()[0]).toMatchObject({
+      therapist_name: 'Laura Gómez',
+      total_requested: 2,
+      total_booked: 2,
+      services: [
+        { sessionTypeId: 11, name: 'Mimosa Relax - 60 min', duration: 60, seat: 'booker', therapistName: 'Laura Gómez' },
+        { sessionTypeId: 22, name: 'Piedras Calientes - 60 min', duration: 60, seat: 'companion', therapistName: 'Ana Ríos' },
+      ],
+    })
+  })
+
   it('when the WhatsApp is not delivered, the email goes in its couples form', async () => {
     mindbody.addMultipleAppointments.mockResolvedValueOnce(booked(7001, LAURA)).mockResolvedValueOnce(booked(7002, ANA))
     wati.sendBookingConfirmation.mockResolvedValue({ result: false, error: 'HTTP 500' })
