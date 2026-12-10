@@ -113,7 +113,10 @@ async function sendTemplate(
   // written to no log, neither in the request nor in WATI's answer, which
   // repeats them. `timeoutMs`: the send gives up when WATI has not answered
   // in that time (WATI_NO_ANSWER); without it the send waits, as it always did.
-  options: { secret?: boolean; timeoutMs?: number } = {}
+  // `mask`: with `secret` only, more terms kept out of WATI's error text, in
+  // every form a value is (a name inside a longer value, which WATI may
+  // escape or cut short so the whole value no longer matches).
+  options: { secret?: boolean; timeoutMs?: number; mask?: string[] } = {}
 ): Promise<WatiResponse> {
   if (!WATI_ACCESS_TOKEN) {
     console.warn('WATI_ACCESS_TOKEN not configured')
@@ -162,7 +165,8 @@ async function sendTemplate(
       // \u-escaped in its JSON. Longest first: a short value ("60 min") must
       // not break up a longer one that holds it before that one is masked.
       if (options.secret) {
-        const forms = parameters.flatMap(({ value }) => (value ? echoedForms(value) : []))
+        const terms = [...parameters.map(({ value }) => value), ...(options.mask ?? [])]
+        const forms = terms.flatMap((term) => (term ? echoedForms(term) : []))
         for (const form of forms.sort((a, b) => b.length - a.length)) {
           errorText = errorText.split(form).join('[not logged]')
         }
@@ -264,8 +268,10 @@ function stripMimosaPrefix(locationName: string): string {
 export async function sendBookingConfirmation(
   data: BookingConfirmationData,
   // `secret`: the values are written to no log, nor to the reason handed back
-  // (a couples booking's services name the companion). Left out: as always.
-  options: { secret?: boolean } = {}
+  // (a couples booking's services name the companion); `mask`: with `secret`,
+  // more terms kept out the same way (the companion's name on its own).
+  // Left out: as always.
+  options: { secret?: boolean; mask?: string[] } = {}
 ): Promise<WatiResponse> {
   return sendTemplate(data.clientPhone, 'confirmacion_cita2', [
     { name: '1', value: data.clientName },

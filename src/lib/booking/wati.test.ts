@@ -327,6 +327,37 @@ describe('sendTemplateMessage and what WATI answers', () => {
       }
     })
 
+    // A whole value is missed when WATI escapes more than JSON must (a .NET
+    // encoder writes "+" as \u002B) or repeats only part of it: the name
+    // itself, handed over as an extra term, is masked in every form too.
+    it.each([
+      ['with "+" escaped and the name in upper-case hex', '{"parameters":[{"name":"7","value":' +
+        '"\\uD83D\\uDC91 Cita en pareja con Mar\\u00EDa: Mimosa Relax - 60 min \\u002B Piedras Calientes - 60 min"}]}'],
+      ['cut short, the name as sent', 'Bad request: parameter 7 is too long near "con María:"'],
+      ['cut short, the name in lower-case hex', 'Bad request: parameter 7 is too long near "con Mar\\u00eda:"'],
+    ])('a secret confirmation with the name to mask: a value repeated %s keeps the name out', async (_how, body) => {
+      const sendBookingConfirmation = await loadConfirmation()
+      global.fetch = vi.fn(async () => new Response(body, { status: 400 })) as unknown as typeof fetch
+
+      const answer = await sendBookingConfirmation(confirmation, { secret: true, mask: ['María'] })
+
+      expect(answer.result).toBe(false)
+      expect(answer.error).toContain('HTTP 400')
+      for (const form of NAME_FORMS) {
+        expect(answer.error).not.toContain(form)
+        expect(written()).not.toContain(form)
+      }
+    })
+
+    it('a name to mask changes nothing in an ordinary send', async () => {
+      const sendBookingConfirmation = await loadConfirmation()
+      global.fetch = vi.fn(async () => new Response('Bad request: "María"', { status: 400 })) as unknown as typeof fetch
+
+      const answer = await sendBookingConfirmation(confirmation, { mask: ['María'] })
+
+      expect(answer.error).toBe('HTTP 400: Bad request: "María"')
+    })
+
     it('a booking confirmation sent without options is an ordinary send, as before', async () => {
       const sendBookingConfirmation = await loadConfirmation()
       global.fetch = vi.fn(async () => new Response('Bad request: "María"', { status: 400 })) as unknown as typeof fetch

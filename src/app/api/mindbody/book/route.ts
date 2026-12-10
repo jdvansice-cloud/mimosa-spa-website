@@ -274,7 +274,7 @@ async function bookForTwo(t: ForTwo): Promise<NextResponse> {
         services: [`\ud83d\udc91 Cita en pareja con ${couples.companionName}: ${mine.name} + ${theirs.name}`],
         totalDuration: length,
         therapistName: 'Por asignar',
-      }, { secret: true }) // WATI's error text may repeat the companion's name: kept out of the log
+      }, { secret: true, mask: [couples.companionName] }) // WATI's error text may repeat the name: kept out of the log
       whatsappSent = watiResult.result
       if (!watiResult.result) console.warn('WhatsApp confirmation failed for a couples booking:', { clientId })
     } catch {

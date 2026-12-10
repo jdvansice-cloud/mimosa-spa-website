@@ -937,8 +937,8 @@ describe('POST /api/mindbody/book, a booking for two', () => {
       totalDuration: 60,
       therapistName: 'Por asignar',
     })
-    // Sent as secret: WATI's error text may repeat the companion's name, and is then kept out of the log.
-    expect(wati.sendBookingConfirmation.mock.calls[0][1]).toEqual({ secret: true })
+    // Sent as secret, with the companion's name to mask: WATI's error text may repeat it, in any form.
+    expect(wati.sendBookingConfirmation.mock.calls[0][1]).toEqual({ secret: true, mask: ['María'] })
     expect(wati.sendBookingChange).not.toHaveBeenCalled()
 
     expect(await res.json()).toEqual({
@@ -952,6 +952,20 @@ describe('POST /api/mindbody/book, a booking for two', () => {
       message: 'Todos los servicios reservados exitosamente',
     })
     expectNoNames()
+  })
+
+  it("masks the companion's name as cleaned, the one the message carries", async () => {
+    mindbody.addMultipleAppointments.mockResolvedValueOnce(booked(7001, LAURA)).mockResolvedValueOnce(booked(7002, ANA))
+
+    const res = await bookForTwo({
+      couples: { companionName: '  María   José ', companionService: { sessionTypeId: 22, name: 'Piedras Calientes - 60 min', duration: 60 } },
+    })
+
+    expect(res.status).toBe(200)
+    const [data, options] = wati.sendBookingConfirmation.mock.calls[0]
+    expect(data.services).toEqual(['💑 Cita en pareja con María José: Mimosa Relax - 60 min + Piedras Calientes - 60 min'])
+    expect(options).toEqual({ secret: true, mask: ['María José'] })
+    expect(written()).not.toContain('María')
   })
 
   it("a single booking's confirmation is sent as before, not as secret", async () => {
