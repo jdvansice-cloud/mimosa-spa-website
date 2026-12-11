@@ -15,7 +15,7 @@ export const FEATURES = {
   // Homepage redesign (docs/superpowers/specs/2026-12-09-homepage-redesign-design.md)
   homeRedesign: true,
   addonsStep: false, // Complementos as their own panel step for one person (spec 2026-12-10). Couples always have it.
-  couplesBooking: false, // "Para mí / Para dos" in the booking panel (spec 2026-12-09 couples). /reservar?couples=1 works with it off.
+  couplesBooking: true, // "Para mí / Para dos" in the booking panel (spec 2026-12-09 couples). On for everyone since Dec 11 2026 (owner). Turn a treatment off for two by unticking "En pareja", never by rolling back.
 } as const
 
 // Where the "Gift Cards" nav entries point. Flip to '/giftcards' when the
