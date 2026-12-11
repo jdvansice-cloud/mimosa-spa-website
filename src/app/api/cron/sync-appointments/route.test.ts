@@ -42,10 +42,18 @@ const NO_PHONE_NUMBER = '50760000000' // 6000-0000, what the desks type for a cl
 const COMPLETE = '50766124546'
 const HOUR = 60 * 60 * 1000
 
+/**
+ * "Now" for the whole file, read once. Reading the clock on every call let two
+ * appointments meant for the same time land a second apart when the clock
+ * ticked between them (a pair then looked unmoved, an expected time missed by 1 s).
+ * Every time here is hours or days away, so the sync's own clock reading a few
+ * seconds later changes nothing.
+ */
+const NOW = Date.now()
 /** A moment some hours from now, as the bookings table keeps it. */
-const inHours = (h: number) => new Date(Date.now() + h * HOUR).toISOString()
+const inHours = (h: number) => new Date(NOW + h * HOUR).toISOString()
 /** The same moment as Mindbody writes it: the spa's clock, with no offset. */
-const mindbodyTime = (h: number) => new Date(Date.now() + h * HOUR - 5 * HOUR).toISOString().slice(0, 19)
+const mindbodyTime = (h: number) => new Date(NOW + h * HOUR - 5 * HOUR).toISOString().slice(0, 19)
 
 /** A confirmed booking three days from now, known to the site. */
 const booking = (appointmentId: number, phone: string | null, emailAddress: string | null = 'mariela@example.com') => ({
