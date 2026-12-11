@@ -15,6 +15,11 @@ const buttonBase =
   'inline-flex items-center justify-center font-semibold rounded-lg transition-all duration-200 focus:outline-none focus:ring-2 focus:ring-offset-2 px-8 py-4 text-lg gap-2.5 w-full sm:w-auto'
 const giftButton = `${buttonBase} bg-gold text-dark hover:bg-gold-600 active:bg-gold-700 focus:ring-gold-500 shadow-sm hover:shadow-md`
 const bookButton = `${buttonBase} border-2 border-white text-white hover:bg-white hover:text-dark focus:ring-white shadow-lg`
+// The compact hero's pair: smaller on a phone, where the two share one line.
+const compactBase =
+  'inline-flex items-center justify-center font-semibold rounded-lg transition-all duration-200 focus:outline-none focus:ring-2 focus:ring-offset-2 px-3 py-3 text-base gap-2 whitespace-nowrap sm:px-8 sm:py-4 sm:text-lg sm:gap-2.5'
+const giftButtonCompact = `${compactBase} bg-gold text-dark hover:bg-gold-600 active:bg-gold-700 focus:ring-gold-500 shadow-sm hover:shadow-md`
+const bookButtonCompact = `${compactBase} border-2 border-white text-white hover:bg-white hover:text-dark focus:ring-white shadow-lg`
 
 interface GiftHeroProps {
   season: GiftSeason
@@ -23,7 +28,7 @@ interface GiftHeroProps {
   image?: string
   /** The Google rating line (a server component), shown under the buttons. */
   rating?: ReactNode
-  /** The redesigned homepage: a short photo with one button, the booking strip right below it. */
+  /** The redesigned homepage: a short photo with Regalar and Reservar, the booking strip right below it. */
   compact?: boolean
 }
 
@@ -33,6 +38,8 @@ interface GiftHeroProps {
  */
 export function GiftHero({ season, treatments, image, rating, compact }: GiftHeroProps) {
   const t = useTranslations('home.giftHero')
+  // The compact pair's "Reservar" is the sticky bar's word, so the gift wording stays as approved.
+  const tBar = useTranslations('stickyBar')
   const locale = useLocale()
 
   const seasonLine = { dic8: t('season.dic8'), navidad: t('season.navidad'), feb14: t('season.feb14') }[season]
@@ -55,11 +62,17 @@ export function GiftHero({ season, treatments, image, rating, compact }: GiftHer
             >
               {t('title')}
             </h1>
-            <div className="flex justify-center lg:justify-start">
-              <Link href={`/${locale}${GIFT_SHOP_PATH}`} className={giftButton} onClick={() => report('gift')}>
+            {/* Regalar and Reservar side by side, also on a phone: until the visitor scrolls
+                past this photo and the booking strip, no other Reservar is on screen. */}
+            <div className="flex justify-center gap-2 sm:gap-4 lg:justify-start">
+              <Link href={`/${locale}${GIFT_SHOP_PATH}`} className={`${giftButtonCompact} flex-1 sm:flex-none`} onClick={() => report('gift')}>
                 <Gift className="h-5 w-5 flex-shrink-0" />
                 {t('cta')}
               </Link>
+              <HomeBookingButton locale={locale} className={`${bookButtonCompact} flex-1 sm:flex-none`} onClick={() => report('book')}>
+                <Calendar className="h-5 w-5 flex-shrink-0" />
+                {tBar('book')}
+              </HomeBookingButton>
             </div>
             {rating && <div className="mt-4 flex justify-center lg:justify-start">{rating}</div>}
           </div>

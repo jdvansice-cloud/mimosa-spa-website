@@ -117,14 +117,21 @@ export function recapLine(
     staffName: string | null
     locationName: string
     promotion?: { name: string; serviceIds: number[] } | null
-    couples?: { companion: PanelTreatment }
+    couples?: { companion: PanelTreatment; companionAddon?: PanelTreatment }
   },
   locale: string,
 ): string {
   const en = locale === 'en'
   if (c.couples) {
-    const names = [...c.treatments, c.couples.companion].map(recapName).join(' + ')
-    const { minutes } = panelTotals(c.treatments, [])
+    const mineAddon = c.addons.slice(0, 1)
+    const theirAddon = c.couples.companionAddon ? [c.couples.companionAddon] : []
+    const names =
+      mineAddon.length || theirAddon.length
+        ? [[...c.treatments, ...mineAddon], [c.couples.companion, ...theirAddon]]
+            .map((person) => person.map(recapName).join(' + '))
+            .join(' · ')
+        : [...c.treatments, c.couples.companion].map(recapName).join(' + ')
+    const { minutes } = panelTotals(c.treatments, c.addons.slice(0, 1))
     const team = en ? 'Two therapists from our team' : 'Dos terapeutas del equipo'
     return [names, `${minutes} min`, en ? 'for two' : 'para dos', team, c.locationName].join(' · ')
   }

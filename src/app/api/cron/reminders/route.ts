@@ -5,7 +5,7 @@ import { getStaffAppointments } from '@/lib/booking/mindbody'
 import { sendEmail, isEmailConfigured } from '@/lib/email/resend'
 import { bookingReminderEmail } from '@/lib/email/templates/booking'
 import { isSendableWhatsAppNumber } from '@/lib/portal/phones'
-import { sitePairIds } from '@/lib/booking/couples'
+import { sitePairIds, siteCouplesSeats } from '@/lib/booking/couples'
 
 /**
  * GET /api/cron/reminders
@@ -138,11 +138,14 @@ export async function GET(request: NextRequest) {
   for (const booking of bookings) {
     // Appointment no longer exists in Mindbody → it was cancelled there.
     const firstId = (booking.mindbody_appointment_ids as number[] | null)?.[0]
-    // A pair the site made is gone only when neither appointment is live, and
-    // its links carry the first one that is. Every other row: its first id.
-    const pairIds = sitePairIds(booking as unknown as Parameters<typeof sitePairIds>[0])
+    // A pair the site made is gone only when none of its appointments
+    // (treatments and add-ons) is live, and its links carry the first
+    // treatment that is. Every other row: its first id.
+    const pairRow = booking as unknown as Parameters<typeof sitePairIds>[0]
+    const pairIds = sitePairIds(pairRow)
+    const seats = siteCouplesSeats(pairRow)
     const linkId = pairIds ? (pairIds.find(id => liveAppointmentIds.has(id)) ?? pairIds[0]) : firstId
-    const isGone = pairIds ? !pairIds.some(id => liveAppointmentIds.has(id)) : !!firstId && !liveAppointmentIds.has(firstId)
+    const isGone = seats ? ![...seats.booker, ...seats.companion].some(id => liveAppointmentIds.has(id)) : !!firstId && !liveAppointmentIds.has(firstId)
     if (
       !forceBookingId &&
       firstId &&

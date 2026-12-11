@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { removeAppointment } from '@/lib/booking/mindbody'
-import { pairIdsFor } from '@/lib/booking/pairLookup'
+import { actOnSiteBooking } from '@/lib/booking/pairLookup'
 import { ordersAdminClient } from '@/lib/orders/pipeline'
 
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
@@ -28,21 +28,8 @@ export async function GET(request: NextRequest) {
 
     const askedId = parseInt(appointmentId)
 
-    // A pair the site made (couples): the link acts on both appointments.
-    // Any other row, or a failed lookup, keeps the single action.
-    let pair: [number, number] | null = null
-    try {
-      if (Number.isFinite(askedId)) pair = await pairIdsFor(ordersAdminClient(), askedId)
-    } catch {
-      console.error('Cita link: the pair lookup failed', { appointmentId: askedId })
-    }
-
-    let success = await removeAppointment(askedId)
-    if (pair) {
-      const other = pair[0] === askedId ? pair[1] : pair[0]
-      const otherDone = await removeAppointment(other)
-      success = success && otherDone
-    }
+    // A site booking: the link acts on every appointment of it (see actOnSiteBooking).
+    const success = await actOnSiteBooking(ordersAdminClient(), askedId, removeAppointment)
 
     if (!success) {
       return NextResponse.redirect(

@@ -170,6 +170,28 @@ describe('a couples appointment (two people side by side, paid at the spa)', () 
     expect(body.staffRequested).toBe(false)
   })
 
+  it('with add-ons: the booker’s add-on rides in services, the companion’s in couples.companionAddon', () => {
+    const p15 = { sessionTypeId: 201, name: 'Piedras - 15 min', priceCents: 1500, durationMinutes: 15 }
+    const q15 = { sessionTypeId: 202, name: 'Aroma - 15 min', priceCents: 1500, durationMinutes: 15 }
+    const body = reserveRequestBody(
+      { ...couplesSession, services: [relax, p15], couples: { companionService: { ...relax }, companionAddon: q15 } },
+      null,
+      'María',
+    )
+    expect(body.services).toEqual([
+      { sessionTypeId: 101, name: 'Mimosa Relax - 60 min', duration: 60 },
+      { sessionTypeId: 201, name: 'Piedras - 15 min', duration: 15 },
+    ])
+    expect(body.couples).toEqual({
+      companionName: 'María',
+      companionService: { sessionTypeId: 101, name: 'Mimosa Relax - 60 min', duration: 60 },
+      companionAddon: { sessionTypeId: 202, name: 'Aroma - 15 min', duration: 15 },
+    })
+  })
+
+  it('a bag without add-ons has no companionAddon key', () =>
+    expect(reserveRequestBody(couplesSession, null, 'María').couples).not.toHaveProperty('companionAddon'))
+
   it('without a name it still goes as a couples appointment (the route refuses it; never booked as one person)', () =>
     expect(reserveRequestBody(couplesSession, null).couples).toEqual({
       companionName: '',

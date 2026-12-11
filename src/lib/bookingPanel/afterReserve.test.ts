@@ -111,6 +111,25 @@ describe('a couples record: the booker’s first name and the people lines', () 
         { who: null, treatment: 'Piedras Calientes - 60 min' },
       ],
     }))
+  it('add-ons: each person’s line reads "Treatment + Add-on"; names stay as they were', () => {
+    const extra = { sessionTypeId: 201, name: 'Extra Piedras', priceCents: 1500, durationMinutes: 15, isAddon: true }
+    const withAddons: BagSession = {
+      ...couples,
+      services: [relax, extra],
+      couples: { companionService: stones, companionAddon: { ...extra, sessionTypeId: 202, name: 'Extra Aromas' } },
+    }
+    expect(couplesPeople(bookedRecord('MIM-ABC', withAddons, now, 'María', 'Juan'), false)).toEqual({
+      names: 'Juan y María',
+      lines: [
+        { who: 'Juan', treatment: 'Mimosa Relax - 60 min + Extra Piedras' },
+        { who: 'María', treatment: 'Piedras Calientes - 60 min + Extra Aromas' },
+      ],
+    })
+    expect(couplesPeople(bookedRecord('MIM-ABC', withAddons, now), false)?.lines).toEqual([
+      { who: null, treatment: 'Mimosa Relax - 60 min + Extra Piedras' },
+      { who: null, treatment: 'Piedras Calientes - 60 min + Extra Aromas' },
+    ])
+  })
   it('nothing for a single record', () => expect(couplesPeople(bookedRecord('MIM-ABC', session, now), false)).toBeNull())
 
   it('a stored couples part without a readable treatment is dropped (the page never breaks on it)', () => {

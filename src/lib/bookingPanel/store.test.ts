@@ -1,5 +1,6 @@
 import { beforeEach, describe, expect, it } from 'vitest'
-import { selectBackLocked, useBookingPanel } from './store'
+import { FEATURES } from '../nav'
+import { LOCATION_NOTICE, selectBackLocked, useBookingPanel } from './store'
 import type { PanelStaff, PanelTreatment } from './types'
 
 const t = (id: number, name: string, min = 60, isAddon = false): PanelTreatment => ({
@@ -30,14 +31,14 @@ beforeEach(() => {
 describe('open from the homepage', () => {
   const choice = { location: cde, treatments: [relax60], addons: [], staff: null }
 
-  it('a card opens step 1 with entry home', () => {
+  it('a card opens the treatment step with entry home', () => {
     s().open({ treatment: relax60, entry: 'home' })
-    expect(s()).toMatchObject({ step: 1, entry: 'home', askedTime: null })
+    expect(s()).toMatchObject({ step: 'treatment', entry: 'home', askedTime: null })
   })
 
-  it('a time chip opens step 4 and remembers the asked time', () => {
+  it('a time chip opens the time step and remembers the asked time', () => {
     s().open({ resume: { choice, date: '2026-12-11', time: '10:00' }, entry: 'home' })
-    expect(s()).toMatchObject({ step: 4, entry: 'home', date: '2026-12-11', time: '10:00' })
+    expect(s()).toMatchObject({ step: 'time', entry: 'home', date: '2026-12-11', time: '10:00' })
     expect(s().askedTime).toEqual({ date: '2026-12-11', time: '10:00' })
   })
 
@@ -71,7 +72,7 @@ describe('open from the homepage', () => {
 describe('open', () => {
   it('book mode starts at step 1 with the treatment and catalog', () => {
     s().open({ treatment: relax60, allTreatments: [relax60, relax90], entry: 'reservar' })
-    expect(s()).toMatchObject({ isOpen: true, mode: 'book', step: 1, entry: 'reservar' })
+    expect(s()).toMatchObject({ isOpen: true, mode: 'book', step: 'treatment', entry: 'reservar' })
     expect(s().treatments).toEqual([relax60])
     expect(s().catalog).toEqual([relax60, relax90])
   })
@@ -96,7 +97,7 @@ describe('open', () => {
       promotion: { id: 'p1', name: 'Promo', serviceIds: [1, 3], treatments: [relax60, facial] },
     })
     expect(s().mode).toBe('promotion')
-    expect(s().step).toBe(1)
+    expect(s().step).toBe('treatment')
     expect(s().treatments).toEqual([relax60, facial])
     expect(s().promotion).toEqual({ id: 'p1', name: 'Promo', serviceIds: [1, 3] })
   })
@@ -121,10 +122,10 @@ describe('open', () => {
         choice: { location: cde, treatments: [relax60], addons: [], staff: ana },
       },
     })
-    expect(s()).toMatchObject({ mode: 'reschedule', step: 3, replaceAppointmentId: 99, staffMode: 'mine' })
+    expect(s()).toMatchObject({ mode: 'reschedule', step: 'staff', replaceAppointmentId: 99, staffMode: 'mine' })
     expect(s().staff).toEqual(ana)
     s().back()
-    expect(s().step).toBe(3)
+    expect(s().step).toBe('staff')
   })
 
   it('resume opens at step 4 with the choice, date and time', () => {
@@ -137,7 +138,7 @@ describe('open', () => {
       },
     })
     expect(s()).toMatchObject({
-      step: 4,
+      step: 'time',
       mode: 'book',
       entry: 'bag',
       staffMode: 'mine',
@@ -159,7 +160,7 @@ describe('open', () => {
         },
       },
     })
-    expect(s()).toMatchObject({ mode: 'promotion', staffMode: 'best', step: 4, date: null, time: null })
+    expect(s()).toMatchObject({ mode: 'promotion', staffMode: 'best', step: 'time', date: null, time: null })
     expect(s().promotion).toEqual({ id: 'p', name: 'P', serviceIds: [1] })
   })
 
@@ -172,13 +173,28 @@ describe('open', () => {
 })
 
 describe('steps', () => {
-  it('next stops at 4 and back stops at 1', () => {
+  it('next stops at the last step and back at the first', () => {
     for (let i = 0; i < 6; i++) s().next()
-    expect(s().step).toBe(4)
+    expect(s().step).toBe('time')
     for (let i = 0; i < 6; i++) s().back()
-    expect(s().step).toBe(1)
-    s().goTo(3)
-    expect(s().step).toBe(3)
+    expect(s().step).toBe('treatment')
+    s().goTo('staff')
+    expect(s().step).toBe('staff')
+  })
+
+  it('with the add-on switch on, a single booking goes through the add-on step', () => {
+    const f = FEATURES as { addonsStep: boolean }
+    f.addonsStep = true
+    try {
+      s().next()
+      expect(s().step).toBe('addons')
+      s().next()
+      expect(s().step).toBe('spa')
+      s().back()
+      expect(s().step).toBe('addons')
+    } finally {
+      f.addonsStep = false
+    }
   })
 })
 
@@ -364,7 +380,7 @@ describe('"Cambiar mi cita": one send, and none after the change', () => {
       reschedule: { appointmentId: 99, choice: { location: cde, treatments: [relax60], addons: [addonA], staff: ana } },
       entry: 'reschedule',
     })
-    s().goTo(4)
+    s().goTo('time')
     s().setDate('2026-12-20')
     s().setTime('10:00')
   }
@@ -380,8 +396,8 @@ describe('"Cambiar mi cita": one send, and none after the change', () => {
     atStep4()
     expect(s().beginReschedule()).toBe(99)
     s().back() // locked while sending
-    expect(s().step).toBe(4)
-    s().goTo(3)
+    expect(s().step).toBe('time')
+    s().goTo('staff')
     s().next()
     expect(s().beginReschedule()).toBeNull()
   })
@@ -410,9 +426,9 @@ describe('"Cambiar mi cita": one send, and none after the change', () => {
     expect(s().beginReschedule()).toBeNull()
     expect(selectBackLocked(s())).toBe(true)
     s().back()
-    expect(s().step).toBe(4)
+    expect(s().step).toBe('time')
     // Even a step 4 shown afresh, with the old appointment answered "replaced: false".
-    s().goTo(3)
+    s().goTo('staff')
     s().next()
     expect(s().beginReschedule()).toBeNull()
   })
@@ -425,7 +441,7 @@ describe('"Cambiar mi cita": one send, and none after the change', () => {
     s().endReschedule(99, false)
     expect(selectBackLocked(s())).toBe(false)
     s().back()
-    expect(s().step).toBe(3)
+    expect(s().step).toBe('staff')
   })
 
   it('an answer for another send changes nothing', () => {
@@ -592,11 +608,11 @@ describe('couples state', () => {
 
   it('next and back skip step 3 in couples mode', () => {
     s().open({ couples: {} })
-    s().goTo(2)
+    s().goTo('spa')
     s().next()
-    expect(s().step).toBe(4)
+    expect(s().step).toBe('time')
     s().back()
-    expect(s().step).toBe(2)
+    expect(s().step).toBe('spa')
   })
 
   it('choice() in couples mode needs the companion, then holds mine, no add-ons, no staff and the companion', () => {
@@ -617,7 +633,7 @@ describe('couples state', () => {
 
   it('open({ couples }) opens couples mode at step 1 and unlocks it', () => {
     s().open({ couples: {} })
-    expect(s()).toMatchObject({ mode: 'couples', step: 1, couplesUnlocked: true, treatments: [], companion: null })
+    expect(s()).toMatchObject({ mode: 'couples', step: 'treatment', couplesUnlocked: true, treatments: [], companion: null })
   })
 
   it('open({ couples }) with a 60 or 90 minute treatment picks it for both', () => {
@@ -652,13 +668,22 @@ describe('couples state', () => {
       })
     it('the companion stale: step 1, the companion and the time cleared, the booker kept', () => {
       resume()
-      s().dropStaleCouples({ mine: false, companion: true })
-      expect(s()).toMatchObject({ mode: 'couples', step: 1, treatments: [relax60], companion: null, companionSame: false, date: null, time: null })
+      s().dropStaleCouples({ mine: false, companion: true, addons: false })
+      expect(s()).toMatchObject({ mode: 'couples', step: 'treatment', treatments: [relax60], companion: null, companionSame: false, date: null, time: null })
     })
     it('the booker stale: step 1, the booker cleared, the companion kept', () => {
       resume()
-      s().dropStaleCouples({ mine: true, companion: false })
-      expect(s()).toMatchObject({ mode: 'couples', step: 1, treatments: [], companion: facial, date: null, time: null })
+      s().dropStaleCouples({ mine: true, companion: false, addons: false })
+      expect(s()).toMatchObject({ mode: 'couples', step: 'treatment', treatments: [], companion: facial, date: null, time: null })
+    })
+    it('only the add-ons stale: step Complementos, extra and add-ons cleared, treatments kept', () => {
+      s().open({
+        resume: { choice: { location: cde, treatments: [relax60], addons: [], staff: null, couples: { companion: facial } }, date: '2026-12-12', time: '10:00' },
+        entry: 'bag',
+      })
+      useBookingPanel.setState({ couplesExtra: 15, companionAddonSame: false })
+      s().dropStaleCouples({ mine: false, companion: false, addons: true })
+      expect(s()).toMatchObject({ step: 'addons', treatments: [relax60], companion: facial, couplesExtra: 0, companionAddon: null, companionAddonSame: true, addons: [], date: null, time: null })
     })
     it('the same treatment on both sides, stale: both cleared', () => {
       s().open({
@@ -666,8 +691,8 @@ describe('couples state', () => {
         entry: 'bag',
       })
       expect(s().companionSame).toBe(true)
-      s().dropStaleCouples({ mine: true, companion: true })
-      expect(s()).toMatchObject({ step: 1, treatments: [], companion: null, companionSame: false })
+      s().dropStaleCouples({ mine: true, companion: true, addons: false })
+      expect(s()).toMatchObject({ step: 'treatment', treatments: [], companion: null, companionSame: false })
     })
   })
 
@@ -697,7 +722,7 @@ describe('couples state', () => {
     })
     expect(s()).toMatchObject({
       mode: 'couples',
-      step: 4,
+      step: 'time',
       treatments: [relax60],
       companion: facial,
       couplesMinutes: 60,
@@ -726,5 +751,158 @@ describe('couples state', () => {
     s().setStaffMode('mine')
     s().setStaff(ana)
     expect(s()).toMatchObject({ treatments: [relax60], addons: [], staffMode: null, staff: null })
+  })
+})
+
+describe('add-ons for two', () => {
+  const piedras15 = t(20, 'Extra Piedras Calientes', 15, true)
+  const craneo15 = t(21, 'Extra Cráneo Facial', 15, true)
+  const other15 = t(22, 'Extra Otro', 15, true)
+  const eligible2 = [relax60, relax90, facial]
+  const openTwo = () => {
+    s().open({ couples: { treatment: relax60 } })
+    s().pickCompanion(facial)
+  }
+  const withExtras = () => {
+    openTwo()
+    s().setCouplesExtra(15)
+    s().pickMineAddon(piedras15)
+    s().pickCompanionAddon(craneo15)
+  }
+  const cleared = { couplesExtra: 0, companionAddon: null, companionAddonSame: true, addons: [] }
+
+  it('open({ couples }) starts with no extra', () => {
+    s().open({ couples: { treatment: relax60 } })
+    expect(s()).toMatchObject(cleared)
+  })
+
+  it('the booker pick feeds the companion while "same"; the companion can differ, and then stays', () => {
+    openTwo()
+    s().setCouplesExtra(15)
+    s().pickMineAddon(piedras15)
+    expect(s().addons).toEqual([piedras15])
+    expect(s().companionAddon).toEqual(piedras15)
+    s().pickCompanionAddon(craneo15)
+    expect(s()).toMatchObject({ companionAddonSame: false, companionAddon: craneo15 })
+    s().pickMineAddon(other15)
+    expect(s().addons).toEqual([other15])
+    expect(s().companionAddon).toEqual(craneo15)
+    s().pickCompanionAddon('same')
+    expect(s()).toMatchObject({ companionAddonSame: true, companionAddon: other15 })
+  })
+
+  it('setCouplesExtra clears both add-ons and the time', () => {
+    withExtras()
+    s().setLocation(cde, [])
+    s().setDate('2026-12-12')
+    s().setTime('10:00')
+    s().setCouplesExtra(10)
+    expect(s()).toMatchObject({ ...cleared, couplesExtra: 10, date: null, time: null })
+  })
+
+  it.each([
+    ['setCouplesMinutes', () => s().setCouplesMinutes(90)],
+    ['pickMine', () => s().pickMine(relax90)],
+    ['pickCompanion', () => s().pickCompanion(relax60)],
+    ['setParty one', () => s().setParty('one', eligible2)],
+    ['dropStaleCouples', () => s().dropStaleCouples({ mine: false, companion: true, addons: false })],
+  ])('%s clears the extra and both add-ons', (_n, act) => {
+    withExtras()
+    act()
+    expect(s()).toMatchObject(cleared)
+  })
+
+  it('setParty two clears them too', () => {
+    s().open({})
+    useBookingPanel.setState({ couplesExtra: 15, companionAddon: piedras15, companionAddonSame: false })
+    s().setParty('two', eligible2)
+    expect(s()).toMatchObject(cleared)
+  })
+
+  it('toggleAddon still does nothing in couples mode', () => {
+    openTwo()
+    s().toggleAddon(piedras15)
+    expect(s().addons).toEqual([])
+  })
+
+  it('setLocation drops the extra with a notice when an add-on is not offered at the new spa', () => {
+    openTwo()
+    s().setLocation(cde, [])
+    s().setCouplesExtra(15)
+    s().pickMineAddon(piedras15)
+    s().pickCompanionAddon(craneo15)
+    s().setLocation(sfc, [piedras15.id])
+    expect(s()).toMatchObject({ ...cleared, notice: LOCATION_NOTICE, location: sfc, date: null, time: null })
+  })
+
+  it('setLocation keeps both add-ons when both are offered', () => {
+    openTwo()
+    s().setLocation(cde, [])
+    s().setCouplesExtra(15)
+    s().pickMineAddon(piedras15)
+    s().pickCompanionAddon(craneo15)
+    s().setLocation(sfc, [piedras15.id, craneo15.id])
+    expect(s()).toMatchObject({ couplesExtra: 15, addons: [piedras15], companionAddon: craneo15, notice: null })
+  })
+
+  it('choice() with an extra needs both add-ons', () => {
+    openTwo()
+    s().setLocation(cde, [])
+    s().setCouplesExtra(15)
+    s().pickMineAddon(piedras15)
+    s().setDate('2026-12-12')
+    s().setTime('10:00')
+    useBookingPanel.setState({ companionAddon: null })
+    expect(s().choice()).toBeNull()
+    s().pickCompanionAddon(craneo15)
+    expect(s().choice()).toMatchObject({
+      treatments: [relax60],
+      addons: [piedras15],
+      couples: { companion: facial, companionAddon: craneo15 },
+    })
+  })
+
+  it('choice() without an extra is today\'s object, with no companionAddon key', () => {
+    openTwo()
+    s().setLocation(cde, [])
+    s().setDate('2026-12-12')
+    s().setTime('10:00')
+    const c = s().choice()
+    expect(c).toEqual({
+      location: cde,
+      treatments: [relax60],
+      addons: [],
+      staff: null,
+      date: '2026-12-12',
+      time: '10:00',
+      couples: { companion: facial },
+    })
+    expect('companionAddon' in c!.couples!).toBe(false)
+  })
+
+  it('open({ resume }) restores the add-ons, the extra and "same"', () => {
+    const base = { location: cde, treatments: [relax60], staff: null }
+    s().open({ resume: { choice: { ...base, addons: [piedras15], couples: { companion: facial, companionAddon: piedras15 } } } })
+    expect(s()).toMatchObject({ couplesExtra: 15, companionAddonSame: true, addons: [piedras15], companionAddon: piedras15 })
+    s().open({ resume: { choice: { ...base, addons: [piedras15], couples: { companion: facial, companionAddon: craneo15 } } } })
+    expect(s()).toMatchObject({ couplesExtra: 15, companionAddonSame: false, companionAddon: craneo15 })
+    s().open({ resume: { choice: { ...base, addons: [], couples: { companion: facial } } } })
+    expect(s()).toMatchObject({ couplesExtra: 0, companionAddon: null, companionAddonSame: false, addons: [] })
+  })
+})
+
+describe('open on a category', () => {
+  it('keeps the category asked for, for the treatment list', () => {
+    s().open({ category: 'facial', entry: 'home' })
+    expect(s().category).toBe('facial')
+    expect(s().step).toBe('treatment')
+    expect(s().treatments).toEqual([])
+  })
+
+  it('a later open without one forgets it', () => {
+    s().open({ category: 'masaje', entry: 'home' })
+    s().close()
+    s().open({ entry: 'button' })
+    expect(s().category).toBeNull()
   })
 })

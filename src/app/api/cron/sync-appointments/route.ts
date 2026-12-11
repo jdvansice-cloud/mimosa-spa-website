@@ -6,7 +6,8 @@ import { sendBookingCancellation, sendBookingConfirmation, sendBookingChange, is
 import { sendEmail, isEmailConfigured } from '@/lib/email/resend'
 import { bookingCancellationEmail, bookingConfirmationEmail, bookingChangeEmail } from '@/lib/email/templates/booking'
 import { isSendableWhatsAppNumber } from '@/lib/portal/phones'
-import { sitePairIds } from '@/lib/booking/couples'
+import { sitePairIds, siteCouplesSeats } from '@/lib/booking/couples'
+import { couplesPersonLines } from '@/lib/booking/couplesText'
 
 // Real /appointment/staffappointments shape (no nested Client/Location/
 // SessionType objects — flat ids only)
@@ -129,10 +130,11 @@ export async function GET(request: NextRequest) {
       const firstId = (booking.mindbody_appointment_ids as number[] | null)?.[0]
       if (!firstId) continue
       if (!okLocations.has(booking.location_id as number)) continue
-      // A pair the site made is gone only when neither appointment is live;
-      // every other row is judged by its first id, as always.
-      const pairIds = sitePairIds(booking as unknown as Parameters<typeof sitePairIds>[0])
-      if (pairIds ? pairIds.some(id => liveIds.has(id)) : liveIds.has(firstId)) continue
+      // A pair the site made is gone only when none of its appointments
+      // (treatments and add-ons) is live; every other row is judged by its
+      // first id, as always.
+      const seats = siteCouplesSeats(booking as unknown as Parameters<typeof siteCouplesSeats>[0])
+      if (seats ? [...seats.booker, ...seats.companion].some(id => liveIds.has(id)) : liveIds.has(firstId)) continue
 
       // Appointment removed in Mindbody → cancelled. Flip status exactly once
       // (guarded update) and notify the customer at that transition.
@@ -425,8 +427,16 @@ export async function GET(request: NextRequest) {
       const dateStr = d.toLocaleDateString('es-PA', { timeZone: 'America/Panama', day: 'numeric', month: 'long', year: 'numeric' })
       const timeStr = d.toLocaleTimeString('es-PA', { timeZone: 'America/Panama', hour: 'numeric', minute: '2-digit', hour12: true })
       const isCouplesB = !!booking.is_couples
-      const svcItems = (booking.services as Array<{ name?: string; therapistName?: string | null }> | null) || []
-      const serviceNames = isCouplesB
+      const svcItems = (booking.services as Array<{ name?: string; therapistName?: string | null; seat?: string; isAddon?: boolean }> | null) || []
+      // A pair with add-ons: one line of "A + a" per person, and the length
+      // is one person's chain (they are in the room together).
+      const addonSeats = isCouplesB && svcItems.some(sv => sv.isAddon)
+        ? siteCouplesSeats(booking as unknown as Parameters<typeof siteCouplesSeats>[0])
+        : null
+      const namesOf = (seat: string) => svcItems.filter(sv => sv.seat === seat).map(sv => sv.name || 'Servicio')
+      const serviceNames = addonSeats
+        ? [`💑 Cita en pareja: ${couplesPersonLines(namesOf('booker'), namesOf('companion')).join(' / ')}`]
+        : isCouplesB
         ? [`💑 Cita en pareja: ${svcItems.map(sv => sv.name || 'Servicio').join(' + ')}`]
         : svcItems.map(sv => sv.name || 'Servicio')
       const emailServiceNames = isCouplesB
@@ -435,7 +445,12 @@ export async function GET(request: NextRequest) {
       const svcDurations = svcItems
         .map(sv => (sv as { duration?: number }).duration || 0)
         .filter(n => n > 0)
-      const totalDuration: number | string = isCouplesB && svcDurations.length > 0
+      const bookerTotal = svcItems
+        .filter(sv => sv.seat === 'booker')
+        .reduce((sum, sv) => sum + ((sv as { duration?: number }).duration || 0), 0)
+      const totalDuration: number | string = addonSeats && bookerTotal > 0
+        ? bookerTotal
+        : isCouplesB && svcDurations.length > 0
         ? [...new Set(svcDurations)].join(' y ')
         : svcDurations.reduce((sum, n) => sum + n, 0) || 60
 

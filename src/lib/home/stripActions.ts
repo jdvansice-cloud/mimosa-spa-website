@@ -89,3 +89,15 @@ export function visibleCards<T extends { id: number }>(cards: T[], offered: numb
 export function stripPrice(cents: number): string {
   return `$${(cents / 100).toFixed(0)}`
 }
+
+/**
+ * A card's name without the length its meta line already shows ("Day Spa - 150 min"
+ * over "150 min · $169" reads "Day Spa"). A length that differs from the one shown,
+ * or a name that is only a length, stays as Mindbody has it.
+ */
+export function cardName(name: string, minutes: number | null): string {
+  if (!minutes || minutes <= 0) return name
+  const m = name.match(/^(.*?)\s*(?:[-–(]\s*)?(\d+)\s*min\.?\)?\s*$/i)
+  if (!m || Number(m[2]) !== minutes || !m[1].trim()) return name
+  return m[1].trim()
+}

@@ -3,6 +3,7 @@ import {
   KNOWN_SPAS,
   addonSpaId,
   chooseSpa,
+  fallbackOfferIds,
   parseRememberedSpa,
   spasOffering,
   toPanelSpas,
@@ -109,4 +110,15 @@ describe('chooseSpa', () => {
     expect(s().addons).toEqual([])
     expect(s().notice).toBe(LOCATION_NOTICE)
   })
+})
+
+describe('fallbackOfferIds (the add-on list failed to load)', () => {
+  const a = { id: 11 } as PanelTreatment
+  const b = { id: 22 } as PanelTreatment
+  it('single: the picked add-ons, as before', () =>
+    expect(fallbackOfferIds({ addons: [a], companionAddon: null })).toEqual([11]))
+  it('two: the booker’s and the companion’s add-on both stay', () =>
+    expect(fallbackOfferIds({ addons: [a], companionAddon: b })).toEqual([11, 22]))
+  it('two with the same add-on: listed once', () =>
+    expect(fallbackOfferIds({ addons: [a], companionAddon: a })).toEqual([11]))
 })

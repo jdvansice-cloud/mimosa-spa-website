@@ -13,7 +13,12 @@ export interface ReserveRequestBody {
   promotion?: { id: string }
   giftCode?: string
   /** A couples appointment: the companion's name (typed at checkout) and treatment; `services` is the booker's. */
-  couples?: { companionName: string; companionService: { sessionTypeId: number; name: string; duration?: number } }
+  couples?: {
+    companionName: string
+    companionService: { sessionTypeId: number; name: string; duration?: number }
+    /** Present exactly when the booker has an add-on (the second entry of `services`). */
+    companionAddon?: { sessionTypeId: number; name: string; duration?: number }
+  }
 }
 
 /**
@@ -52,6 +57,15 @@ export function reserveRequestBody(session: BagSession, giftCode: string | null,
               name: couples.companionService.name,
               ...(couples.companionService.durationMinutes ? { duration: couples.companionService.durationMinutes } : {}),
             },
+            ...(couples.companionAddon
+              ? {
+                  companionAddon: {
+                    sessionTypeId: couples.companionAddon.sessionTypeId,
+                    name: couples.companionAddon.name,
+                    ...(couples.companionAddon.durationMinutes ? { duration: couples.companionAddon.durationMinutes } : {}),
+                  },
+                }
+              : {}),
           },
         }
       : {}),

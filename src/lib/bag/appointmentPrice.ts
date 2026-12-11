@@ -86,20 +86,27 @@ export function appointmentTitle<T extends { id: number; name: string; isAddon: 
 
 /** Every service of the appointment: `services`, then the companion's. */
 export function sessionServices(s: Pick<BagSession, 'services' | 'couples'>): BagService[] {
-  return s.couples ? [...s.services, s.couples.companionService] : s.services
+  if (!s.couples) return s.services
+  const { companionService, companionAddon } = s.couples
+  return [...s.services, companionService, ...(companionAddon ? [companionAddon] : [])]
+}
+
+/** A couples appointment's two lines, one per person: their treatment, then " + " and their add-on when there is one. */
+export function couplesLines(s: Pick<BagSession, 'services' | 'couples'>): [string, string] | null {
+  if (!s.couples) return null
+  const mine = s.services.filter((x) => !x.isAddon)[0] ?? s.services[0]
+  const myAddon = s.services.find((x) => x.isAddon)
+  const line = (t: BagService | undefined, a: BagService | undefined) => [t?.name ?? '', a?.name].filter(Boolean).join(' + ')
+  return [line(mine, myAddon), line(s.couples.companionService, s.couples.companionAddon)]
 }
 
 /**
- * How long the appointment lasts. Couples: the booker's treatment's minutes,
- * once (the two sit side by side). Otherwise the sum. Null when a length is
+ * How long the appointment lasts. Couples: the booker's services' minutes
+ * (treatment and add-on), once (the two sit side by side). Otherwise the sum. Null when a length is
  * not known (bags saved before the panel).
  */
 export function sessionMinutes(s: Pick<BagSession, 'services' | 'couples'>): number | null {
-  if (s.couples) {
-    const own = s.services.find((x) => !x.isAddon) ?? s.services[0]
-    const m = own?.durationMinutes ?? 0
-    return m > 0 ? m : null
-  }
+  // Couples: `services` is the booker's alone, so the same sum counts the length once.
   const known = s.services.every((x) => (x.durationMinutes ?? 0) > 0)
   return known && s.services.length > 0 ? s.services.reduce((n, x) => n + (x.durationMinutes ?? 0), 0) : null
 }

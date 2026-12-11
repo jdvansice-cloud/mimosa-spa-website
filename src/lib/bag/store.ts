@@ -54,7 +54,7 @@ export interface BagSession {
    * (it is typed at checkout, never saved in the browser). Absent on single
    * appointments and on bags saved before couples existed.
    */
-  couples?: { companionService: BagService }
+  couples?: { companionService: BagService; companionAddon?: BagService }
 }
 
 export interface BagGiftCard {

@@ -56,7 +56,11 @@
       "again": "Reservar de nuevo",
       "with": "con",
       "menu": "Ver todo el menú",
-      "minutes": "{n} min"
+      "minutes": "{n} min",
+      "browse": "Explora por categoría",
+      "categoryFacial": "Faciales",
+      "categoryMassage": "Masajes",
+      "categoryRitual": "Rituales"
     },
     "locations": {
       "title": "Nuestras Ubicaciones",

@@ -1,4 +1,5 @@
 import type { BagSession } from '@/lib/bag/store'
+import { couplesLines } from '@/lib/bag/appointmentPrice'
 
 // What checkout does once an appointment is booked to be paid at the spa.
 // The appointment always leaves the bag right after booking (Review Focus 3):
@@ -64,8 +65,7 @@ export interface CouplesPeople {
 export function couplesPeople(record: BookedRecord, en: boolean): CouplesPeople | null {
   const s = record.session
   if (!s.couples) return null
-  const own = s.services.find((x) => !x.isAddon) ?? s.services[0]
-  const treatments = [own?.name ?? '', s.couples.companionService.name]
+  const treatments = couplesLines(s) ?? ['', '']
   const companion = record.companionName?.trim()
   if (!companion) return { names: null, lines: treatments.map((treatment) => ({ who: null, treatment })) }
   const booker = record.bookerName?.trim() || (en ? 'You' : 'Tú')

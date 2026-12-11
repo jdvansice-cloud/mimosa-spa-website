@@ -9,6 +9,7 @@ import {
   openForSeeTimes,
   openForTime,
   reservarHref,
+  cardName,
   stripPrice,
   visibleCards,
 } from './stripActions'
@@ -184,5 +185,29 @@ describe('stripPrice', () => {
     expect(stripPrice(8453)).toBe('$85')
     expect(stripPrice(8450)).toBe('$85')
     expect(stripPrice(8449)).toBe('$84')
+  })
+})
+
+describe('cardName', () => {
+  it('drops a length the meta line already shows', () => {
+    expect(cardName('Day Spa - 150 min', 150)).toBe('Day Spa')
+    expect(cardName('Mimosa Relax - 90 min', 90)).toBe('Mimosa Relax')
+    expect(cardName('Baño de Luna – 120 min', 120)).toBe('Baño de Luna')
+    expect(cardName('Masaje Oriental de Pies (30 min)', 30)).toBe('Masaje Oriental de Pies')
+    expect(cardName('Liberador 45min', 45)).toBe('Liberador')
+  })
+
+  it('keeps a name with no length, or with a length other than the one shown', () => {
+    expect(cardName('Escape al Cielo', 120)).toBe('Escape al Cielo')
+    expect(cardName('Mimosa Relax - 60 min', 90)).toBe('Mimosa Relax - 60 min')
+  })
+
+  it('keeps the name whole when no length is shown', () => {
+    expect(cardName('Mimosa Relax - 90 min', null)).toBe('Mimosa Relax - 90 min')
+    expect(cardName('Mimosa Relax - 90 min', 0)).toBe('Mimosa Relax - 90 min')
+  })
+
+  it('never leaves an empty name', () => {
+    expect(cardName('90 min', 90)).toBe('90 min')
   })
 })

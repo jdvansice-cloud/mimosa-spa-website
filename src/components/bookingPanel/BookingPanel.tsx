@@ -2,11 +2,14 @@
 
 import { useEffect, useLayoutEffect, useRef } from 'react'
 import { selectBackLocked, useBookingPanel, type PanelStep } from '@/lib/bookingPanel/store'
-import { panelStepNumber } from '@/lib/bookingPanel/couplesStep'
+import { shownStep, stepBefore, stepCounter } from '@/lib/bookingPanel/steps'
+import { FEATURES } from '@/lib/nav'
 import { track } from '@/lib/track'
 import { PanelFrame } from './PanelFrame'
+import { StepAddons } from './StepAddons'
 import { StepTreatment } from './StepTreatment'
 import { StepCouples } from './StepCouples'
+import { StepCouplesAddons } from './StepCouplesAddons'
 import { StepSpa } from './StepSpa'
 import { StepTherapist } from './StepTherapist'
 import { StepDateTime } from './StepDateTime'
@@ -17,9 +20,9 @@ import { forgetAvailability, forgetSignedIn } from './usePanelData'
 
 /** The funnel event the shell sends when a step is first shown in an opening. */
 const STEP_EVENTS: Partial<Record<PanelStep, string>> = {
-  1: 'booking_step_services',
-  2: 'booking_step_location',
-  4: 'booking_step_datetime',
+  treatment: 'booking_step_services',
+  spa: 'booking_step_location',
+  time: 'booking_step_datetime',
 }
 
 export function BookingPanel({ locale }: { locale: string }) {
@@ -31,12 +34,12 @@ export function BookingPanel({ locale }: { locale: string }) {
   // No "‹" while "Cambiar mi cita" is sent, nor on "Listo, cambiamos tu cita".
   const backLocked = useBookingPanel(selectBackLocked)
 
-  // Reschedule changes day, time and therapist only: steps 1–2 are never shown.
-  // Couples mode has no therapist step: a 3 there shows the day and time.
+  // Reschedule changes day, time and therapist only: it never shows before 'staff'.
+  // Couples mode has no therapist step: 'staff' there shows the day and time.
   const couples = mode === 'couples'
-  const floor: PanelStep = mode === 'reschedule' ? 3 : 1
-  const shown: PanelStep = step < floor ? floor : couples && step === 3 ? 4 : step
-  const counter = panelStepNumber(mode, shown)
+  const shown = shownStep(mode, step, FEATURES.addonsStep)
+  const counter = stepCounter(mode, step, FEATURES.addonsStep)
+  const hasBack = stepBefore(mode, step, FEATURES.addonsStep) !== shown
 
   // Development only: the store on window (`__bookingPanel`), to open the
   // panel in any state from the browser console while testing it.
@@ -57,7 +60,7 @@ export function BookingPanel({ locale }: { locale: string }) {
   }, [isOpen])
 
   // booking_start once per opening, then each step's event the first time it shows.
-  // booking_step_staff is sent by step 3 itself, when the client leaves it.
+  // booking_step_staff is sent by the therapist step itself, when the client leaves it.
   const sent = useRef(new Set<string>())
   useEffect(() => {
     if (!isOpen) return
@@ -98,12 +101,13 @@ export function BookingPanel({ locale }: { locale: string }) {
       step={counter.n}
       of={counter.of}
       onClose={close}
-      onBack={shown > floor && !backLocked ? back : undefined}
+      onBack={hasBack && !backLocked ? back : undefined}
     >
-      {shown === 1 && (couples ? <StepCouples locale={locale} /> : <StepTreatment locale={locale} />)}
-      {shown === 2 && <StepSpa locale={locale} />}
-      {shown === 3 && !couples && <StepTherapist locale={locale} />}
-      {shown === 4 && <StepDateTime locale={locale} />}
+      {shown === 'treatment' && (couples ? <StepCouples locale={locale} /> : <StepTreatment locale={locale} />)}
+      {shown === 'addons' && (couples ? <StepCouplesAddons locale={locale} /> : <StepAddons locale={locale} />)}
+      {shown === 'spa' && <StepSpa locale={locale} />}
+      {shown === 'staff' && !couples && <StepTherapist locale={locale} />}
+      {shown === 'time' && <StepDateTime locale={locale} />}
     </PanelFrame>
   )
 }

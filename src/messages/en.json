@@ -56,7 +56,11 @@
       "again": "Book again",
       "with": "with",
       "menu": "See the full menu",
-      "minutes": "{n} min"
+      "minutes": "{n} min",
+      "browse": "Browse by category",
+      "categoryFacial": "Facials",
+      "categoryMassage": "Massages",
+      "categoryRitual": "Rituals"
     },
     "locations": {
       "title": "Our Locations",

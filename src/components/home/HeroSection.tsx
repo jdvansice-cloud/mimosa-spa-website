@@ -51,10 +51,22 @@ export function HeroSection({ heroImage, compact, rating }: HeroSectionProps) {
           >
             {t('title')}
           </h1>
+          {/* Reservar on the photo: until the visitor scrolls past it and the booking
+              strip, no other Reservar is on screen on a phone. */}
+          <div className="mt-4 flex justify-center">
+            <HomeBookingButton
+              locale={locale}
+              className={`${bookingButtonStyles} !w-auto px-6 py-3 text-base sm:px-8 sm:py-4 sm:text-lg`}
+              onClick={() => reportHeroClick(locale, { hero: 'booking', button: 'book' })}
+            >
+              <Calendar className="h-5 w-5 flex-shrink-0" />
+              {t('cta')}
+            </HomeBookingButton>
+          </div>
           <Link
             href={`/${locale}/menu`}
             onClick={() => reportHeroClick(locale, { hero: 'booking', button: 'menu' })}
-            className="mt-4 inline-block text-sm md:text-base text-white underline underline-offset-4 hover:text-gold transition-colors"
+            className="mt-3 inline-block text-sm md:text-base text-white underline underline-offset-4 hover:text-gold transition-colors"
           >
             {t('allTreatments')} →
           </Link>

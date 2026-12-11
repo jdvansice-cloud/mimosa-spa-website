@@ -1,12 +1,12 @@
 import { describe, expect, it } from 'vitest'
 import {
   couplesAble,
+  couplesAddonsReady,
   couplesDays,
   couplesEligible,
   couplesLengths,
   couplesOffered,
   couplesTotals,
-  panelStepNumber,
 } from './couplesStep'
 import type { ServiceRow } from './services'
 import type { AvailabilityDay, PanelStaff, PanelTreatment } from './types'
@@ -26,20 +26,6 @@ const t = (id: number, min: number, priceCents: number): PanelTreatment => ({
   durationMinutes: min,
   priceCents,
   isAddon: false,
-})
-
-describe('panelStepNumber', () => {
-  it('couples mode shows three steps: 1, 2 and 4 become 1, 2 and 3', () => {
-    expect(panelStepNumber('couples', 1)).toEqual({ n: 1, of: 3 })
-    expect(panelStepNumber('couples', 2)).toEqual({ n: 2, of: 3 })
-    expect(panelStepNumber('couples', 4)).toEqual({ n: 3, of: 3 })
-  })
-
-  it('every other mode shows the step of four', () => {
-    expect(panelStepNumber('book', 3)).toEqual({ n: 3, of: 4 })
-    expect(panelStepNumber('promotion', 1)).toEqual({ n: 1, of: 4 })
-    expect(panelStepNumber('reschedule', 4)).toEqual({ n: 4, of: 4 })
-  })
 })
 
 describe('couplesEligible', () => {
@@ -158,5 +144,41 @@ describe('couplesAble', () => {
     expect(couplesAble(ok(1), error)).toEqual({ status: 'failed' })
     expect(couplesAble(error, undefined)).toEqual({ status: 'failed' })
     expect(couplesAble(undefined, error)).toEqual({ status: 'failed' })
+  })
+})
+
+describe('couplesTotals with add-ons', () => {
+  const a = (id: number, min: number, priceCents: number): PanelTreatment => ({ ...t(id, min, priceCents), isAddon: true })
+  const piedras15 = a(20, 15, 2000)
+  const craneo15 = a(21, 15, 2000)
+
+  it('without extras it is unchanged', () => {
+    expect(couplesTotals(t(1, 60, 7900), t(1, 60, 7900))).toEqual({ minutes: 60, priceCents: 15800 })
+  })
+
+  it('adds the length once and all four prices', () => {
+    expect(couplesTotals(t(1, 60, 7900), t(2, 60, 8500), { mine: piedras15, companion: craneo15 })).toEqual({
+      minutes: 75,
+      priceCents: 7900 + 8500 + 4000,
+    })
+  })
+
+  it('same treatment and same add-on for both: twice each', () => {
+    expect(couplesTotals(t(1, 60, 7900), t(1, 60, 7900), { mine: piedras15, companion: piedras15 })).toEqual({
+      minutes: 75,
+      priceCents: 2 * (7900 + 2000),
+    })
+  })
+})
+
+describe('couplesAddonsReady', () => {
+  const a = (id: number, min: number): PanelTreatment => ({ ...t(id, min, 2000), isAddon: true })
+  it('is true with no extra, and with both add-ons at exactly that length', () => {
+    expect(couplesAddonsReady(0, null, null)).toBe(true)
+    expect(couplesAddonsReady(15, a(20, 15), a(21, 15))).toBe(true)
+  })
+  it('is false when one is missing or the length differs', () => {
+    expect(couplesAddonsReady(15, a(20, 15), null)).toBe(false)
+    expect(couplesAddonsReady(15, a(20, 15), a(22, 10))).toBe(false)
   })
 })

@@ -8,7 +8,7 @@ import { AnimatePresence, motion } from 'framer-motion'
 import { X, Calendar, Gift, Trash2, ShoppingBag, Plus } from 'lucide-react'
 import { FEATURES, GIFT_SHOP_PATH } from '@/lib/nav'
 import { bagDisplayTotals, selectBagCount, useBagStore, type BagSession } from '@/lib/bag/store'
-import { sessionServices } from '@/lib/bag/appointmentPrice'
+import { couplesLines } from '@/lib/bag/appointmentPrice'
 import { bagLineView, bagResume } from '@/lib/bookingPanel/bagLine'
 import { useBookingPanel } from '@/lib/bookingPanel/store'
 import { bagWording, choicesFor, type CheckoutRulesConfig } from '@/lib/bookingPanel/bagWording'
@@ -70,8 +70,8 @@ function PanelBagLine({ locale, session, onRemove }: { locale: string; session: 
       {v.couples ? (
         // The two treatments side by side; a list keyed by position, never by treatment id (both may be the same).
         <ul className="mt-1 space-y-0.5 text-sm font-semibold text-dark">
-          {sessionServices(session).map((x, i) => (
-            <li key={`${i}`}>{x.name}</li>
+          {(couplesLines(session) ?? []).map((line, i) => (
+            <li key={`${i}`}>{line}</li>
           ))}
         </ul>
       ) : (
