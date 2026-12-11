@@ -890,3 +890,19 @@ describe('add-ons for two', () => {
     expect(s()).toMatchObject({ couplesExtra: 0, companionAddon: null, companionAddonSame: false, addons: [] })
   })
 })
+
+describe('open on a category', () => {
+  it('keeps the category asked for, for the treatment list', () => {
+    s().open({ category: 'facial', entry: 'home' })
+    expect(s().category).toBe('facial')
+    expect(s().step).toBe('treatment')
+    expect(s().treatments).toEqual([])
+  })
+
+  it('a later open without one forgets it', () => {
+    s().open({ category: 'masaje', entry: 'home' })
+    s().close()
+    s().open({ entry: 'button' })
+    expect(s().category).toBeNull()
+  })
+})

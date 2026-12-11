@@ -22,6 +22,8 @@ export interface OpenOptions {
   resume?: { choice: Omit<PanelChoice, 'date' | 'time'>; date?: string; time?: string }
   /** Where the panel was opened from, for analytics. */
   entry?: PanelEntry
+  /** A homepage shortcut ("facial", "masaje"): the treatment list opens on that category. */
+  category?: string
 }
 
 export const LOCATION_NOTICE = 'Quitamos lo que no se ofrece en este spa.'
@@ -31,6 +33,8 @@ interface PanelState {
   mode: PanelMode
   step: PanelStep
   entry: PanelEntry
+  /** The category the treatment list opens on (OpenOptions.category), else null. */
+  category: string | null
   catalog: PanelTreatment[]
   location: PanelChoice['location'] | null
   treatments: PanelTreatment[]
@@ -113,6 +117,7 @@ const fresh = {
   mode: 'book' as PanelMode,
   step: 'treatment' as PanelStep,
   entry: 'menu' as PanelEntry,
+  category: null as string | null,
   catalog: [] as PanelTreatment[],
   location: null as PanelChoice['location'] | null,
   treatments: [] as PanelTreatment[],
@@ -152,6 +157,7 @@ export const useBookingPanel = create<PanelState>()((set, get) => ({
       ...fresh,
       isOpen: true,
       entry: o.entry ?? 'menu',
+      category: o.category ?? null,
       catalog: o.allTreatments ?? [],
     }
     if (o.resume) {

@@ -10,6 +10,7 @@ import { DEFAULT_SPA_ID, KNOWN_SPAS, readRememberedSpa, rememberSpa } from '@/li
 import { timePassed, type NextTime, type NextTimesAnswer } from '@/lib/home/nextTimes'
 import type { StripPromotion, StripTreatment } from '@/lib/home/strip'
 import {
+  cardName,
   openForAgain,
   openForCard,
   openForPromotionSeeTimes,
@@ -48,7 +49,14 @@ import {
 // /reservar and show no times, no spa and no "Reservar de nuevo".
 
 type Tab = 'treatments' | 'promotions'
-type Kind = 'card' | 'time' | 'again' | 'whatsapp' | 'see_times' | 'info'
+type Kind = 'card' | 'time' | 'again' | 'whatsapp' | 'see_times' | 'info' | 'category'
+
+/** The shortcuts under the cards: each opens the booking panel's list on its category (matched by name start). */
+const CATEGORY_SHORTCUTS = [
+  { key: 'facial', label: 'categoryFacial' },
+  { key: 'masaje', label: 'categoryMassage' },
+  { key: 'ritual', label: 'categoryRitual' },
+] as const
 type Times = NextTimesAnswer | 'failed'
 
 const ID = 'reserva-directo'
@@ -231,7 +239,8 @@ export function BookDirectStrip({ locale, treatments, promotions, panelOn }: Boo
 
   const treatmentRow = (c: StripTreatment, i: number) => {
     const position = i + 1
-    const info = infoButton(c.name, !!c.description, () => {
+    const name = cardName(c.name, c.durationMinutes)
+    const info = infoButton(name, !!c.description, () => {
       report('info', c.id, position)
       setInfoOf({ kind: 'treatment', id: c.id })
     })
@@ -243,7 +252,7 @@ export function BookDirectStrip({ locale, treatments, promotions, panelOn }: Boo
             photo={c.photo}
             title={
               <CardLink href={reservarHref(locale, { kind: 'treatment', id: c.id })} onClick={() => report('card', c.id, position)}>
-                {c.name}
+                {name}
               </CardLink>
             }
             meta={metaLine}
@@ -257,7 +266,7 @@ export function BookDirectStrip({ locale, treatments, promotions, panelOn }: Boo
       <li key={c.id} className={rowClass}>
         <CardBody
           photo={c.photo}
-          title={<CardButton onClick={() => bookTreatment(c, position)}>{c.name}</CardButton>}
+          title={<CardButton onClick={() => bookTreatment(c, position)}>{name}</CardButton>}
           meta={metaLine}
           info={info}
         />
@@ -362,6 +371,13 @@ export function BookDirectStrip({ locale, treatments, promotions, panelOn }: Boo
     )
   }
 
+  // A shortcut opens the panel's list on that category (no treatment chosen).
+  const openCategory = (key: string, position: number) => {
+    report('category', key, position)
+    keepShownSpa()
+    openPanel({ category: key, entry: 'home' })
+  }
+
   // The open ⓘ: what it shows, and its "Reservar" (as the card's own tap does).
   const bookLabel = lang === 'en' ? 'Book' : 'Reservar'
   const closeInfo = () => setInfoOf(null)
@@ -371,7 +387,7 @@ export function BookDirectStrip({ locale, treatments, promotions, panelOn }: Boo
     const i = treatments.findIndex((c) => c.id === infoOf.id)
     const c = treatments[i]
     if (c) {
-      details = { name: c.name, meta: meta(c.durationMinutes, c.priceCents), description: c.description ?? '', includes: [] }
+      details = { name: cardName(c.name, c.durationMinutes), meta: meta(c.durationMinutes, c.priceCents), description: c.description ?? '', includes: [] }
       detailsAction = panelOn ? (
         <button type="button" autoFocus className="btn-primary w-full" onClick={() => { closeInfo(); bookTreatment(c, i + 1) }}>
           {bookLabel}
@@ -469,6 +485,28 @@ export function BookDirectStrip({ locale, treatments, promotions, panelOn }: Boo
             {tab === 'treatments' ? shownTreatments.map(treatmentRow) : promotions.map(promotionRow)}
           </ul>
         </div>
+
+        {panelOn && (
+          <div className="mt-5 md:mt-8">
+            <p className="text-[11px] uppercase tracking-[0.08em] text-warm-gray">{t('browse')}</p>
+            <div className="mt-2 flex flex-wrap gap-2">
+              {CATEGORY_SHORTCUTS.map((c, i) => (
+                <button
+                  key={c.key}
+                  type="button"
+                  onClick={() => openCategory(c.key, i + 1)}
+                  className={cn(
+                    'inline-flex min-h-11 items-center gap-1 rounded-full border border-beige-300 bg-white px-4 text-sm font-semibold text-dark transition-colors hover:border-gold-600',
+                    focusRing,
+                  )}
+                >
+                  {t(c.label)}
+                  <ChevronRight aria-hidden className="h-4 w-4 text-warm-gray-400" />
+                </button>
+              ))}
+            </div>
+          </div>
+        )}
 
         <Link
           href={`/${locale}/menu`}

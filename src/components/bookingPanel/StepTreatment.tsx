@@ -5,6 +5,7 @@ import { useTranslations } from 'next-intl'
 import { Check, ChevronDown, Clock, Info, Loader2, Plus, Star, Tag } from 'lucide-react'
 import { useBookingPanel } from '@/lib/bookingPanel/store'
 import { offeredAddons } from '@/lib/bookingPanel/addonMatch'
+import { matchCategory } from '@/lib/bookingPanel/entryCategory'
 import { FEATURES } from '@/lib/nav'
 import { couplesEligible } from '@/lib/bookingPanel/couplesStep'
 import { loadPromotionForPanel } from '@/lib/bookingPanel/entryOptions'
@@ -83,15 +84,30 @@ export function StepTreatment({ locale }: { locale: string }) {
   const forTwo = couplesWanted && couplesRes?.status === 'ok' ? couplesEligible(main, couplesRes.value) : NO_ROWS
 
   // The sections opened in the list. Before anything is chosen: the promotions and the
-  // recommendations open, the categories closed (owner, Dec 9 2026). Under a chosen
-  // treatment ("Añade otro tratamiento"): all closed, so its extras stay near.
+  // recommendations open, the categories closed (owner, Dec 9 2026) — or, opened from a
+  // homepage shortcut ("Faciales"), only that category, once the list has loaded (until
+  // then nothing, so nothing jumps). Under a chosen treatment ("Añade otro tratamiento"):
+  // all closed, so its extras stay near. `first` stays null until a section is tapped.
   const phase = treatments.length === 0 ? 'first' : 'more'
-  const [openSections, setOpenSections] = useState<{ first: string[]; more: string[] }>({
-    first: [PROMOTIONS_GROUP, RECOMMENDED_GROUP],
-    more: [],
-  })
-  const isOpen = (key: string) => openSections[phase].includes(key)
-  const toggleSection = (key: string) => setOpenSections((s) => ({ ...s, [phase]: toggled(s[phase], key) }))
+  const entryCategory = useBookingPanel((s) => s.category)
+  const entryMatch =
+    entryCategory && mainRes?.status === 'ok'
+      ? matchCategory(byCategory(addableTreatments(main, treatments)).map((g) => g.category).filter(Boolean), entryCategory)
+      : null
+  const firstOpen = !entryCategory
+    ? [PROMOTIONS_GROUP, RECOMMENDED_GROUP]
+    : mainRes === undefined
+      ? []
+      : entryMatch
+        ? [entryMatch]
+        : [PROMOTIONS_GROUP, RECOMMENDED_GROUP]
+  const [openSections, setOpenSections] = useState<{ first: string[] | null; more: string[] }>({ first: null, more: [] })
+  const opened = (p: typeof phase) => (p === 'first' ? (openSections.first ?? firstOpen) : openSections.more)
+  const isOpen = (key: string) => opened(phase).includes(key)
+  const toggleSection = (key: string) => {
+    const now = opened(phase)
+    setOpenSections((s) => ({ ...s, [phase]: toggled(now, key) }))
+  }
   // The promotions whose "Ver N tratamientos incluidos" is open, and what an ⓘ opened.
   const [openIncludes, setOpenIncludes] = useState<string[]>([])
   const [details, setDetails] = useState<OpenDetails | null>(null)
