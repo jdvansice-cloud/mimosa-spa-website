@@ -8,6 +8,7 @@ import {
   KNOWN_SPAS,
   addonSpaId,
   chooseSpa,
+  fallbackOfferIds,
   readRememberedSpa,
   rememberSpa,
   spasOffering,
@@ -79,7 +80,7 @@ export function StepSpa({ locale }: { locale: string }) {
         if (latestTap.current !== spa.id) return // a later tap won
         const panel = useBookingPanel.getState()
         // If that spa's add-on list can't be read, keep the add-ons rather than drop them blind.
-        const offeredIds = ids ?? panel.addons.map((a) => a.id)
+        const offeredIds = ids ?? fallbackOfferIds(panel)
         const sourceId = addonSpaId(panel.location?.id ?? null, remembered)
         const source = (spas ?? KNOWN_SPAS).find((s) => s.id === sourceId) ?? spa
         chooseSpa(panel, { id: spa.id, name: spa.name }, offeredIds, { id: source.id, name: source.name })

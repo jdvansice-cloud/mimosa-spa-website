@@ -91,6 +91,20 @@ interface SpaSetter {
 }
 
 /**
+ * The add-on ids to keep when a spa's add-on list can't be read: every picked
+ * add-on (couples: the booker's and the companion's). Single mode has no
+ * companion add-on, so its list is the picked add-ons alone.
+ */
+export function fallbackOfferIds(panel: {
+  addons: Array<{ id: number }>
+  companionAddon: { id: number } | null
+}): number[] {
+  const ids = panel.addons.map((a) => a.id)
+  if (panel.companionAddon && !ids.includes(panel.companionAddon.id)) ids.push(panel.companionAddon.id)
+  return ids
+}
+
+/**
  * Choose the spa in step 2. Step 1's add-ons came from `addonSource`'s list
  * before any spa was chosen, and the store's first `setLocation` drops nothing;
  * so a first choice of a different spa first records the source, and the second
