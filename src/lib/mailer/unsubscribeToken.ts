@@ -2,15 +2,25 @@ import crypto from 'crypto'
 import { createClient } from '@supabase/supabase-js'
 import { normalizeEmail, recordConsent } from './consent'
 
-// The signed "Darme de baja" link every marketing email carries. The token is
-// `${base64url(email)}.${hmac16}`; the HMAC is over the normalized address,
-// keyed by MAILER_SECRET. There is no default key: without the secret nothing
-// can be signed and nothing verifies.
+// The "Darme de baja" link every marketing email carries, and the one-click
+// List-Unsubscribe URL. The token is the normalized address encrypted with
+// AES-256-GCM: base64url(iv | ciphertext | tag), a random 12-byte IV per token
+// and a 16-byte tag. No address can be read from the link or from a request
+// log that records it (the owner's rule: no address in logs). The key is
+// derived from MAILER_SECRET (HKDF-SHA256 under a fixed label), never the
+// secret itself. Checked offline: any change to the token fails the tag.
+// There is no default key: without the secret nothing can be made and
+// nothing verifies. MAILER_SECRET must never change once emails are out:
+// every link already sent would stop working.
 
 const SITE = 'https://www.mimosaretreat.com'
+const KEY_LABEL = 'mimosa-mailer-unsubscribe-token-v1'
+const IV_BYTES = 12
+const TAG_BYTES = 16
+const BASE64URL = /^[A-Za-z0-9_-]+$/
 
-function mac(email: string, secret: string): string {
-  return crypto.createHmac('sha256', secret).update(email).digest('hex').slice(0, 16)
+function keyFrom(secret: string): Buffer {
+  return Buffer.from(crypto.hkdfSync('sha256', secret, Buffer.alloc(0), KEY_LABEL, 32))
 }
 
 export function signUnsubscribe(email: string): string {
@@ -18,24 +28,27 @@ export function signUnsubscribe(email: string): string {
   if (!secret) throw new Error('signUnsubscribe: MAILER_SECRET is not set')
   const normalized = normalizeEmail(email)
   if (!normalized) throw new Error('signUnsubscribe: not a usable email address')
-  return `${Buffer.from(normalized, 'utf8').toString('base64url')}.${mac(normalized, secret)}`
+  const iv = crypto.randomBytes(IV_BYTES)
+  const cipher = crypto.createCipheriv('aes-256-gcm', keyFrom(secret), iv, { authTagLength: TAG_BYTES })
+  const body = Buffer.concat([cipher.update(normalized, 'utf8'), cipher.final()])
+  return Buffer.concat([iv, body, cipher.getAuthTag()]).toString('base64url')
 }
 
-/** The address the token was signed for, or null for anything not valid. Never throws. */
+/** The address the token was made for, or null for anything not valid. Never throws. */
 export function verifyUnsubscribe(token: string): string | null {
   try {
     const secret = process.env.MAILER_SECRET
-    if (!secret || typeof token !== 'string') return null
-    const parts = token.split('.')
-    if (parts.length !== 2) return null
-    const [body, given] = parts
-    if (!body || given.length !== 16) return null
-    const email = normalizeEmail(Buffer.from(body, 'base64url').toString('utf8'))
-    if (!email) return null
-    const expected = Buffer.from(mac(email, secret))
-    const actual = Buffer.from(given)
-    if (expected.length !== actual.length || !crypto.timingSafeEqual(expected, actual)) return null
-    return email
+    if (!secret || typeof token !== 'string' || !BASE64URL.test(token)) return null
+    const raw = Buffer.from(token, 'base64url')
+    // Only the exact text that was made: a character whose unused bits differ decodes the same.
+    if (raw.length <= IV_BYTES + TAG_BYTES || raw.toString('base64url') !== token) return null
+    const decipher = crypto.createDecipheriv('aes-256-gcm', keyFrom(secret), raw.subarray(0, IV_BYTES), {
+      authTagLength: TAG_BYTES,
+    })
+    decipher.setAuthTag(raw.subarray(raw.length - TAG_BYTES))
+    const plain = Buffer.concat([decipher.update(raw.subarray(IV_BYTES, raw.length - TAG_BYTES)), decipher.final()]).toString('utf8')
+    const email = normalizeEmail(plain)
+    return email && email === plain ? email : null
   } catch {
     return null
   }
