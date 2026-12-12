@@ -749,6 +749,36 @@ describe('POST /api/checkout/reserve with an email offer code', () => {
     expect(await res.json()).toEqual({ ...BOOKED, emailOffer: { applied: true } })
   })
 
+  it('an offer name of 85 characters: noted cut to 80 with …, the use kept, applied', async () => {
+    offerRows.email_offers[0].offer_name = 'x'.repeat(85)
+
+    const res = await call(body({ offerCode: 'M7K2QX' }))
+
+    expect(res.status).toBe(200)
+    expect(sent().emailOffer).toEqual({ name: `${'x'.repeat(79)}…`, code: 'M7K2QX' })
+    expect(uses()).toEqual([expect.objectContaining({ code: 'M7K2QX', client_id: '100012345', appointment_id: 7001 })])
+    expect((await res.json()).emailOffer).toEqual({ applied: true })
+  })
+
+  it("an offer name with | goes with / (the note's separator)", async () => {
+    offerRows.email_offers[0].offer_name = 'Masaje | Facial'
+    await call(body({ offerCode: 'M7K2QX' }))
+    expect(sent().emailOffer).toEqual({ name: 'Masaje / Facial', code: 'M7K2QX' })
+  })
+
+  it('an offer with no name to note: booked without it, unavailable, no use kept', async () => {
+    offerRows.email_offers[0].offer_name = '   '
+
+    const res = await call(body({ offerCode: 'M7K2QX' }))
+
+    expect(res.status).toBe(200)
+    expect(sent()).not.toHaveProperty('emailOffer')
+    expect(uses()).toEqual([])
+    expect((await res.json()).emailOffer).toEqual({ applied: false, reason: 'unavailable' })
+    expect(logged()).toContain('100012345')
+    expect(logged()).toContain('M7K2QX')
+  })
+
   it('reads the code in any case, as the link does', async () => {
     await call(body({ offerCode: ' m7k2qx ' }))
     expect(sent().emailOffer).toEqual({ name: '90 al precio de 60', code: 'M7K2QX' })

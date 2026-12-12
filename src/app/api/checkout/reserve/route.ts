@@ -18,6 +18,7 @@ import { getAddons, getServices } from '@/lib/booking/mindbody'
 import { checkOffer, markOfferUsed, type OfferRefusal } from '@/lib/mailer/offers'
 import { hasEarlierVisit } from '@/lib/mailer/earlierVisit'
 import { sanitizeOfferCode } from '@/lib/bookingPanel/reservarParams'
+import { noteOffer } from '@/lib/booking/notes'
 
 export const dynamic = 'force-dynamic'
 
@@ -306,9 +307,16 @@ export async function POST(request: NextRequest) {
         appointmentDate,
         hasEarlierVisit: () => hasEarlierVisit(client, appointmentDate),
       })
-      if (check.ok) {
-        emailOffer = { name: check.offerName, code: check.code }
+      // The note's offer as the book route will read it (noteOffer, shared): a
+      // long name is cut, not dropped. An offer it cannot note (no name) is not
+      // applied and its use is not kept.
+      const note = check.ok ? noteOffer(check.offerName, check.code) : null
+      if (note) {
+        emailOffer = note
         offerAnswer = { applied: true }
+      } else if (check.ok) {
+        console.error('Reserve: the offer has no name to note; booking without it', { clientId: client, code: offerCode })
+        offerAnswer = { applied: false, reason: 'unavailable' }
       } else {
         offerAnswer = { applied: false, reason: check.reason }
       }

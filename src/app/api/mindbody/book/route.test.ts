@@ -1351,7 +1351,6 @@ describe('POST /api/mindbody/book, an email offer on the note', () => {
     ['null', null],
     ['no name', { code: 'M7K2QX' }],
     ['an empty name', { name: '   ', code: 'M7K2QX' }],
-    ['a name of 81 characters', { name: 'x'.repeat(81), code: 'M7K2QX' }],
     ['a name that is not text', { name: 42, code: 'M7K2QX' }],
     ['no code', { name: '90 al precio de 60' }],
     ['a code too short', { name: '90 al precio de 60', code: 'abc' }],
@@ -1366,6 +1365,17 @@ describe('POST /api/mindbody/book, an email offer on the note', () => {
   it('a name of 80 characters is taken, the code upper-cased', async () => {
     await post(aMassage({ emailOffer: { name: 'x'.repeat(80), code: 'm7k2qx' } }), theSitesOwnCredential)
     expect(notes()[0]).toBe(`Reservado en línea | Oferta email: ${'x'.repeat(80)} (M7K2QX)`)
+  })
+
+  it('a longer name is cut to 80 with …, never dropped', async () => {
+    const res = await post(aMassage({ emailOffer: { name: 'x'.repeat(85), code: 'M7K2QX' } }), theSitesOwnCredential)
+    expect(res.status).toBe(200)
+    expect(notes()[0]).toBe(`Reservado en línea | Oferta email: ${'x'.repeat(79)}… (M7K2QX)`)
+  })
+
+  it("a | in the name is written / (the note's separator)", async () => {
+    await post(aMassage({ emailOffer: { name: 'Masaje | Facial', code: 'M7K2QX' } }), theSitesOwnCredential)
+    expect(notes()[0]).toBe('Reservado en línea | Oferta email: Masaje / Facial (M7K2QX)')
   })
 
   describe('a booking for two', () => {

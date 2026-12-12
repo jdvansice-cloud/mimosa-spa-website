@@ -16,9 +16,8 @@ import {
   createRateLimitHeaders,
   RATE_LIMIT_BOOKING
 } from '@/lib/booking/rate-limit'
-import { buildAppointmentNotes } from '@/lib/booking/notes'
+import { buildAppointmentNotes, noteOffer } from '@/lib/booking/notes'
 import { sanitizeGiftCode } from '@/lib/giftshop/giftCode'
-import { sanitizeOfferCode } from '@/lib/bookingPanel/reservarParams'
 import { isInternalRequest } from '@/lib/booking/internalAuth'
 import { rescheduleTarget, type RescheduleTarget } from '@/lib/booking/rescheduleTarget'
 import { sessionClientId } from '@/lib/portal/ownClient'
@@ -139,18 +138,14 @@ interface EmailOfferNote { name: string; code: string }
 
 /**
  * The body's `emailOffer`, honoured only on the site's own call (the caller
- * passes it only then): a name of 1 to 80 characters (spaces collapsed) and a
- * code as an offer code is written. null when it is not so: the booking is
- * then made without it, never refused for it.
+ * passes it only then), read by noteOffer as the reserve route read it (a long
+ * name is cut, never dropped). null for a shape that is not an offer: the
+ * booking is then made without it, never refused for it.
  */
 function readEmailOffer(raw: unknown): EmailOfferNote | null {
   if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null
   const { name, code } = raw as Record<string, unknown>
-  if (typeof name !== 'string') return null
-  const cleanName = name.replace(/\s+/g, ' ').trim()
-  if (!cleanName || cleanName.length > 80) return null
-  const cleanCode = sanitizeOfferCode(code)
-  return cleanCode ? { name: cleanName, code: cleanCode } : null
+  return noteOffer(name, code)
 }
 
 /** The start as the bookings table keeps it (Panama's offset added when missing) and as the messages say it. */
