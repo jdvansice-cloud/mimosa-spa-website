@@ -9,13 +9,7 @@ import { latestConsentRows, normalizeEmail, recordConsent } from '@/lib/mailer/c
 import { readSettingsIfMigrated } from '@/lib/mailer/migrated'
 import { MAILER_FLOWS, writeFlowSettings, writeGlobal, type MailerSettings } from '@/lib/mailer/settings'
 import { unsubscribeHeaders, unsubscribeUrl } from '@/lib/mailer/unsubscribeToken'
-import {
-  MailerNotMigrated,
-  readArrocha,
-  readConsentCounts,
-  readFlowResults,
-  readTodayQueue,
-} from '@/lib/mailer/stats'
+import { readArrocha, readConsentCounts, readFlowResults, readTodayQueue } from '@/lib/mailer/stats'
 import type { MailerFlow, OfferSettings } from '@/lib/mailer/types'
 
 // The owner's mailer page (/admin/correos): every flow on or off and its gift,
@@ -37,12 +31,13 @@ const notMigrated = () => NextResponse.json({ error: NOT_MIGRATED, migrated: fal
 /**
  * An admin (requireAdmin), and not a branch desk: an admin locked to one
  * spa's gift cards has the 'admin' role too, but this page is the owner's.
+ * When who is signed in cannot be told, the answer is no.
  */
 async function denyUnlessFullAdmin(): Promise<Response | null> {
   const denied = await requireAdmin()
   if (denied) return denied
   const admin = await getGiftCardAdminContext()
-  if (admin?.locationConfigId) return NextResponse.json({ error: 'Acceso denegado' }, { status: 403 })
+  if (!admin || admin.locationConfigId) return NextResponse.json({ error: 'Acceso denegado' }, { status: 403 })
   return null
 }
 
@@ -100,10 +95,26 @@ async function readTreatments(db: SupabaseClient): Promise<Array<{ id: number; n
 }
 
 /**
+ * One section of the numbers, or null when its read failed (logged by name,
+ * never passed off as zeros). The settings and the controls never wait on it.
+ */
+async function section<T>(name: string, read: Promise<T>): Promise<T | null> {
+  try {
+    return await read
+  } catch (e) {
+    console.error(`[mailer] admin page: ${name} not read: ${noAddress(e instanceof Error ? e.message : String(e))}`)
+    return null
+  }
+}
+
+/**
  * GET /api/admin/mailer — the page's data: settings (every flow and the
- * pause), today's queue per flow, the last 7 and 30 days per flow, the yeses
- * by source, the Arrocha codes and sign-ups, and whether sending is set up.
- * Before the migration: `{ migrated: false }`.
+ * pause), the treatments the button can open, whether sending is set up, and
+ * the numbers: today's queue per flow, the last 7 and 30 days per flow, the
+ * yeses by source, the Arrocha codes and sign-ups. A numbers section that
+ * cannot be read comes back null with `statsError: true`; the settings still
+ * come, so the owner can always pause or switch a flow off. Only a failed
+ * settings read is a 500. Before the migration: `{ migrated: false }`.
  */
 export async function GET() {
   const denied = await denyUnlessFullAdmin()
@@ -111,31 +122,33 @@ export async function GET() {
 
   const db = service()
   const now = new Date()
+  let settings: MailerSettings | 'not migrated'
   try {
-    const settings = await readSettingsIfMigrated(db)
-    if (settings === 'not migrated') return NextResponse.json({ migrated: false })
-    const [today, results, consent, arrocha, treatments] = await Promise.all([
-      readTodayQueue(db, now),
-      readFlowResults(db, now),
-      readConsentCounts(db, now),
-      readArrocha(db, now),
-      readTreatments(db),
-    ])
-    return NextResponse.json({
-      migrated: true,
-      settings,
-      today,
-      results,
-      consent,
-      arrocha,
-      treatments,
-      configured: { mailerSecret: !!process.env.MAILER_SECRET, resend: isEmailConfigured() },
-    })
+    settings = await readSettingsIfMigrated(db)
   } catch (e) {
-    if (e instanceof MailerNotMigrated) return NextResponse.json({ migrated: false })
-    console.error(`[mailer] admin page read failed: ${noAddress(e instanceof Error ? e.message : String(e))}`)
-    return bad('No se pudieron leer los datos de correos', 500)
+    console.error(`[mailer] admin page: settings not read: ${noAddress(e instanceof Error ? e.message : String(e))}`)
+    return bad('No se pudieron leer los ajustes de correos', 500)
   }
+  if (settings === 'not migrated') return NextResponse.json({ migrated: false })
+
+  const [today, results, consent, arrocha, treatments] = await Promise.all([
+    section('today', readTodayQueue(db, now)),
+    section('results', readFlowResults(db, now)),
+    section('consent', readConsentCounts(db, now)),
+    section('arrocha', readArrocha(db, now)),
+    readTreatments(db),
+  ])
+  return NextResponse.json({
+    migrated: true,
+    settings,
+    treatments,
+    configured: { mailerSecret: !!process.env.MAILER_SECRET, resend: isEmailConfigured() },
+    today,
+    results,
+    consent,
+    arrocha,
+    statsError: [today, results, consent, arrocha].some((v) => v === null),
+  })
 }
 
 /**

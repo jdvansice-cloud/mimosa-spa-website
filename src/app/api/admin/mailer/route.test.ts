@@ -93,6 +93,19 @@ describe('who may use it', () => {
     expect(email.sendEmail).not.toHaveBeenCalled()
   })
 
+  it('refuses when who is signed in cannot be told (no admin context): it fails closed', async () => {
+    const before = JSON.stringify(state.tables)
+    session.ctx = null
+    expect((await get()).status).toBe(403)
+    expect((await put({ flow: 'birthday', enabled: true, offer: OFFER })).status).toBe(403)
+    expect((await post({ action: 'pause' })).status).toBe(403)
+    expect((await post({ action: 'set_no', email: 'ana@example.com' })).status).toBe(403)
+    expect((await post({ action: 'campaign_code', code: 'ARROCHA', offerName: 'X', weekdays: [1], validUntil: '2027-01-31', promotionId: null })).status).toBe(403)
+    expect((await post({ action: 'test', flow: 'birthday' })).status).toBe(403)
+    expect(JSON.stringify(state.tables)).toBe(before)
+    expect(email.sendEmail).not.toHaveBeenCalled()
+  })
+
   it('refuses a branch desk (an admin locked to one spa\'s gift cards): the page is the owner\'s', async () => {
     const before = JSON.stringify(state.tables)
     session.ctx = { userId: 'u2', email: 'desk@mimosa.example', locationConfigId: 'cfg-cde' }
@@ -450,16 +463,51 @@ describe('GET: the page\'s numbers', () => {
     expect(body.arrocha.mailchimpSignups).toEqual({ days7: 1, days30: 2 })
   })
 
-  it('answers 500 with no detail when a read fails', async () => {
-    captureLog()
+  it('still gives the settings, the pause and the treatments when a numbers read fails: that section is null, never zeros, and the rest stand', async () => {
+    const log = captureLog()
     state.wrap = (c) => {
       const client = c as SupabaseClient
       return { ...client, from: (t: string) => (t === 'email_events' ? fakeSupabase({}, { readFails: () => true }).from(t) : client.from(t)) }
     }
+    state.tables.mailer_settings = seedSettings({ paused: true, pausedReason: '3 rebotes' })
+    state.tables.treatment_settings = [{ mindbody_service_id: 418, service_name: 'Facial express', is_visible: true }]
     state.tables.email_sends = [
       { id: 's1', email: 'a@x.com', client_id: '1', flow: 'birthday', step: 1, status: 'sent', skip_reason: null, offer_code: 'C1', resend_id: 'r1', scheduled_for: NOW, sent_at: NOW, created_at: NOW },
     ]
+
+    const res = await get()
+
+    expect(res.status).toBe(200)
+    const body = await res.json()
+    expect(body.migrated).toBe(true)
+    expect(body.settings.global).toMatchObject({ paused: true, pausedReason: '3 rebotes' })
+    expect(body.settings.flows.birthday.offer).toEqual(OFFER)
+    expect(body.treatments).toEqual([{ id: 418, name: 'Facial express' }])
+    expect(body.configured).toEqual({ mailerSecret: true, resend: true })
+    expect(body.statsError).toBe(true)
+    expect(body.results).toBeNull()
+    // The sections that do not read the events still come back.
+    expect(body.today.counts.birthday.sent).toBe(1)
+    expect(body.consent).not.toBeNull()
+    expect(body.arrocha).not.toBeNull()
+    expect(log()).toMatch(/results/)
+    expect(log()).not.toMatch(/@/)
+  })
+
+  it('says no section failed when every read answered', async () => {
+    const body = await (await get()).json()
+    expect(body.statsError).toBe(false)
+    expect(body.results).not.toBeNull()
+  })
+
+  it('answers 500 when the settings themselves cannot be read', async () => {
+    captureLog()
+    state.wrap = (c) => {
+      const client = c as SupabaseClient
+      return { ...client, from: (t: string) => (t === 'mailer_settings' ? fakeSupabase({}, { readFails: () => true }).from(t) : client.from(t)) }
+    }
     const res = await get()
     expect(res.status).toBe(500)
+    expect((await res.json()).settings).toBeUndefined()
   })
 })

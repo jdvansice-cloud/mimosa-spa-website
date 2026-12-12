@@ -14,7 +14,8 @@ import {
   type VisitRow,
 } from '@/lib/mailer/audience'
 import { latestConsent, normalizeEmail } from '@/lib/mailer/consent'
-import { isNotMigrated, readSettingsIfMigrated } from '@/lib/mailer/migrated'
+import { readSettingsIfMigrated } from '@/lib/mailer/migrated'
+import { chunks, fail, MailerNotMigrated, readAll, type DbError } from '@/lib/mailer/readAll'
 import { newPersonalCode } from '@/lib/mailer/offers'
 import { isPlaceholderEmail } from '@/lib/mailer/placeholders'
 import { MAILER_FLOWS, type MailerSettings } from '@/lib/mailer/settings'
@@ -22,8 +23,6 @@ import type { MailerFlow } from '@/lib/mailer/types'
 
 export const maxDuration = 300
 
-/** Rows asked for per read; every read goes on until a page comes back empty (the server's cap may be lower). */
-const PAGE = 1000
 /** Ids or addresses per `.in()` filter. */
 const IN_CHUNK = 500
 /** How far back appointments are read: past the win-back catch-up's 540 days. */
@@ -32,9 +31,6 @@ const VISIT_STATUSES = ['Completed', 'Arrived', 'Booked', 'Confirmed']
 /** How far back sends are read for the limits (30 days, plus the 48 hours a queued row may wait). */
 const RECENT_DAYS = 32
 const CODE_TRIES = 5
-
-type DbError = { code?: string | null; message: string }
-type Page<T> = PromiseLike<{ data: T[] | null; error: DbError | null }>
 
 interface ClientRow {
   id: string
@@ -53,40 +49,9 @@ interface Due {
 type Planned = Candidate & Pick<Due, 'lastVisit' | 'catchUp'>
 type FlowResult = 'off' | 'no offer set' | { queued: number; holdout: number; skipped: number; waiting?: number }
 
-/** The mailer's tables or columns are not in the database yet. */
-class NotMigrated extends Error {}
-
 // Any address in a message is written as [address]: the log names people by
 // Mindbody client id only.
 const noAddress = (s: string) => s.replace(/\S+@\S+/g, '[address]')
-
-function chunks<T>(list: T[], size: number): T[][] {
-  const out: T[][] = []
-  for (let i = 0; i < list.length; i += size) out.push(list.slice(i, i + size))
-  return out
-}
-
-function fail(error: DbError, what: string): never {
-  if (isNotMigrated(error)) throw new NotMigrated(what)
-  throw new Error(`${what}: ${error.message}`)
-}
-
-/**
- * Every row of a read, page by page in a fixed order (a unique column last),
- * moving on by the rows received until a page comes back empty: a short page
- * alone cannot tell the end from a server cap lower than the page asked for.
- */
-async function readAll<T>(what: string, page: (from: number, to: number) => unknown): Promise<T[]> {
-  const out: T[] = []
-  for (let from = 0; ; ) {
-    const { data, error } = await (page(from, from + PAGE - 1) as Page<T>)
-    if (error) fail(error, what)
-    const rows = data ?? []
-    if (rows.length === 0) return out
-    out.push(...rows)
-    from += rows.length
-  }
-}
 
 const keyOf = (r: { client_id?: unknown; clientId?: unknown; flow: unknown; step: unknown; period: unknown }) =>
   `${String(r.client_id ?? r.clientId)}|${String(r.flow)}|${Number(r.step)}|${String(r.period)}`
@@ -412,7 +377,7 @@ export async function GET(request: NextRequest) {
     console.info(`[mailer] planner ${today}: ${summary}${catchUp ? `; ${waiting} catch-up waiting` : ''}`)
     return NextResponse.json({ today, flows })
   } catch (e) {
-    if (e instanceof NotMigrated) return NextResponse.json({ skipped: 'not migrated' })
+    if (e instanceof MailerNotMigrated) return NextResponse.json({ skipped: 'not migrated' })
     console.error(`[mailer] planner failed: ${noAddress(e instanceof Error ? e.message : String(e))}`)
     return NextResponse.json({ error: 'planner failed' }, { status: 500 })
   }

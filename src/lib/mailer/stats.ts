@@ -1,6 +1,6 @@
 import type { SupabaseClient } from '@supabase/supabase-js'
 import { addDays, panamaToday } from '@/lib/bookingPanel/dates'
-import { isNotMigrated } from './migrated'
+import { chunks, fail, readAll, type DbError } from './readAll'
 import { MAILER_FLOWS } from './settings'
 import type { ConsentSource, MailerFlow, SendStatus } from './types'
 
@@ -185,43 +185,8 @@ export function campaignResults(i: {
 
 // ---------- reads ----------
 
-/** The mailer's tables are not in the database yet (its migration has not been run). */
-export class MailerNotMigrated extends Error {}
-
-type DbError = { code?: string | null; message: string }
-type Page<T> = PromiseLike<{ data: T[] | null; error: DbError | null }>
-
-const PAGE = 1000
 /** Ids per `.in()` filter: 200 uuids keep the request line near 8 KB. */
 const IN_CHUNK = 200
-
-function fail(error: DbError, what: string): never {
-  if (isNotMigrated(error)) throw new MailerNotMigrated(what)
-  throw new Error(`${what}: ${error.message}`)
-}
-
-function chunks<T>(list: T[], size: number): T[][] {
-  const out: T[][] = []
-  for (let i = 0; i < list.length; i += size) out.push(list.slice(i, i + size))
-  return out
-}
-
-/**
- * Every row of a read, page by page in a fixed order (a unique column last),
- * moving on by the rows received until a page comes back empty: a short page
- * alone cannot tell the end from a server cap lower than the page asked for.
- */
-async function readAll<T>(what: string, page: (from: number, to: number) => unknown): Promise<T[]> {
-  const out: T[] = []
-  for (let from = 0; ; ) {
-    const { data, error } = await (page(from, from + PAGE - 1) as Page<T>)
-    if (error) fail(error, what)
-    const rows = data ?? []
-    if (rows.length === 0) return out
-    out.push(...rows)
-    from += rows.length
-  }
-}
 
 async function readCompletedVisits(db: SupabaseClient, clientIds: string[], from: string): Promise<CompletedVisit[]> {
   const out: CompletedVisit[] = []

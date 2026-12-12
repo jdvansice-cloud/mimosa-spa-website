@@ -18,12 +18,14 @@ import type { ConsentSource, MailerFlow, OfferSettings } from '@/lib/mailer/type
 interface PageData {
   migrated: true
   settings: MailerSettings
-  today: { date: string; counts: Record<MailerFlow, QueueCount> }
-  results: { days7: FlowResult[]; days30: FlowResult[] }
-  consent: ConsentCounts
-  arrocha: { campaigns: CampaignResult[]; mailchimpSignups: { days7: number; days30: number } }
   treatments: Array<{ id: number; name: string }>
   configured: { mailerSecret: boolean; resend: boolean }
+  // The numbers: a section that could not be read is null (never zeros), and statsError is true.
+  today: { date: string; counts: Record<MailerFlow, QueueCount> } | null
+  results: { days7: FlowResult[]; days30: FlowResult[] } | null
+  consent: ConsentCounts | null
+  arrocha: { campaigns: CampaignResult[]; mailchimpSignups: { days7: number; days30: number } } | null
+  statsError: boolean
 }
 interface Promotion {
   id: string
@@ -102,6 +104,11 @@ async function call(method: 'POST' | 'PUT', body: unknown): Promise<Record<strin
   return json
 }
 
+/** Where a section of the numbers could not be read: said plainly, never shown as zeros. */
+function NumbersMissing() {
+  return <p className="text-sm text-red-700">No se pudieron cargar los números. Pulsa Actualizar para intentarlo de nuevo.</p>
+}
+
 function StatusLine({ status }: { status: Status }) {
   if (!status) return null
   return <span className={cn('text-sm', status.ok ? 'text-green-700' : 'text-red-700')}>{status.text}</span>
@@ -157,11 +164,13 @@ function TabButton({ active, onClick, icon: Icon, label }: { active: boolean; on
 // ---------- Flujos ----------
 
 function FlowCard({
-  flow, settings, today, week, treatments, catchupUntil, disabled, onSaved,
+  flow, settings, today, week, numbersMissing, treatments, catchupUntil, disabled, onSaved,
 }: {
   flow: MailerFlow
   settings: { enabled: boolean; offer: OfferSettings }
   today: QueueCount | null
+  /** Today's queue or the week's results could not be read. */
+  numbersMissing: boolean
   week: FlowResult | null
   treatments: Array<{ id: number; name: string }>
   catchupUntil: string | null
@@ -292,6 +301,7 @@ function FlowCard({
         La prueba llega a tu propio correo con el código PRUEBA. Su enlace &quot;Darme de baja&quot; es real: si lo usas, tu correo deja de recibir ofertas.
       </p>
 
+      {numbersMissing && <div className="border-t border-beige pt-3"><NumbersMissing /></div>}
       {(today || week) && (
         <div className="grid gap-2 border-t border-beige pt-3 text-sm sm:grid-cols-2">
           {today && (
@@ -313,7 +323,7 @@ function FlowCard({
 
 // ---------- Consentimiento ----------
 
-function ConsentTab({ consent, disabled }: { consent: ConsentCounts | null; disabled: boolean }) {
+function ConsentTab({ consent, missing, disabled }: { consent: ConsentCounts | null; missing: boolean; disabled: boolean }) {
   const [address, setAddress] = useState('')
   const [busy, setBusy] = useState(false)
   const [found, setFound] = useState<{ found: boolean; status?: string; source?: ConsentSource; at?: string } | null>(null)
@@ -356,7 +366,8 @@ function ConsentTab({ consent, disabled }: { consent: ConsentCounts | null; disa
         <p className="mt-1 text-sm text-warm-gray-500">
           Respuestas registradas por origen. Una misma persona puede tener varias; manda la más reciente.
         </p>
-        <table className="mt-3 w-full text-sm">
+        {missing && <div className="mt-3"><NumbersMissing /></div>}
+        <table className={cn('mt-3 w-full text-sm', !consent && 'hidden')}>
           <thead>
             <tr className="border-b border-beige text-left text-xs text-warm-gray-500">
               <th className="py-2 font-medium">Origen</th>
@@ -415,9 +426,11 @@ function ConsentTab({ consent, disabled }: { consent: ConsentCounts | null; disa
 // ---------- Arrocha ----------
 
 function ArrochaTab({
-  arrocha, promotions, disabled, onSaved,
+  arrocha, missing, promotions, disabled, onSaved,
 }: {
   arrocha: PageData['arrocha'] | null
+  /** The codes' numbers and the sign-ups could not be read. */
+  missing: boolean
   promotions: Promotion[]
   disabled: boolean
   onSaved: () => void
@@ -468,7 +481,9 @@ function ArrochaTab({
         <p className="mt-1 text-sm text-warm-gray-500">
           Un código compartido, solo para la primera visita y una vez por cliente. &quot;Vinieron&quot;: clientes con una cita completada hasta 30 días después de usarlo.
         </p>
-        {arrocha && arrocha.campaigns.length > 0 ? (
+        {missing ? (
+          <div className="mt-3"><NumbersMissing /></div>
+        ) : arrocha && arrocha.campaigns.length > 0 ? (
           <div className="mt-3 overflow-x-auto">
             <table className="w-full min-w-[640px] text-sm">
               <thead>
@@ -551,7 +566,7 @@ function ArrochaTab({
 
 // ---------- Resultados ----------
 
-function ResultsTab({ results }: { results: PageData['results'] | null }) {
+function ResultsTab({ results, missing }: { results: PageData['results'] | null; missing: boolean }) {
   const [window_, setWindow] = useState<'days7' | 'days30'>('days7')
   const rows = results?.[window_] ?? []
   return (
@@ -572,7 +587,8 @@ function ResultsTab({ results }: { results: PageData['results'] | null }) {
         El grupo de comparación (1 de cada 10) no recibe el correo: si los que lo recibieron vuelven más, el correo funciona.
         Los &quot;posiblemente enviados&quot; no se cuentan.
       </p>
-      <div className="overflow-x-auto">
+      {missing && <NumbersMissing />}
+      <div className={cn('overflow-x-auto', !results && 'hidden')}>
         <table className="w-full min-w-[760px] text-sm">
           <thead>
             <tr className="border-b border-beige text-left text-xs text-warm-gray-500">
@@ -675,7 +691,7 @@ export default function AdminMailerPage() {
     }
   }
 
-  const week = (flow: MailerFlow) => data?.results.days7.find((r) => r.flow === flow) ?? null
+  const week = (flow: MailerFlow) => data?.results?.days7.find((r) => r.flow === flow) ?? null
 
   return (
     <AdminPage
@@ -714,6 +730,13 @@ export default function AdminMailerPage() {
               {!data.configured.resend && 'Falta la clave de Resend. '}
               Mientras falte, no se envía ningún correo de ofertas, aunque un flujo esté encendido.
             </p>
+          </div>
+        )}
+
+        {data?.statsError && (
+          <div className="flex items-start gap-3 rounded-lg border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-900">
+            <AlertTriangle className="mt-0.5 h-5 w-5 shrink-0" />
+            <p>No se pudieron cargar algunos números. Los controles funcionan: puedes pausar el envío o apagar un flujo. Pulsa Actualizar para intentarlo de nuevo.</p>
           </div>
         )}
 
@@ -766,8 +789,9 @@ export default function AdminMailerPage() {
                     key={flow}
                     flow={flow}
                     settings={data?.settings.flows[flow] ?? SEED_FLOW}
-                    today={data?.today.counts[flow] ?? null}
+                    today={data?.today?.counts[flow] ?? null}
                     week={week(flow)}
+                    numbersMissing={!!data && (data.today === null || data.results === null)}
                     treatments={data?.treatments ?? []}
                     catchupUntil={global?.winbackCatchupUntil ?? null}
                     disabled={disabled}
@@ -776,9 +800,9 @@ export default function AdminMailerPage() {
                 ))}
               </div>
             )}
-            {tab === 'consentimiento' && <ConsentTab consent={data?.consent ?? null} disabled={disabled} />}
-            {tab === 'arrocha' && <ArrochaTab arrocha={data?.arrocha ?? null} promotions={promotions} disabled={disabled} onSaved={load} />}
-            {tab === 'resultados' && <ResultsTab results={data?.results ?? null} />}
+            {tab === 'consentimiento' && <ConsentTab consent={data?.consent ?? null} missing={!!data && data.consent === null} disabled={disabled} />}
+            {tab === 'arrocha' && <ArrochaTab arrocha={data?.arrocha ?? null} missing={!!data && data.arrocha === null} promotions={promotions} disabled={disabled} onSaved={load} />}
+            {tab === 'resultados' && <ResultsTab results={data?.results ?? null} missing={!!data && data.results === null} />}
           </>
         )}
       </div>

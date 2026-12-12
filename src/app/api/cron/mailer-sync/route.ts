@@ -15,15 +15,14 @@ import {
   type MailchimpConfig,
   type MailchimpMember,
 } from '@/lib/mailer/mailchimp'
-import { isNotMigrated, readSettingsIfMigrated } from '@/lib/mailer/migrated'
+import { readSettingsIfMigrated } from '@/lib/mailer/migrated'
+import { chunks, fail, MailerNotMigrated, readAll } from '@/lib/mailer/readAll'
 import { isPlaceholderEmail } from '@/lib/mailer/placeholders'
 import { writeGlobal } from '@/lib/mailer/settings'
 import type { ConsentStatus } from '@/lib/mailer/types'
 
 export const maxDuration = 300
 
-/** Rows asked for per read; every read goes on until a page comes back empty (the server's cap may be lower). */
-const PAGE = 1000
 /** Ids, codes or addresses per `.in()` filter. */
 const IN_CHUNK = 500
 /** Addresses per mb_clients lookup: each is an `ilike` in the query string. */
@@ -45,9 +44,6 @@ const MAX_RECORDS_PER_ADDRESS = 10
 const LOGGED_IDS = 10
 const VISITED = ['Completed', 'Arrived']
 
-type DbError = { code?: string | null; message: string }
-type Page<T> = PromiseLike<{ data: T[] | null; error: DbError | null }>
-
 interface ClientRow {
   id: string
   email: string | null
@@ -60,43 +56,12 @@ interface AnswerRow {
   at: string
 }
 
-/** The mailer's tables or columns are not in the database yet. */
-class NotMigrated extends Error {}
-
 // Any address in a message is written as [address]: the log names people by
 // Mindbody client id only.
 const noAddress = (s: string) => s.replace(/\S+@\S+/g, '[address]')
 const messageOf = (e: unknown) => noAddress(e instanceof Error ? e.message : String(e))
 
 const unique = <T>(list: T[]): T[] => [...new Set(list)]
-
-function chunks<T>(list: T[], size: number): T[][] {
-  const out: T[][] = []
-  for (let i = 0; i < list.length; i += size) out.push(list.slice(i, i + size))
-  return out
-}
-
-function fail(error: DbError, what: string): never {
-  if (isNotMigrated(error)) throw new NotMigrated(what)
-  throw new Error(`${what}: ${error.message}`)
-}
-
-/**
- * Every row of a read, page by page in a fixed order (a unique column last),
- * moving on by the rows received until a page comes back empty: a short page
- * alone cannot tell the end from a server cap lower than the page asked for.
- */
-async function readAll<T>(what: string, page: (from: number, to: number) => unknown): Promise<T[]> {
-  const out: T[] = []
-  for (let from = 0; ; ) {
-    const { data, error } = await (page(from, from + PAGE - 1) as Page<T>)
-    if (error) fail(error, what)
-    const rows = data ?? []
-    if (rows.length === 0) return out
-    out.push(...rows)
-    from += rows.length
-  }
-}
 
 /**
  * Runs `work` on every item, `limit` at a time. A failing item does not stop
@@ -576,7 +541,7 @@ export async function GET(request: NextRequest) {
       try {
         steps[name] = await work()
       } catch (e) {
-        if (e instanceof NotMigrated) throw e
+        if (e instanceof MailerNotMigrated) throw e
         failed.push(name)
         console.error(`[mailer] Mailchimp sync: step ${name} failed: ${messageOf(e)}`)
       }
@@ -603,7 +568,7 @@ export async function GET(request: NextRequest) {
     if (failed.length > 0) return NextResponse.json({ error: 'sync failed', failed, since, steps }, { status: 500 })
     return NextResponse.json({ since, syncedTo: started.toISOString(), steps })
   } catch (e) {
-    if (e instanceof NotMigrated) return NextResponse.json({ skipped: 'not migrated' })
+    if (e instanceof MailerNotMigrated) return NextResponse.json({ skipped: 'not migrated' })
     console.error(`[mailer] Mailchimp sync failed: ${messageOf(e)}`)
     return NextResponse.json({ error: 'sync failed' }, { status: 500 })
   }
