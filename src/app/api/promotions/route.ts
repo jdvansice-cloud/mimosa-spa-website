@@ -28,7 +28,7 @@ function dropHomeCaches() {
 
 // GET /api/promotions - Fetch all promotions
 // Query params:
-//   active=false - Include inactive/expired promotions, and link-only ones (the admin's full list)
+//   active=false - Include inactive/expired promotions, and link-only ones (the admin's full list: admins only)
 //   id=<uuid> - Fetch a single promotion by ID (a link-only one too)
 // The site's lists (active only) never show a link-only promotion (`hidden`):
 // it is reached only by its id, from an email's link.
@@ -52,6 +52,13 @@ export async function GET(request: NextRequest) {
       }
 
       return NextResponse.json({ data })
+    }
+
+    // The full list shows link-only promotions (their ids open them at their
+    // price), so it is the admin page's alone.
+    if (!activeOnly) {
+      const denied = await requireAdmin()
+      if (denied) return denied
     }
 
     // Auto-deactivate expired promotions

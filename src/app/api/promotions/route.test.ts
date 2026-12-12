@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
-import { NextRequest } from 'next/server'
+import { NextRequest, NextResponse } from 'next/server'
 
 // A promotion lasts until the end of its last day in Panama (UTC-5), not in UTC.
 
@@ -9,7 +9,9 @@ vi.mock('@supabase/supabase-js', async () => {
   const { fakeSupabase } = await import('@/lib/testing/fakeSupabase')
   return { createClient: () => fakeSupabase(tables) }
 })
-vi.mock('@/lib/auth/require-admin', () => ({ requireAdmin: async () => null }))
+// An admin unless a test says otherwise.
+const admin = vi.hoisted(() => ({ requireAdmin: vi.fn(async (): Promise<Response | null> => null) }))
+vi.mock('@/lib/auth/require-admin', () => admin)
 const revalidateTag = vi.hoisted(() => vi.fn())
 vi.mock('next/cache', () => ({ revalidateTag, unstable_cache: (fn: unknown) => fn }))
 
@@ -21,6 +23,7 @@ const listed = async () => {
 }
 
 beforeEach(() => {
+  admin.requireAdmin.mockReset().mockImplementation(async () => null)
   // The route keeps its client, so the rows are replaced in place.
   tables.promotions = [{ id: 'p1', title_es: 'Promo Navidad', is_active: true, valid_from: '2026-12-01', valid_until: '2026-12-24', sort_order: 0 }]
   vi.useFakeTimers()
@@ -83,6 +86,19 @@ describe('GET /api/promotions and link-only promotions', () => {
   it('the admin\'s full list (?active=false) keeps it, so it can be edited', async () => {
     const res = await GET(new NextRequest('https://mimosa.example/api/promotions?active=false'))
     expect(((await res.json()).data as Array<{ id: string }>).map((p) => p.id)).toEqual(['visible', 'oferta'])
+  })
+
+  it('the full list is the admin\'s only: anyone else gets the refusal and no rows', async () => {
+    admin.requireAdmin.mockResolvedValueOnce(NextResponse.json({ error: 'No autorizado' }, { status: 401 }))
+    const res = await GET(new NextRequest('https://mimosa.example/api/promotions?active=false'))
+    expect(res.status).toBe(401)
+    expect((await res.json()).data).toBeUndefined()
+  })
+
+  it('the public active list asks for no sign-in', async () => {
+    admin.requireAdmin.mockClear()
+    expect(await listed()).toEqual(['visible'])
+    expect(admin.requireAdmin).not.toHaveBeenCalled()
   })
 
   it('rows read before the column existed are all listed', async () => {

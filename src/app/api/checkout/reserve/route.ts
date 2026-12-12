@@ -11,6 +11,8 @@ import {
 } from '@/lib/booking/rate-limit'
 import { paymentChoices } from '@/lib/bookingPanel/paymentChoices'
 import { isPromoBookableOnline } from '@/lib/promotions/quantities'
+import { normalizeWeekdays } from '@/lib/promotions/visibility'
+import { dayAllowed } from '@/lib/bookingPanel/dates'
 import { FEATURES, SITE_URL } from '@/lib/nav'
 import { companionNameOk, isCouplesLength, type CouplesLength } from '@/lib/booking/couples'
 import { couplesTreatmentIds } from '@/lib/booking/couplesSettings'
@@ -227,8 +229,8 @@ export async function POST(request: NextRequest) {
   }
 
   // A promotion is loaded here, never taken on the caller's word: it skips the
-  // peak rule, so a claimed one must be real, current, bookable online and
-  // fully present among the requested services.
+  // peak rule, so a claimed one must be real, current, bookable online, on one
+  // of its allowed days and fully present among the requested services.
   let promotionName: string | undefined
   let promoServiceIds: number[] | undefined
   if (body.promotion) {
@@ -253,6 +255,9 @@ export async function POST(request: NextRequest) {
       !(promo.valid_until && promo.valid_until < today) &&
       !(promo.valid_from && promo.valid_from > today) &&
       isPromoBookableOnline(promo) &&
+      // Its allowed days (a link-only offer, Monday to Thursday), on the
+      // appointment's Panama date. select('*'): absent before 20261212_mailer.sql, any day.
+      dayAllowed(body.startDateTime.slice(0, 10), normalizeWeekdays(promo.weekdays)) &&
       ids.length > 0 &&
       ids.every((id) => Number.isFinite(id) && requested.has(id))
     if (!valid) return NextResponse.json({ error: 'promotion_invalid' }, { status: 400 })

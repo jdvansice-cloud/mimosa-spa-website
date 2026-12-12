@@ -202,6 +202,35 @@ describe('POST /api/checkout/reserve', () => {
     expect(fetchMock).not.toHaveBeenCalled()
   })
 
+  // A promotion offered on some days only (a link-only offer, Monday to Thursday)
+  // is never taken on the caller's word for another day.
+  describe('a promotion\'s allowed days', () => {
+    const THURSDAY = '2026-12-17T10:00:00'
+    const LATER_FRIDAY = '2026-12-18T10:00:00'
+
+    it('refuses a Monday-to-Thursday promotion on a Friday like an invalid one, and books nothing', async () => {
+      db.promo = { data: { ...PROMO, weekdays: [1, 2, 3, 4] }, error: null }
+      const res = await call(body({ startDateTime: LATER_FRIDAY, services: TWO, promotion: { id: PROMO_ID } }))
+      expect(res.status).toBe(400)
+      expect(await res.json()).toEqual({ error: 'promotion_invalid' })
+      expect(fetchMock).not.toHaveBeenCalled()
+    })
+
+    it('books it on a Thursday', async () => {
+      db.promo = { data: { ...PROMO, weekdays: [1, 2, 3, 4] }, error: null }
+      const res = await call(body({ startDateTime: THURSDAY, services: TWO, promotion: { id: PROMO_ID } }))
+      expect(res.status).toBe(200)
+      expect(JSON.parse(fetchMock.mock.calls[0][1].body).promotionName).toBe('Dos x uno')
+    })
+
+    it('books a promotion read before the column existed on any day', async () => {
+      db.promo = { data: PROMO, error: null }
+      const res = await call(body({ startDateTime: LATER_FRIDAY, services: TWO, promotion: { id: PROMO_ID } }))
+      expect(res.status).toBe(200)
+      expect(fetchMock).toHaveBeenCalled()
+    })
+  })
+
   it('accepts extra services next to the promotion', async () => {
     const res = await call(body({ services: [...TWO, { sessionTypeId: 99 }], promotion: { id: PROMO_ID } }))
     expect(res.status).toBe(200)
