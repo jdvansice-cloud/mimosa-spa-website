@@ -6,7 +6,7 @@ import { Loader2 } from 'lucide-react'
 import { SignIn } from '@/components/signin/SignIn'
 import { WhatsAppBookingLink } from '@/components/shared/WhatsAppBookingLink'
 import { loadPromotionForPanel, treatmentById } from '@/lib/bookingPanel/entryOptions'
-import { PROMO_STORAGE_KEY, parseReservarParams, type ReservarOpen } from '@/lib/bookingPanel/reservarParams'
+import { OFFER_CODE_STORAGE_KEY, PROMO_STORAGE_KEY, parseReservarParams, type ReservarOpen } from '@/lib/bookingPanel/reservarParams'
 import {
   CHANGE_ON_WHATSAPP,
   MULTI_VISIT_LINE,
@@ -32,7 +32,8 @@ import { loadCouplesTreatments, loadServices, markSignedIn } from './usePanelDat
 //                  answers 200 (so the client is signed in). Before that, a
 //                  frame like the panel's shows the sign-in, the refusals
 //                  (with WhatsApp) or a failure to retry.
-//  - ?promo= and ?gc= are kept in sessionStorage as today.
+//  - ?promo= and ?gc= are kept in sessionStorage as today; ?oferta= (an email's
+//    offer code) the same way, for checkout to check and send with the booking.
 
 type Gate =
   | { at: 'sign-in'; appointmentId: number }
@@ -177,6 +178,7 @@ export function ReservarParams({ locale }: { locale: string }) {
     handled.current = key
     store(PROMO_STORAGE_KEY, query.promoCode)
     store(GIFT_CODE_STORAGE_KEY, query.giftCode)
+    store(OFFER_CODE_STORAGE_KEY, query.offerCode)
     // Nothing asked: the panel opens on the treatment list, as every Reservar does.
     if (!query.open) {
       useBookingPanel.getState().open({ entry: 'reservar' })

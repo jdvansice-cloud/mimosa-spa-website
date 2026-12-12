@@ -12,6 +12,8 @@ export interface ReserveRequestBody {
   startDateTime: string
   promotion?: { id: string }
   giftCode?: string
+  /** An offer code from an email (`?oferta=`): the reserve route checks it and, when it holds, notes it on the appointment. */
+  offerCode?: string
   /** A couples appointment: the companion's name (typed at checkout) and treatment; `services` is the booker's. */
   couples?: {
     companionName: string
@@ -32,7 +34,12 @@ export interface ReserveRequestBody {
  * two), and a missing name goes empty for the route to refuse. The companion's
  * treatment goes by id and name only (the route reads its length itself).
  */
-export function reserveRequestBody(session: BagSession, giftCode: string | null, companionName?: string): ReserveRequestBody {
+export function reserveRequestBody(
+  session: BagSession,
+  giftCode: string | null,
+  companionName?: string,
+  offerCode?: string | null,
+): ReserveRequestBody {
   const couples = session.couples
   return {
     locationId: session.locationId,
@@ -47,6 +54,7 @@ export function reserveRequestBody(session: BagSession, giftCode: string | null,
     startDateTime: session.startDateTime,
     ...(session.promotionId ? { promotion: { id: session.promotionId } } : {}),
     ...(giftCode ? { giftCode } : {}),
+    ...(offerCode ? { offerCode } : {}),
     ...(couples
       ? {
           couples: {

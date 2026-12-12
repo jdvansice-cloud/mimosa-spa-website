@@ -135,6 +135,12 @@ describe('reserveRequestBody', () => {
       reserveRequestBody({ ...session, services: [{ sessionTypeId: 49, name: 'Masaje', priceCents: 9000 }] }, null).services,
     ).toEqual([{ sessionTypeId: 49, name: 'Masaje' }]))
 
+  it('an offer code from an email rides along; none, no key', () => {
+    expect(reserveRequestBody(session, null, undefined, 'M7K2QX').offerCode).toBe('M7K2QX')
+    expect(reserveRequestBody(session, null, undefined, null)).not.toHaveProperty('offerCode')
+    expect(reserveRequestBody(session, null)).not.toHaveProperty('offerCode')
+  })
+
   it('a staff member never recorded stays out', () => {
     const body = reserveRequestBody({ ...session, staffId: undefined, staffRequested: undefined }, null)
     expect(body).not.toHaveProperty('staffId')

@@ -27,6 +27,7 @@ import { PaymentChoice } from './PaymentChoice'
 import { AppointmentLine } from './AppointmentLine'
 import { BookedSummary } from './BookedSummary'
 import { usePayAtSpa } from './usePayAtSpa'
+import { OfferCodeChip } from './OfferCodeChip'
 
 interface CheckoutConfig {
   enabled: boolean
@@ -942,6 +943,11 @@ export function CheckoutClient({ locale }: { locale: string }) {
               {en ? 'Pick another time' : 'Elige otro horario'}
             </Link>
           </div>
+        )}
+        {/* An email's offer code (/reservar?oferta=), checked for this day before confirming; it rides only with a
+            booking paid at the spa. Nothing shows without a stored code or a clear answer. */}
+        {panel && session && !!clientId && choice === 'spa' && (
+          <OfferCodeChip date={session.startDateTime.slice(0, 10)} clientId={clientId} locale={locale} className="mt-4" />
         )}
         {/* Offer emails, for the signed-in client: unticked; nothing shows if the route does not answer. */}
         {!!clientId && <MarketingOptIn source="signin" locale={locale} className="mt-4" />}

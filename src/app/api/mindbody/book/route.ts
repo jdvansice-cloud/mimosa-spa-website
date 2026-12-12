@@ -18,6 +18,7 @@ import {
 } from '@/lib/booking/rate-limit'
 import { buildAppointmentNotes } from '@/lib/booking/notes'
 import { sanitizeGiftCode } from '@/lib/giftshop/giftCode'
+import { sanitizeOfferCode } from '@/lib/bookingPanel/reservarParams'
 import { isInternalRequest } from '@/lib/booking/internalAuth'
 import { rescheduleTarget, type RescheduleTarget } from '@/lib/booking/rescheduleTarget'
 import { sessionClientId } from '@/lib/portal/ownClient'
@@ -133,6 +134,25 @@ function readCouples(raw: unknown, services: unknown, totalDuration: unknown): C
   return { mine, mineAddon, companionName, companionService: theirs, companionAddon }
 }
 
+/** An email's offer as the note names it: the reserve route checked the code before sending it. */
+interface EmailOfferNote { name: string; code: string }
+
+/**
+ * The body's `emailOffer`, honoured only on the site's own call (the caller
+ * passes it only then): a name of 1 to 80 characters (spaces collapsed) and a
+ * code as an offer code is written. null when it is not so: the booking is
+ * then made without it, never refused for it.
+ */
+function readEmailOffer(raw: unknown): EmailOfferNote | null {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null
+  const { name, code } = raw as Record<string, unknown>
+  if (typeof name !== 'string') return null
+  const cleanName = name.replace(/\s+/g, ' ').trim()
+  if (!cleanName || cleanName.length > 80) return null
+  const cleanCode = sanitizeOfferCode(code)
+  return cleanCode ? { name: cleanName, code: cleanCode } : null
+}
+
 /** The start as the bookings table keeps it (Panama's offset added when missing) and as the messages say it. */
 function panamaStart(startDateTime: string): { stored: string; date: string; time: string } {
   const hasOffset = /[Z]$/.test(startDateTime) || /[+-]\d{2}:\d{2}$/.test(startDateTime)
@@ -156,6 +176,8 @@ interface ForTwo {
   locationName: string | undefined
   startDateTime: string
   giftCode: string | null
+  /** An email's offer: on the booker's appointments only, never the companion's. */
+  emailOffer: EmailOfferNote | null
   pricing: { subtotalBeforeTax: unknown; taxAmount: unknown; totalWithTax: unknown }
   /** The route's fresh lookup of the therapists free at that start for the length. */
   freeStaff: () => Promise<number[]>
@@ -180,6 +202,7 @@ async function bookForTwo(t: ForTwo): Promise<NextResponse> {
     buildAppointmentNotes({
       isPromoService: false,
       giftCode: t.giftCode,
+      emailOffer: seat === 'booker' ? t.emailOffer : null,
       couples: { seat, companionName: couples.companionName, bookerFirstName },
     })
 
@@ -435,6 +458,10 @@ export async function POST(request: NextRequest) {
     } = body
 
     const giftCodeNote = sanitizeGiftCode(giftCode)
+    // An email's offer is noted only on the site's own call (the reserve route
+    // checked the code for this client and day), exactly as `couples` is
+    // honoured only there. From a browser it is ignored, not refused.
+    const emailOffer = internal ? readEmailOffer(body.emailOffer) : null
 
     // A booking for two (couples spec §8.4) is honoured only on the site's own
     // call, the reserve route, which checked it against the catalogue; never
@@ -693,6 +720,7 @@ export async function POST(request: NextRequest) {
         locationName,
         startDateTime,
         giftCode: giftCodeNote,
+        emailOffer,
         pricing: { subtotalBeforeTax, taxAmount, totalWithTax },
         freeStaff: fetchSlotStaffCandidates,
       })
@@ -742,6 +770,7 @@ export async function POST(request: NextRequest) {
         globalDiscountPercent,
         customNotes: notes,
         giftCode: giftCodeNote,
+        emailOffer,
       })
 
       appointments.push({

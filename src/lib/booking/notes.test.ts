@@ -34,3 +34,19 @@ describe('buildAppointmentNotes couples', () => {
     expect(buildAppointmentNotes({ isPromoService: false })).toBe('Reservado en línea')
   })
 })
+
+describe('buildAppointmentNotes email offer', () => {
+  it('after the gift card, before the couples part', () => {
+    expect(buildAppointmentNotes({ isPromoService: false, giftCode: 'MO000024', emailOffer: { name: '90 al precio de 60', code: 'M7K2QX' },
+      couples: { seat: 'booker', companionName: 'Leo', bookerFirstName: 'Ana' } }))
+      .toBe('Reservado en línea | Gift card: MO000024 | Oferta email: 90 al precio de 60 (M7K2QX) | Cita en pareja con Leo')
+  })
+  it('alone, after the promotion and custom notes', () => {
+    expect(buildAppointmentNotes({ isPromoService: true, promotionName: 'Día Spa', customNotes: 'Alergia', emailOffer: { name: 'Masaje 20% menos', code: 'ARROCHA25' } }))
+      .toBe('Reservado en línea | Promo: Día Spa | Alergia | Oferta email: Masaje 20% menos (ARROCHA25)')
+  })
+  it('none or null: unchanged', () => {
+    expect(buildAppointmentNotes({ isPromoService: false, emailOffer: null })).toBe('Reservado en línea')
+    expect(buildAppointmentNotes({ isPromoService: false, giftCode: 'MO000024' })).toBe('Reservado en línea | Gift card: MO000024')
+  })
+})

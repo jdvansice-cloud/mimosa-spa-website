@@ -15,6 +15,9 @@ import { FEATURES, SITE_URL } from '@/lib/nav'
 import { companionNameOk, isCouplesLength, type CouplesLength } from '@/lib/booking/couples'
 import { couplesTreatmentIds } from '@/lib/booking/couplesSettings'
 import { getAddons, getServices } from '@/lib/booking/mindbody'
+import { checkOffer, markOfferUsed, type OfferRefusal } from '@/lib/mailer/offers'
+import { hasEarlierVisit } from '@/lib/mailer/earlierVisit'
+import { sanitizeOfferCode } from '@/lib/bookingPanel/reservarParams'
 
 export const dynamic = 'force-dynamic'
 
@@ -28,6 +31,8 @@ interface ReserveBody {
   startDateTime: string
   promotion?: { id: string }
   giftCode?: string
+  /** An offer code from an email (`?oferta=`); read with sanitizeOfferCode, a malformed one is ignored. */
+  offerCode?: string
 }
 
 /** Panama local time, no zone: the way the panel and the old widget send it. */
@@ -58,6 +63,13 @@ function totalMinutes(services: ReserveService[]): number | undefined {
   )
   return sum > 0 ? sum : undefined
 }
+
+/**
+ * What became of an email's offer code, in the answer when one was sent:
+ * `applied` when the booking request carried its note; else why not
+ * (`unavailable`: it could not be checked, so the booking went without it).
+ */
+type EmailOfferAnswer = { applied: true } | { applied: false; reason: OfferRefusal | 'unavailable' }
 
 /** A treatment of a booking for two, as the server's own catalogue names and times it. */
 interface CouplesService { sessionTypeId: number; name: string; duration: CouplesLength }
@@ -277,6 +289,35 @@ export async function POST(request: NextRequest) {
     )
   }
 
+  // An offer code from an email (Review Focus 5): checked here for this client
+  // and the appointment's day in Panama. When it holds, the booking carries its
+  // note (the desk honours the offer from it); when it does not, or cannot be
+  // checked, the booking is made without it. Never a reason to refuse one.
+  const offerCode = sanitizeOfferCode((raw as Record<string, unknown>).offerCode)
+  let emailOffer: { name: string; code: string } | null = null
+  let offerAnswer: EmailOfferAnswer | null = null
+  if (offerCode) {
+    const client = clientId
+    const appointmentDate = body.startDateTime.slice(0, 10)
+    try {
+      const check = await checkOffer(ordersAdminClient(), {
+        code: offerCode,
+        clientId: String(client),
+        appointmentDate,
+        hasEarlierVisit: () => hasEarlierVisit(client, appointmentDate),
+      })
+      if (check.ok) {
+        emailOffer = { name: check.offerName, code: check.code }
+        offerAnswer = { applied: true }
+      } else {
+        offerAnswer = { applied: false, reason: check.reason }
+      }
+    } catch {
+      console.error('Reserve: the offer code could not be checked; booking without it', { clientId: client, code: offerCode })
+      offerAnswer = { applied: false, reason: 'unavailable' }
+    }
+  }
+
   // Name and phone are left out: the book route uses the Mindbody client's own.
   // No globalDiscountPercent: the online discount applies only to paying online.
   let res: Response
@@ -301,6 +342,8 @@ export async function POST(request: NextRequest) {
               companionService: couples.companion,
               ...(couples.companionAddon ? { companionAddon: couples.companionAddon } : {}),
             },
+            // The book route puts it on the booker's appointments only.
+            ...(emailOffer ? { emailOffer } : {}),
           }
         : {
             clientId,
@@ -313,6 +356,7 @@ export async function POST(request: NextRequest) {
             totalDuration: totalMinutes(body.services),
             giftCode: body.giftCode,
             ...(promotionName ? { promotionName, promoServiceIds } : {}),
+            ...(emailOffer ? { emailOffer } : {}),
           }),
     })
   } catch (err) {
@@ -327,6 +371,23 @@ export async function POST(request: NextRequest) {
     console.error('Reserve: the booking route refused the site\'s own credential (401); check CRON_SECRET')
     return NextResponse.json({ error: 'No pudimos completar la reserva. Intenta de nuevo.' }, { status: 502 })
   }
-  const data = await res.json().catch(() => ({ error: 'Respuesta inválida del servidor de reservas' }))
-  return NextResponse.json(data, { status: res.status })
+  const data: unknown = await res.json().catch(() => ({ error: 'Respuesta inválida del servidor de reservas' }))
+
+  // Booked with the offer: its one use for this client is kept, with the
+  // booker's appointment (the first the book route lists, for one or for two).
+  // A use that cannot be kept is logged; the booking stands and is answered.
+  if (emailOffer && res.ok) {
+    const first = (data as { appointments?: Array<{ Id?: unknown }> } | null)?.appointments?.[0]?.Id
+    const appointmentId = typeof first === 'number' && Number.isSafeInteger(first) && first > 0 ? first : null
+    try {
+      await markOfferUsed(ordersAdminClient(), { code: emailOffer.code, clientId: String(clientId), appointmentId })
+    } catch {
+      console.error('Reserve: booked with the offer, but its use could not be kept', { clientId, code: emailOffer.code, appointmentId })
+    }
+  }
+
+  const answer = offerAnswer && data && typeof data === 'object' && !Array.isArray(data)
+    ? { ...(data as Record<string, unknown>), emailOffer: offerAnswer }
+    : data
+  return NextResponse.json(answer, { status: res.status })
 }

@@ -7,6 +7,7 @@ import { sessionServices } from '@/lib/bag/appointmentPrice'
 import { afterReserve, BOOKED_KEY, bookedRecord, type BookedRecord } from '@/lib/bookingPanel/afterReserve'
 import { reserveOutcome, reserveRequestBody, type ReserveOutcome } from '@/lib/bookingPanel/reserveOutcome'
 import { clearStoredGiftCode, readStoredGiftCode } from '@/lib/giftshop/giftCode'
+import { clearStoredOfferCode, readStoredOfferCode } from '@/lib/bookingPanel/reservarParams'
 import { track } from '@/lib/track'
 
 // Pay at the spa (spec section 6): book the bag's appointment through
@@ -60,7 +61,7 @@ export function usePayAtSpa(o: PayAtSpaOptions) {
         const res = await fetch('/api/checkout/reserve', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify(reserveRequestBody(session, readStoredGiftCode(), opts?.companionName)),
+          body: JSON.stringify(reserveRequestBody(session, readStoredGiftCode(), opts?.companionName, readStoredOfferCode())),
         })
         outcome = reserveOutcome(res.status, await res.json().catch(() => null), en)
       } catch {
@@ -98,6 +99,7 @@ export function usePayAtSpa(o: PayAtSpaOptions) {
         // storage unavailable: the confirmation page shows only its links
       }
       clearStoredGiftCode() // it rode into the appointment note
+      clearStoredOfferCode() // checked and, when it held, noted on the appointment
       track('booking_completed', {
         locale: o.locale,
         locationId: session.locationId,

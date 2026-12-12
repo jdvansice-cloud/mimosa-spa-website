@@ -6,6 +6,8 @@ export function buildAppointmentNotes(o: {
   globalDiscountPercent?: number | null
   customNotes?: string | null
   giftCode?: string | null
+  /** An offer from an email (checked by the reserve route): the desk honours it from this note. */
+  emailOffer?: { name: string; code: string } | null
   couples?: { seat: 'booker' | 'companion'; companionName: string; bookerFirstName: string }
 }): string {
   const parts: string[] = ['Reservado en línea']
@@ -16,6 +18,7 @@ export function buildAppointmentNotes(o: {
   }
   if (o.customNotes) parts.push(o.customNotes)
   if (o.giftCode) parts.push(`Gift card: ${o.giftCode}`)
+  if (o.emailOffer) parts.push(`Oferta email: ${o.emailOffer.name} (${o.emailOffer.code})`)
   // The couples part is always last.
   if (o.couples) {
     const { seat, companionName, bookerFirstName } = o.couples
