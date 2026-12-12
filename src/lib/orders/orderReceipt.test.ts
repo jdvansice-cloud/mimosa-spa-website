@@ -34,6 +34,7 @@ const loaded = (over: Partial<LoadedOrder['order']> = {}): LoadedOrder => ({
     buyer_name: 'Juan Vansice', buyer_email: 'juan@example.com', buyer_phone: null, locale: 'es', location_id: 2,
     subtotal_cents: 10000, discount_cents: 0, tax_cents: 0, total_cents: 10000, promo_code: null,
     mindbody_sale_id: null, posting_attempts: 0, booked_at: null, captured_at: '2026-12-01T17:19:00Z', notes: null,
+    created_at: '2026-12-01T17:18:20Z',
     ...over,
   },
   items: [item(1), item(2)],

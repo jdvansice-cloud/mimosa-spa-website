@@ -323,20 +323,32 @@ export async function pendingGiftCardOrderIds(supabase: SupabaseClient, now: Dat
  * approval may cause one Tilopay lookup per order every 30 seconds, however
  * often the URL is called. Uses updated_at, which nothing else touches while
  * an order waits for payment.
+ *
+ * The first check always goes through: an order nobody has touched since it
+ * was placed still has updated_at equal to created_at (both are the insert's
+ * now()), whatever its age. Counting the 30 seconds from the order's placing
+ * turned away every buyer back from paying sooner than that (MO-000473 on
+ * 12 Dec 2026, back after 23 s). One update decides, so two redirects at the
+ * same moment still make one lookup.
+ *
+ * @param createdAt the order's created_at exactly as the database gave it
  */
 export async function claimCallbackCheck(
   supabase: SupabaseClient,
   table: 'orders' | 'gc_orders',
   id: string,
   pendingStatus: string,
-  now: Date
+  now: Date,
+  createdAt: string | null | undefined
 ): Promise<boolean> {
+  const since = new Date(now.getTime() - CALLBACK_CHECK_INTERVAL_MS).toISOString()
+  const due = createdAt ? `updated_at.lt.${since},updated_at.eq.${createdAt}` : `updated_at.lt.${since}`
   const { data } = await supabase
     .from(table)
     .update({ updated_at: now.toISOString() })
     .eq('id', id)
     .eq('status', pendingStatus)
-    .lt('updated_at', new Date(now.getTime() - CALLBACK_CHECK_INTERVAL_MS).toISOString())
+    .or(due)
     .select('id')
   return !!data && data.length > 0
 }
