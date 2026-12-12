@@ -5,7 +5,10 @@ import { verifySvixSignature } from '@/lib/mailer/svix'
 
 // Resend's signed webhook: a permanent bounce or a spam complaint is an
 // immediate "no"; delivery, open, click and bounce events are kept for the
-// admin's numbers and the safety pause. Never logs an address.
+// admin's numbers and the safety pause. Never logs an address. A click's
+// link is never kept: Resend sends events for every email of the account,
+// and a gift card or booking email's link can be a bearer link. Nothing
+// reads it (the numbers count clicks, not links).
 
 const EVENT_TYPES = ['delivered', 'opened', 'clicked', 'bounced', 'complained'] as const
 
@@ -16,7 +19,6 @@ interface Payload {
     email_id?: string
     to?: string[]
     bounce?: { type?: string }
-    click?: { link?: string }
   }
 }
 
@@ -55,7 +57,7 @@ export async function POST(request: NextRequest) {
     const { error } = await db
       .from('email_events')
       .upsert(
-        { resend_id: resendId, type, at, url: payload.data?.click?.link ?? null },
+        { resend_id: resendId, type, at },
         { onConflict: 'resend_id,type,at', ignoreDuplicates: true }
       )
     if (error) throw new Error(error.message)

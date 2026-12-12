@@ -73,15 +73,17 @@ describe('POST /api/mailer/resend-webhook', () => {
     expect(state.tables.email_events).toHaveLength(1)
   })
 
-  it('a click stores the link; delivered and opened store events', async () => {
-    await send(event('email.clicked', { click: { link: 'https://mimosaretreat.com/x' } }))
+  it('a click stores the event but never its link (a gift card or booking email\'s link can be a bearer link); delivered and opened store events', async () => {
+    const giftLink = 'https://www.mimosaretreat.com/es/regalo/ver?serial=MO000024&token=abc123'
+    await send(event('email.clicked', { click: { link: giftLink } }))
     await send(event('email.delivered'))
     await send(event('email.opened'))
     expect(state.tables.email_events.map((r) => [r.type, r.url ?? null])).toEqual([
-      ['clicked', 'https://mimosaretreat.com/x'],
+      ['clicked', null],
       ['delivered', null],
       ['opened', null],
     ])
+    expect(JSON.stringify(state.tables.email_events)).not.toContain('MO000024')
     expect(state.tables.email_consents).toHaveLength(0)
   })
 
