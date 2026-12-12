@@ -11,17 +11,21 @@ Borrador para el dueño. Todo el texto se revisa antes de publicar la página o 
 | `{{CODIGO}}` | El código de campaña, en mayúsculas | El que creas en `/admin/correos`, pestaña Arrocha ("Nuevo código de campaña") |
 | `{{PROMO_ID}}` | El identificador de la promoción del tratamiento, marcada "Solo por enlace" y con los días lunes a jueves | `/admin/promociones` (es la misma que eliges en "Promoción que abre el enlace" al crear el código) |
 | `{{FECHA_FIN}}` | El último día del beneficio, en palabras ("31 de marzo de 2027") | El mismo día que pones en "Válido hasta" del código |
-| `{{MAILCHIMP_SIGNUP_URL}}` | No va en este archivo: es la dirección de la página de inscripción una vez publicada | Va en `arrocha-invitacion.html` |
+| `{{MAILCHIMP_SIGNUP_URL}}` | No va en este archivo: es la dirección de la página de inscripción una vez publicada (si ya trae un "?", ver la nota al inicio de `arrocha-invitacion.html`) | Va en `arrocha-invitacion.html` |
 
-`*|FNAME|*` y `*|UNSUB|*` no son marcadores tuyos: son etiquetas de Mailchimp y se quedan tal cual.
+`*|FNAME|*` y `*|UNSUB|*` no son marcadores tuyos: son etiquetas de Mailchimp y se quedan tal cual. Aquí van entre comillas invertidas solo para que se lean completas; en Mailchimp se escriben sin ellas.
 
 ## Cómo se arma en Mailchimp (notas para ti)
 
+- **Antes de publicar la página:** la política de privacidad de mimosaretreat.com (`/es/privacidad`) debe nombrar los servicios de correo que usamos: Mailchimp (bienvenida y novedades) y Resend (los correos del sitio). Hoy no los nombra.
 - **Audiencia:** la misma que usa el sitio (`MAILCHIMP_LIST_ID`). No importes ni agregues contactos a mano: la página es la única entrada. Mailchimp prohíbe listas de terceros, y el sitio solo cuenta como "sí" una inscripción hecha en un formulario.
 - **Campos del formulario:** Nombre (`FNAME`, obligatorio) y Correo (obligatorio). Nada más.
 - **Casilla de consentimiento:** un campo de casilla en la audiencia con una sola opción, con el texto exacto de abajo, **obligatorio y sin marcar**. Prueba en la vista previa que el formulario no se envía con la casilla vacía. Si Mailchimp no deja hacerla obligatoria, no publiques la página: avísame.
-- **Etiqueta:** la página pone la etiqueta `arrocha` a quien se inscribe.
-- **Inicio de la serie:** el recorrido (Customer Journey) empieza cuando alguien se inscribe en esta página (o recibe la etiqueta `arrocha`). **Nunca** con "se une a la audiencia": cada noche el sitio sube a la misma audiencia a los clientes de Mimosa que dijeron que sí (etiqueta `cliente`), y ellos no deben recibir una bienvenida de primera visita.
+- **Marca de origen:** quien se inscribe en esta página debe quedar marcado como venido de Arrocha. Lo ideal: la página le pone la etiqueta `arrocha`. Si el formulario no deja poner etiquetas, una de estas dos:
+  - un campo oculto en el formulario, `FUENTE`, con el valor `arrocha`;
+  - o ninguna marca, y el recorrido empieza con el disparador "se inscribe por esta página / este formulario".
+  Prueba la que elijas inscribiéndote tú con un correo tuyo y revisa en la audiencia que el contacto quedó marcado.
+- **Inicio de la serie:** el recorrido (Customer Journey) empieza con esa marca: la etiqueta `arrocha`, el campo `FUENTE` = `arrocha`, o la inscripción por esta página. **Nunca** con "se une a la audiencia": cada noche el sitio sube a la misma audiencia a los clientes de Mimosa que dijeron que sí (etiqueta `cliente`), y ellos no deben recibir una bienvenida de primera visita.
 - **Tiempos:** correo 1 el día 0, al inscribirse; correo 2 el día 4 (esperar 4 días); correo 3 el día 10 (esperar 6 días más). Los días 4 y 10, enviar a las 10:00 a. m., hora de Panamá (la zona horaria de la audiencia debe ser Panamá).
 - **Salida de la serie:** en la configuración del recorrido, condición de salida "el contacto tiene la etiqueta `booked`" (si tu plan no la tiene: un paso "Si / Si no: tiene la etiqueta `booked` → terminar" antes de los correos 2 y 3). El sitio pone `booked` cada noche, a las 2:00 a. m., a quien reservó con el código o se registró como cliente nuevo, cuando usa el mismo correo que en Mailchimp. Por eso quien reserva puede recibir todavía, como máximo, un correo de la serie.
 - **Opcional:** excluir del recorrido a quien ya tenga la etiqueta `cliente`. Si un cliente de Mimosa se inscribe igual, el sitio le dice al reservar que el precio es solo para la primera visita, antes de confirmar.
@@ -93,14 +97,14 @@ Se pone en el bloque de pie de Mailchimp (reemplaza su texto; deja sus etiquetas
 
 ## Correo 1 — día 0 (al inscribirse)
 
-**Asunto:** \*|FNAME|\*, aquí está tu beneficio para Mimosa
+**Asunto:** `*|FNAME|*`, aquí está tu beneficio para Mimosa
 **Texto de vista previa:** Tu código para tu primera visita, de lunes a jueves.
 
 **Foto:** el masaje.
 
 **Título:** Te damos la bienvenida a Mimosa
 
-> Hola, \*|FNAME|\*:
+> Hola, `*|FNAME|*`:
 >
 > Gracias por inscribirte. Este es tu beneficio de cliente Arrocha para tu primera visita a Mimosa Spa Retreat:
 
@@ -126,12 +130,12 @@ Se pone en el bloque de pie de Mailchimp (reemplaza su texto; deja sus etiquetas
 
 ## Correo 2 — día 4
 
-**Asunto:** \*|FNAME|\*, ¿Costa del Este o San Francisco?
+**Asunto:** `*|FNAME|*`, ¿Costa del Este o San Francisco?
 **Texto de vista previa:** Dos spas, el mismo cuidado. Tu beneficio te espera de lunes a jueves.
 
 **Título:** Elige tu spa
 
-> Hola, \*|FNAME|\*:
+> Hola, `*|FNAME|*`:
 >
 > Tu {{TRATAMIENTO}} por {{PRECIO}} te espera en cualquiera de nuestros dos spas. Al reservar eliges el spa, el día y la hora.
 
@@ -169,7 +173,7 @@ Se pone en el bloque de pie de Mailchimp (reemplaza su texto; deja sus etiquetas
 
 **Título:** Tu pausa sigue esperándote
 
-> Hola, \*|FNAME|\*:
+> Hola, `*|FNAME|*`:
 >
 > Te escribimos por última vez sobre tu beneficio de primera visita, para que no se te pase:
 

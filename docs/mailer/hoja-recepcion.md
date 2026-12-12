@@ -29,14 +29,17 @@ Una visita lleva una sola oferta: la del correo **o** el descuento de "reserva d
 
 ## El cliente muestra el correo, pero reservó por WhatsApp o por teléfono
 
-La cita no trae la nota, así que Online no revisó nada. Aplicar la oferta solo si se cumple todo:
+La cita no trae la nota, así que Online no revisó nada.
+
+**Regalo de Mimosa (código personal):** la recepción no puede comprobar si ese código existe, está vigente o ya se usó. Consultar a la gerencia antes de aplicarlo.
+
+**Beneficio Arrocha (código `{{CODIGO}}`):** aplicarlo solo si se cumple todo:
 
 1. La cita es de lunes a jueves.
-2. La cita es antes del último día que dice el correo.
-3. **Beneficio Arrocha:** el cliente no tiene ninguna visita completada antes en Mindbody (revisar su historial).
-4. **Regalo de Mimosa:** el correo llegó a la misma dirección que el cliente tiene en Mindbody, y su historial no tiene otra cita con ese código.
+2. La cita es antes del {{FECHA_FIN}}.
+3. El cliente no tiene ninguna visita completada antes en Mindbody (revisar su historial).
 
-- **Si se cumple todo:** aplicar la oferta y escribir en la nota de la cita `Oferta email: <nombre de la oferta> (<CÓDIGO>)`, para que quede registrada.
+- **Si se cumple todo:** aplicar la oferta y escribir en la nota de la cita `Oferta email: <nombre de la oferta> ({{CODIGO}})`, para que quede registrada.
 - **Si algo no se cumple:** explicarlo con amabilidad ("Este beneficio aplica de lunes a jueves", "Este beneficio es para la primera visita a Mimosa") y ofrecer mover la cita a un día de lunes a jueves, o cobrar el precio normal.
 - **Con dudas:** consultar a la gerencia antes de cobrar.
 - **Para la próxima vez:** pedir al cliente que reserve con el botón del correo; así el código queda en la nota.

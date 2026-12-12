@@ -9,8 +9,11 @@
     {{PRECIO}}               El precio de primera visita, con el signo de dólar, como lo muestra el sitio.
     {{FECHA_FIN}}            El último día del beneficio, en palabras ("31 de marzo de 2027"): el mismo
                              día que "Válido hasta" del código en /admin/correos, pestaña Arrocha.
-    {{MAILCHIMP_SIGNUP_URL}} La dirección de la página de inscripción de Mailchimp, sin "?" al final;
-                             el botón le agrega ?utm_source=arrocha&utm_medium=email&utm_campaign=invitacion.
+    {{MAILCHIMP_SIGNUP_URL}} La dirección de la página de inscripción de Mailchimp. El botón le agrega
+                             ?utm_source=arrocha&utm_medium=email&utm_campaign=invitacion.
+                             OJO: si la dirección ya trae un "?" (por ejemplo .../subscribe?u=...&id=...),
+                             cambia el "?" que va antes de utm_source por "&"; o usa una dirección
+                             corta de Mailchimp que no traiga "?". Prueba el botón antes de entregarlo.
 
   Comprobación final: el archivo no debe tener ninguna llave doble.
 -->

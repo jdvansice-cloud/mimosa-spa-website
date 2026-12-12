@@ -10,6 +10,7 @@ El correo `arrocha-invitacion.html` es un beneficio para los clientes de Arrocha
 
 - **Arrocha nunca comparte su lista con Mimosa.** Mimosa solo recibe el nombre y el correo de quien se inscribe por su cuenta en la página de Mimosa (el botón del correo).
 - **Arrocha no tiene que excluir a nadie por Mimosa.** Si alguien que ya es cliente de Mimosa recibe la invitación, el sistema de reservas de Mimosa le dice, antes de confirmar, que el precio es solo para la primera visita.
+- **Solo a perfiles con consentimiento de email marketing en Klaviyo (Suscrito), en todos los grupos.** Nunca pasar por encima de las reglas de consentimiento y de baja de Arrocha.
 - **Nunca enviar a suscriptores fuera del segmento `Engaged 90 days`** (la razón, más abajo).
 - **Último envío:** a más tardar 4 semanas antes del {{FECHA_FIN}}, para que quien se inscriba alcance a recibir sus correos y reservar.
 - **El enlace del botón no se cambia**, con sus parámetros `utm`. Si Klaviyo agrega parámetros `utm` automáticamente, desactivarlo para este correo.
@@ -21,17 +22,17 @@ El correo `arrocha-invitacion.html` es un beneficio para los clientes de Arrocha
 | 1 | Lista `Big spenders` | 214 | Primer envío |
 | 2 | `Recent customers` suscritos | 1,162 | Primer envío |
 | 3 | `Engaged 90 days` que compraron o tienen etiqueta VIP o dermo, y dieron clic | 1,881 | Primer envío |
-| 4 | Los mismos del grupo 3 que no dieron clic | 15,573 | Primer envío, o unos días después |
-| 5 | `Engaged 90 days` que dieron clic, sin compra ni etiqueta | 11,946 | Solo si los grupos 1 a 4 traen reservas |
-| 6 | El resto de `Engaged 90 days` | 155,487 | Al final, solo si el grupo 5 trae reservas |
+| 4 | `Engaged 90 days` que compraron o tienen etiqueta VIP o dermo, sin ningún clic | 15,573 | Primer envío |
+| 5 | `Engaged 90 days` que dieron clic, sin compra ni etiqueta | 11,946 | Segundo envío, unas dos semanas después del primero, solo si los grupos 1 a 4 traen reservas |
+| 6 | El resto de `Engaged 90 days` | 155,487 | Tercer envío, unas dos semanas después del segundo, solo si el grupo 5 trae reservas |
 
 Los tamaños son aproximados, de contactos suscritos en diciembre de 2026; en Klaviyo pueden verse algo distintos.
 
-Entre un envío y el siguiente: esperar unas dos semanas. Mimosa les comparte los resultados de cada envío, solo en totales (inscritos, reservas y visitas), sin datos de ninguna persona. Sugerencia: enviar de lunes a miércoles, para que el beneficio (de lunes a jueves) se pueda usar esa misma semana.
+Entre un envío y el siguiente: unas dos semanas. Si así lo acordamos, Mimosa les cuenta los totales de cada envío (inscritos y reservas), nunca datos de una persona. Sugerencia: enviar de lunes a miércoles, para que el beneficio (de lunes a jueves) se pueda usar esa misma semana.
 
 ## Cómo armar cada grupo en Klaviyo
 
-Cada grupo es un segmento. Al enviar, en "No enviar a" (Don't send to) se ponen los segmentos de los grupos anteriores, para que nadie reciba la invitación dos veces.
+Cada grupo es un segmento. En todos: solo perfiles que pueden recibir email marketing (consentimiento Suscrito); Klaviyo lo aplica al enviar una campaña, y no se desactiva. Al enviar, en "No enviar a" (Don't send to) se ponen los segmentos de los grupos anteriores, para que nadie reciba la invitación dos veces.
 
 **Grupo 1. Big spenders**
 - *If someone is or is not in a list* → la persona **está** en la lista `Big spenders`.
@@ -51,8 +52,11 @@ Cada grupo es un segmento. Al enviar, en "No enviar a" (Don't send to) se ponen 
   - **O** `Shopify Tags` contiene `Mail_Dermo`
 - **Y** *What someone has done* → `Clicked Email` **al menos una vez** en los **últimos 90 días**.
 
-**Grupo 4. Los mismos, sin clic**
-- Igual que el grupo 3, sin la condición de clic. Para no repetir al grupo 3: cambiar esa condición por `Clicked Email` **cero veces** en los **últimos 90 días**, o poner el segmento del grupo 3 en "No enviar a".
+**Grupo 4. Los mismos, sin ningún clic**
+- La persona **está** en el segmento `Engaged 90 days`
+- **Y** las mismas condiciones de compra o etiqueta del grupo 3 (unidas con **O**)
+- **Y** *What someone has done* → `Clicked Email` **cero veces** en los **últimos 90 días**.
+- Así los grupos 3 y 4 no tienen a nadie en común.
 
 **Grupo 5. Engaged con clic**
 - La persona **está** en el segmento `Engaged 90 days`
