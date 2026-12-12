@@ -62,6 +62,11 @@ const newClient = (id: string, phone: string | null, emailAddress: string | null
   birth_date: null,
 })
 /** A client of long standing whose birthday is today. */
+/** Today's month and day in Panama, as `MM-DD`. */
+const todayMd = () => {
+  const n = todayInPanama()
+  return `${String(Math.floor(n / 100)).padStart(2, '0')}-${String(n % 100).padStart(2, '0')}`
+}
 const birthdayClient = (id: string, phone: string | null, emailAddress: string | null) => ({
   id,
   first_name: 'Mariela',
@@ -69,7 +74,8 @@ const birthdayClient = (id: string, phone: string | null, emailAddress: string |
   phone,
   creation_date: daysAgo(200),
   birth_md: todayInPanama(),
-  birth_date: '1990-01-01',
+  // A real birth date: today's month and day, never the record's creation day.
+  birth_date: `1990-${todayMd()}`,
 })
 /** A visit completed yesterday by a client with no earlier visit. */
 const firstVisit = (clientId: string, phone: string | null, emailAddress: string | null) => ({
@@ -470,17 +476,15 @@ describe('GET /api/cron/lifecycle, the birthday email and the birthday gift', ()
     expect(wati.sendBirthday).toHaveBeenCalledWith({ clientName: 'Mariela', clientPhone: '50766124546' })
   })
 
-  // A filler birth date (isFillerBirthDate) gets no gift from the planner, so
-  // the plain greeting is not handed over: exactly what such a client gets
-  // today, never nothing and never both.
-  const md = () => {
-    const n = todayInPanama()
-    return `${String(Math.floor(n / 100)).padStart(2, '0')}-${String(n % 100).padStart(2, '0')}`
-  }
+  // A placeholder birth date (lib/booking/birthday-select, the mailer's
+  // isFillerBirthDate) is no birthday: no greeting by email or WhatsApp, and
+  // the planner sends no gift either.
+  const md = todayMd
   it.each([
     ['the year 2000 on the record\'s creation day', () => ({ birth_date: `2000-${md()}`, creation_date: `2015-${md()}T10:00:00` })],
+    ['the record\'s creation day in another year', () => ({ birth_date: `1990-${md()}`, creation_date: `2015-${md()}T10:00:00` })],
     ['a birth year within 3 years of the record\'s creation', () => ({ birth_date: `2023-${md()}`, creation_date: '2024-02-01T10:00:00' })],
-  ])('a filler birth date (%s): the plain birthday email still goes, with the WhatsApp greeting', async (_what, dates) => {
+  ])('a placeholder birth date (%s): no birthday greeting at all', async (_what, dates) => {
     const id = birthdayId(false)
     tables.current.mailer_settings = mailerSettings()
     tables.current.mb_clients = [{ ...birthdayClient(id, COMPLETE, `client${id}@example.com`), ...dates() }]
@@ -488,20 +492,19 @@ describe('GET /api/cron/lifecycle, the birthday email and the birthday gift', ()
 
     await run()
 
-    expect(emailCalls()).toEqual([expect.objectContaining({ to: `client${id}@example.com` })])
-    expect(emailCalls()[0].html).toContain('¡Feliz cumpleaños, Mariela!')
-    expect(wati.sendBirthday).toHaveBeenCalledWith({ clientName: 'Mariela', clientPhone: '50766124546' })
+    expect(email.sendEmail).not.toHaveBeenCalled()
+    expect(wati.sendBirthday).not.toHaveBeenCalled()
   })
 
-  it('the creation month and day in another year is a real birth date: handed over to the gift', async () => {
-    const id = birthdayId(false)
-    tables.current.mailer_settings = mailerSettings()
-    tables.current.mb_clients = [{ ...birthdayClient(id, null, `client${id}@example.com`), birth_date: `1990-${md()}`, creation_date: `2015-${md()}T10:00:00` }]
-    tables.current.email_consents = [yes(`client${id}@example.com`)]
+  it('two records sharing a phone get one birthday greeting', async () => {
+    const a = birthdayId(false)
+    const b = birthdayId(false, Number(a) + 1)
+    // The same number, written with and without the country code.
+    tables.current.mb_clients = [birthdayClient(a, COMPLETE, null), birthdayClient(b, `507${COMPLETE}`, null)]
 
     await run()
 
-    expect(email.sendEmail).not.toHaveBeenCalled()
+    expect(wati.sendBirthday).toHaveBeenCalledTimes(1)
   })
 
   it('a client with no answer recorded gets the plain birthday email', async () => {

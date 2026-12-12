@@ -9,19 +9,12 @@ import { isHoldout } from '@/lib/mailer/audience'
 import { latestConsent, normalizeEmail, recordConsent } from '@/lib/mailer/consent'
 import { readSettingsIfMigrated } from '@/lib/mailer/migrated'
 import { MailerNotMigrated } from '@/lib/mailer/readAll'
-import { isFillerBirthDate, isPlaceholderEmail } from '@/lib/mailer/placeholders'
+import { isPlaceholderEmail } from '@/lib/mailer/placeholders'
 import type { MailerSettings } from '@/lib/mailer/settings'
 import type { ConsentStatus } from '@/lib/mailer/types'
 import { unsubscribeHeaders, unsubscribeUrl } from '@/lib/mailer/unsubscribeToken'
 import { isSendableWhatsAppNumber } from '@/lib/portal/phones'
-
-// Mindbody stores phones loosely; WATI wants country code + number, no '+'.
-function normalizePhoneForWati(phone: string | null | undefined): string | null {
-  const digits = (phone || '').replace(/\D/g, '')
-  if (digits.length === 8) return `507${digits}`
-  if (digits.length >= 10) return digits
-  return null
-}
+import { selectBirthdayClients, normalizePhoneForWati, type BirthdayCandidate } from '@/lib/booking/birthday-select'
 
 const WELCOME_CAP = 30
 const BIRTHDAY_CAP = 50
@@ -30,15 +23,6 @@ const BACKFILL_PAGES_PER_RUN = 5
 const PAGE = 200
 
 interface LedgerChannels { wa: boolean; email: boolean }
-
-interface BirthdayRow {
-  id: string
-  first_name: string | null
-  email: string | null
-  phone: string | null
-  birth_date: string | null
-  creation_date: string | null
-}
 
 // Any address in a message (a database error can quote one) is written as
 // [address]: the log names people by Mindbody client id only.
@@ -65,6 +49,9 @@ function whatsAppPhone(written: string | null): string | null {
  * 3. First-visit thanks: bookings completed in the last 3 days whose client
  *    has no earlier Mindbody visit → gracias + Google review ask.
  * 4. Birthday: mb_clients whose birth month/day is today (Panama) → felicitación.
+ *    Placeholder birth dates (the record's creation day, or a birth year within
+ *    3 years of it) are skipped and each phone is greeted once (see
+ *    lib/booking/birthday-select).
  *
  * Every send is guarded by the lifecycle_notifications once-only ledger.
  *
@@ -416,8 +403,10 @@ export async function GET(request: NextRequest) {
       .from('mb_clients')
       .select('id, first_name, email, phone, birth_date, creation_date')
       .eq('birth_md', birthMd)
+      .order('id')
       .limit(200)
-    const bdays = (bdayRows ?? []) as BirthdayRow[]
+    // Placeholder birth dates out (the planner skips them too), one greeting per phone.
+    const bdays = selectBirthdayClients((bdayRows ?? []) as BirthdayCandidate[])
     const consent = await consentOf('birthday', bdays.map(c => c.email))
     for (const c of bdays) {
       if (birthdaysSent >= BIRTHDAY_CAP) break
@@ -432,9 +421,7 @@ export async function GET(request: NextRequest) {
         !isPlaceholderEmail(address) &&
         consent instanceof Map &&
         consent.get(address) === 'yes' &&
-        !isHoldout(clientId, 'birthday') &&
-        // The planner skips a filler birth date: such a client keeps the plain greeting.
-        !isFillerBirthDate(c.birth_date, c.creation_date)
+        !isHoldout(clientId, 'birthday')
       ) {
         email = null // the planner's birthday gift goes instead
       }

@@ -39,15 +39,16 @@ describe('isFillerBirthDate', () => {
     expect(isFillerBirthDate('2000-07-14', CREATED)).toBe(false)
   })
 
-  it('the creation month and day in another year is real (a first visit on a birthday)', () => {
-    expect(isFillerBirthDate('1987-06-14', CREATED)).toBe(false)
-    expect(isFillerBirthDate('2001-06-14', CREATED)).toBe(false)
+  it('the creation month and day in any year is a filler (reception copied the day the record was made)', () => {
+    expect(isFillerBirthDate('1987-06-14', CREATED)).toBe(true)
+    expect(isFillerBirthDate('2001-06-14', CREATED)).toBe(true)
   })
 
   it('reads a creation date with or without a time, and a birth date with a time', () => {
     expect(isFillerBirthDate('2000-06-14', '2019-06-14')).toBe(true)
     expect(isFillerBirthDate('2000-06-14T00:00:00', CREATED)).toBe(true)
-    expect(isFillerBirthDate('1987-06-14', '2019-06-14 10:32:00')).toBe(false)
+    expect(isFillerBirthDate('1987-06-15', '2019-06-14 10:32:00')).toBe(false)
+    expect(isFillerBirthDate('1987-06-14', '2019-06-14 10:32:00')).toBe(true)
   })
 
   it('with no creation date (unknown), nothing is a filler', () => {

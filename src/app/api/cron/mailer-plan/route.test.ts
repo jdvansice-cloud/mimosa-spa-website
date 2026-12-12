@@ -305,7 +305,7 @@ describe('GET /api/cron/mailer-plan, the birthday gift', () => {
     expect((await res.json()).flows.birthday).toMatchObject({ queued: 1, holdout: 0, skipped: 0 })
   })
 
-  it('a filler birth date (the record\'s own year or near it; 2000 on the creation day) gets no gift and no row; real dates do', async () => {
+  it('a filler birth date (the record\'s creation day in any year; a birth year near it) gets no gift and no row; real dates do', async () => {
     const [real, sameDayOtherYear, year2000, nearCreation, creationDay] = ids('birthday', false, 5)
     world({
       mailer_settings: settings({ birthday: true }),
@@ -321,10 +321,10 @@ describe('GET /api/cron/mailer-plan, the birthday gift', () => {
 
     const res = await run()
 
-    expect(sends().map((r) => r.client_id).sort()).toEqual([real, sameDayOtherYear].sort())
-    for (const id of [year2000, nearCreation, creationDay]) expect(sendOf(id)).toEqual([])
-    expect(offers().map((o) => o.client_id).sort()).toEqual([real, sameDayOtherYear].sort())
-    expect((await res.json()).flows.birthday).toMatchObject({ queued: 2, holdout: 0, skipped: 0 })
+    expect(sends().map((r) => r.client_id)).toEqual([real])
+    for (const id of [sameDayOtherYear, year2000, nearCreation, creationDay]) expect(sendOf(id)).toEqual([])
+    expect(offers().map((o) => o.client_id)).toEqual([real])
+    expect((await res.json()).flows.birthday).toMatchObject({ queued: 1, holdout: 0, skipped: 0 })
   })
 
   it('Mindbody\'s promotional-email box left unticked (its default here) does not stop a client who said yes', async () => {
