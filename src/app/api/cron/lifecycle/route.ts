@@ -8,6 +8,7 @@ import { isMissingColumn } from '@/lib/giftshop/missingColumn'
 import { isHoldout } from '@/lib/mailer/audience'
 import { latestConsent, normalizeEmail, recordConsent } from '@/lib/mailer/consent'
 import { readSettingsIfMigrated } from '@/lib/mailer/migrated'
+import { MailerNotMigrated } from '@/lib/mailer/readAll'
 import { isFillerBirthDate, isPlaceholderEmail } from '@/lib/mailer/placeholders'
 import type { MailerSettings } from '@/lib/mailer/settings'
 import type { ConsentStatus } from '@/lib/mailer/types'
@@ -81,8 +82,11 @@ function whatsAppPhone(written: string | null): string | null {
  *   still goes.
  * - with MAILER_SECRET set, every email here carries the "Darme de baja"
  *   footer and the one-click unsubscribe headers.
- * Before the migration, or when the mailer's tables cannot be read, every
- * email goes exactly as it did before the mailer.
+ * Before the migration every email goes exactly as it did before the mailer.
+ * After it, answers that cannot be read (any failure but "not migrated")
+ * mean no welcome, thanks or birthday email that run: never one to someone
+ * who said no. WhatsApp is unaffected. Settings that cannot be read only turn
+ * the footer and the birthday hand-over off; the answers are still read.
  */
 export async function GET(request: NextRequest) {
   const authHeader = request.headers.get('authorization')
@@ -246,38 +250,46 @@ export async function GET(request: NextRequest) {
   }
 
   // ========== The mailer: settings, consent, footer ==========
-  // Null before the mailer's migration, or when its settings cannot be read:
-  // every email then goes as before (no consent check, no footer, the
-  // birthday email sent).
+  // Null before the mailer's migration ('not migrated': every email then goes
+  // as before, no consent check, no footer, the birthday email sent), or when
+  // its settings cannot be read (no footer, no hand-over; the answers are
+  // still read below).
   let mailer: MailerSettings | null = null
+  let migrated = true
   try {
     const read = await readSettingsIfMigrated(supabase)
-    mailer = read === 'not migrated' ? null : read
+    if (read === 'not migrated') migrated = false
+    else mailer = read
   } catch (e) {
-    console.error(`[mailer] lifecycle could not read the mailer settings; emails go as before: ${messageOf(e)}`)
+    console.error(`[mailer] lifecycle could not read the mailer settings; no footer or birthday hand-over this run: ${messageOf(e)}`)
   }
   // The footer's link needs the signing key, and the mailer's tables to record the "no" it brings.
   const withFooter = mailer !== null && !!process.env.MAILER_SECRET
 
-  // The latest answer per address, or null when unknown (no mailer, or the
-  // read failed): the emails then go as before.
-  const consentOf = async (emails: Array<string | null | undefined>): Promise<Map<string, ConsentStatus> | null> => {
-    if (!mailer) return null
+  // The latest answer per address. 'as before' only when the mailer is not
+  // migrated (no answers exist); 'unknown' when they could not be read for
+  // any other reason: that section then sends no email at all.
+  type Consent = Map<string, ConsentStatus> | 'as before' | 'unknown'
+  const consentOf = async (what: string, emails: Array<string | null | undefined>): Promise<Consent> => {
+    if (!migrated) return 'as before'
     const wanted = emails.filter((e): e is string => !!e)
     if (wanted.length === 0) return new Map()
     try {
       return await latestConsent(supabase, wanted)
     } catch (e) {
-      console.error(`[mailer] lifecycle could not read consent; emails go as before: ${messageOf(e)}`)
-      return null
+      if (e instanceof MailerNotMigrated) return 'as before'
+      console.error(`[mailer] lifecycle could not read consent; no ${what} email this run: ${messageOf(e)}`)
+      return 'unknown'
     }
   }
 
-  // The address a lifecycle email goes to: none when the client has none, or said no.
-  const emailFor = (raw: string | null | undefined, consent: Map<string, ConsentStatus> | null): string | null => {
+  // The address a lifecycle email goes to: none when the client has none, or
+  // said no, or the answers could not be read.
+  const emailFor = (raw: string | null | undefined, consent: Consent): string | null => {
+    if (consent === 'unknown') return null
     const email = raw?.trim() || null
     const key = normalizeEmail(email)
-    return email && !(key && consent?.get(key) === 'no') ? email : null
+    return email && !(key && consent !== 'as before' && consent.get(key) === 'no') ? email : null
   }
 
   // One lifecycle email, with the footer and the unsubscribe headers when they are on.
@@ -301,7 +313,7 @@ export async function GET(request: NextRequest) {
       .select('id, first_name, email, phone')
       .gte('creation_date', threeDaysAgo.toISOString())
       .limit(200)
-    const consent = await consentOf((fresh || []).map(c => c.email as string | null))
+    const consent = await consentOf('welcome', (fresh || []).map(c => c.email as string | null))
     for (const c of fresh || []) {
       if (welcomesSent >= WELCOME_CAP) break
       const clientId = c.id as string
@@ -338,7 +350,7 @@ export async function GET(request: NextRequest) {
       .order('appointment_start', { ascending: true })
       .limit(200)
 
-    const consent = await consentOf((recentDone || []).map(b => b.client_email as string | null))
+    const consent = await consentOf('first-visit', (recentDone || []).map(b => b.client_email as string | null))
     const seen = new Set<string>()
     for (const b of recentDone || []) {
       if (firstVisitsSent >= FIRST_VISIT_CAP) break
@@ -406,7 +418,7 @@ export async function GET(request: NextRequest) {
       .eq('birth_md', birthMd)
       .limit(200)
     const bdays = (bdayRows ?? []) as BirthdayRow[]
-    const consent = await consentOf(bdays.map(c => c.email))
+    const consent = await consentOf('birthday', bdays.map(c => c.email))
     for (const c of bdays) {
       if (birthdaysSent >= BIRTHDAY_CAP) break
       const clientId = String(c.id)
@@ -418,7 +430,8 @@ export async function GET(request: NextRequest) {
         handOver &&
         address &&
         !isPlaceholderEmail(address) &&
-        consent?.get(address) === 'yes' &&
+        consent instanceof Map &&
+        consent.get(address) === 'yes' &&
         !isHoldout(clientId, 'birthday') &&
         // The planner skips a filler birth date: such a client keeps the plain greeting.
         !isFillerBirthDate(c.birth_date, c.creation_date)

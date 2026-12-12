@@ -602,16 +602,83 @@ describe('GET /api/cron/lifecycle, before the mailer\'s migration', () => {
     expect(await res.json()).toMatchObject({ welcomesSent: 1, firstVisitsSent: 1, birthdaysSent: 1 })
   })
 
-  it('a consent read that fails sends as before (the answer is unknown), and the birthday is not handed over', async () => {
+  it('with the consent table alone not there yet (its migration half run), the emails go as before', async () => {
     vi.stubEnv('MAILER_SECRET', 'mailer-secret')
-    const id = birthdayId(false)
+    db.wrap = (c) => withoutTable(c as SupabaseClient, 'email_consents')
+    tables.current.mailer_settings = mailerSettings({ enabled: false })
+    tables.current.mb_clients = [newClient('1302', null, 'welcome@example.com')]
+
+    const res = await run()
+
+    expect(emailCalls()).toEqual([expect.objectContaining({ to: 'welcome@example.com' })])
+    expect(await res.json()).toMatchObject({ welcomesSent: 1 })
+  })
+})
+
+// After the migration only "not migrated" means "as before": a consent read
+// that fails for any other reason must never let an email reach someone who
+// said no, so that run sends no welcome, thanks or birthday email (M2).
+describe('GET /api/cron/lifecycle, when the answers cannot be read', () => {
+  beforeEach(() => vi.stubEnv('MAILER_SECRET', 'mailer-secret'))
+
+  const everyone = () => {
+    tables.current.mb_clients = [
+      newClient('1401', COMPLETE, 'welcome@example.com'),
+      birthdayClient(birthdayId(false), COMPLETE, 'birthday@example.com'),
+    ]
+    tables.current.bookings = [firstVisit('2401', `507${COMPLETE}`, 'thanks@example.com')]
+    tables.current.email_consents = [no('welcome@example.com'), no('thanks@example.com'), no('birthday@example.com')]
+  }
+
+  it('a consent read that fails: no welcome, thanks or birthday email this run; the WhatsApp messages still go; no address in the log', async () => {
     db.options = { readFails: (table: string) => table === 'email_consents' }
     tables.current.mailer_settings = mailerSettings()
-    tables.current.mb_clients = [birthdayClient(id, null, `client${id}@example.com`)]
-    tables.current.email_consents = [no(`client${id}@example.com`)]
+    everyone()
+
+    const res = await run()
+
+    expect(email.sendEmail).not.toHaveBeenCalled()
+    expect(wati.sendWelcome).toHaveBeenCalled()
+    expect(wati.sendFirstVisitThanks).toHaveBeenCalled()
+    expect(wati.sendBirthday).toHaveBeenCalled()
+    expect(await res.json()).toMatchObject({ welcomesSent: 1, firstVisitsSent: 1, birthdaysSent: 1 })
+    const errors = vi.mocked(console.error).mock.calls.map((c) => c.join(' '))
+    expect(errors.some((line) => line.includes('could not read consent'))).toBe(true)
+    expect(errors.join('\n')).not.toMatch(/@/)
+  })
+
+  it('a client with no phone is left for the next run, not marked as done', async () => {
+    db.options = { readFails: (table: string) => table === 'email_consents' }
+    tables.current.mailer_settings = mailerSettings({ enabled: false })
+    tables.current.mb_clients = [newClient('1402', null, 'welcome@example.com')]
+
+    const res = await run()
+
+    expect(email.sendEmail).not.toHaveBeenCalled()
+    expect(await res.json()).toMatchObject({ welcomesSent: 0 })
+    expect(ledger()).toEqual([])
+  })
+
+  it('the settings and the answers both unreadable: no email either', async () => {
+    db.options = { readFails: (table: string) => table === 'email_consents' || table === 'mailer_settings' }
+    tables.current.mailer_settings = mailerSettings()
+    everyone()
 
     await run()
 
-    expect(emailCalls()).toEqual([expect.objectContaining({ to: `client${id}@example.com` })])
+    expect(email.sendEmail).not.toHaveBeenCalled()
+    expect(wati.sendWelcome).toHaveBeenCalled()
+  })
+
+  it('the settings unreadable but the answers read: a "no" is kept, the others get their email', async () => {
+    db.options = { readFails: (table: string) => table === 'mailer_settings' }
+    tables.current.mailer_settings = mailerSettings()
+    tables.current.mb_clients = [newClient('1403', null, 'welcome@example.com')]
+    tables.current.bookings = [firstVisit('2403', null, 'thanks@example.com')]
+    tables.current.email_consents = [no('welcome@example.com')]
+
+    await run()
+
+    expect(emailCalls()).toEqual([expect.objectContaining({ to: 'thanks@example.com' })])
   })
 })
