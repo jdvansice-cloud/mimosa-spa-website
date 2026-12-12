@@ -29,6 +29,8 @@ export async function checkOffer(
   const { data: offer, error } = await db.from('email_offers').select('*').eq('code', code).maybeSingle()
   if (error) throw new Error(`checkOffer: ${error.message}`)
   if (!offer) return { ok: false, reason: 'not_found' }
+  // Someone else's personal code looks like no code at all, whatever else is wrong with it.
+  if (offer.kind === 'personal' && offer.client_id !== i.clientId) return { ok: false, reason: 'not_found' }
   if (!offer.active) return { ok: false, reason: 'inactive' }
   // valid_until is inclusive; both are YYYY-MM-DD so text order is date order.
   if (i.appointmentDate > String(offer.valid_until)) return { ok: false, reason: 'expired' }
@@ -36,8 +38,6 @@ export async function checkOffer(
   const weekdays: number[] = offer.weekdays ?? [1, 2, 3, 4]
   const weekday = new Date(`${i.appointmentDate}T12:00:00Z`).getUTCDay()
   if (!weekdays.includes(weekday)) return { ok: false, reason: 'weekday', weekdays }
-  // Someone else's personal code looks like no code at all.
-  if (offer.kind === 'personal' && offer.client_id !== i.clientId) return { ok: false, reason: 'not_found' }
   const { data: use, error: useError } = await db
     .from('email_offer_uses')
     .select('code')

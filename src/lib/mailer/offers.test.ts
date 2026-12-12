@@ -59,6 +59,14 @@ describe('checkOffer', () => {
     expect((await ask(db, { clientId: '1' })).ok).toBe(true)
     expect(await ask(db, { clientId: '2' })).toEqual({ ok: false, reason: 'not_found' })
   })
+  it('another client never learns a personal code exists (expired or wrong weekday)', async () => {
+    const expired = fakeSupabase({ email_offers: [offer({ kind: 'personal', client_id: '1', valid_until: '2026-12-01' })], email_offer_uses: [] })
+    expect(await ask(expired, { clientId: '2' })).toEqual({ ok: false, reason: 'not_found' })
+    const friday = fakeSupabase({ email_offers: [offer({ kind: 'personal', client_id: '1' })], email_offer_uses: [] })
+    expect(await ask(friday, { clientId: '2', appointmentDate: '2026-12-18' })).toEqual({ ok: false, reason: 'not_found' })
+    const inactive = fakeSupabase({ email_offers: [offer({ kind: 'personal', client_id: '1', active: false })], email_offer_uses: [] })
+    expect(await ask(inactive, { clientId: '2' })).toEqual({ ok: false, reason: 'not_found' })
+  })
   it('first-visit-only asks hasEarlierVisit, and only then', async () => {
     const db = fakeSupabase({ email_offers: [offer({ first_visit_only: true })], email_offer_uses: [] })
     const earlier = vi.fn(async () => true)
