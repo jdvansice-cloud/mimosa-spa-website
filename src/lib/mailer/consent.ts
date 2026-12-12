@@ -1,4 +1,5 @@
 import type { SupabaseClient } from '@supabase/supabase-js'
+import { chunks, IN_CHUNK, readAll } from './readAll'
 import type { ConsentSource, ConsentStatus } from './types'
 
 // Who said yes or no to offer emails. Rows are only added, never changed: the
@@ -31,8 +32,6 @@ export async function recordConsent(
   if (error) throw new Error(`recordConsent: ${error.message}`)
 }
 
-const CONSENT_PAGE = 1000
-
 /** The latest row for an address: its answer, where it came from and when. */
 export interface LatestConsent {
   status: ConsentStatus
@@ -51,39 +50,35 @@ export async function latestConsent(db: SupabaseClient, emails: string[]): Promi
 
 /**
  * The latest row per address (status, source, time), keyed by the normalized
- * address. Addresses with no row are absent. Throws when any read fails.
+ * address. Addresses with no row are absent. Throws when any read fails
+ * (MailerNotMigrated when the table is not there yet).
  *
  * The table only grows, and the server cuts every answer at its row cap (1000
  * by default, maybe less): an unpaged read could drop an address's newest row,
- * its "no", and answer with an older "yes". So each group of addresses is read
- * page by page in a fixed order (the unique id last), moving on by the rows
- * actually received, until a page comes back empty: a short page alone cannot
- * tell the end from a cap lower than the page asked for.
+ * its "no", and answer with an older "yes". So each group of addresses (at
+ * most IN_CHUNK, to keep the request URL short) is read with readAll: page by
+ * page in a fixed order (the unique id last), moving on by the rows actually
+ * received, until a page comes back empty.
  */
 export async function latestConsentRows(db: SupabaseClient, emails: string[]): Promise<Map<string, LatestConsent>> {
   const wanted = [...new Set(emails.map(normalizeEmail).filter((e): e is string => e !== null))]
   const latest = new Map<string, LatestConsent>()
-  for (let i = 0; i < wanted.length; i += 500) {
-    const group = wanted.slice(i, i + 500)
-    for (let from = 0; ; ) {
-      const { data, error } = await db
+  for (const group of chunks(wanted, IN_CHUNK)) {
+    const rows = await readAll<LatestConsent & { email: string }>('latestConsent', (from, to) =>
+      db
         .from('email_consents')
         .select('email, status, source, at')
         .in('email', group)
         .order('email', { ascending: true })
         .order('at', { ascending: false })
         .order('id', { ascending: true })
-        .range(from, from + CONSENT_PAGE - 1)
-      if (error) throw new Error(`latestConsent: ${error.message}`)
-      const page = (data ?? []) as Array<LatestConsent & { email: string }>
-      if (page.length === 0) break
-      from += page.length
-      for (const row of page) {
-        const key = normalizeEmail(row.email)
-        if (!key) continue
-        const seen = latest.get(key)
-        if (!seen || String(row.at) >= String(seen.at)) latest.set(key, { status: row.status, source: row.source, at: row.at })
-      }
+        .range(from, to)
+    )
+    for (const row of rows) {
+      const key = normalizeEmail(row.email)
+      if (!key) continue
+      const seen = latest.get(key)
+      if (!seen || String(row.at) >= String(seen.at)) latest.set(key, { status: row.status, source: row.source, at: row.at })
     }
   }
   return latest

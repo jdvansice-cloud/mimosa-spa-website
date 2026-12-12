@@ -16,15 +16,15 @@ import {
   type MailchimpMember,
 } from '@/lib/mailer/mailchimp'
 import { readSettingsIfMigrated } from '@/lib/mailer/migrated'
-import { chunks, fail, MailerNotMigrated, readAll } from '@/lib/mailer/readAll'
+import { chunks, fail, IN_CHUNK, MailerNotMigrated, readAll } from '@/lib/mailer/readAll'
 import { isPlaceholderEmail } from '@/lib/mailer/placeholders'
 import { writeGlobal } from '@/lib/mailer/settings'
 import type { ConsentStatus } from '@/lib/mailer/types'
 
 export const maxDuration = 300
 
-/** Ids, codes or addresses per `.in()` filter. */
-const IN_CHUNK = 500
+/** Rows per insert (a request body, not a URL: `.in()` reads use IN_CHUNK). */
+const WRITE_CHUNK = 500
 /** Addresses per mb_clients lookup: each is an `ilike` in the query string. */
 const MATCH_CHUNK = 50
 const DAY_MS = 86_400_000
@@ -108,7 +108,7 @@ async function checkTables(db: SupabaseClient): Promise<void> {
 
 async function insertAnswers(db: SupabaseClient, emails: string[], status: ConsentStatus): Promise<void> {
   const rows = emails.map((email) => ({ email, client_id: null, status, source: 'mailchimp', wording: null }))
-  for (const part of chunks(rows, IN_CHUNK)) {
+  for (const part of chunks(rows, WRITE_CHUNK)) {
     const { error } = await db.from('email_consents').insert(part)
     if (error) fail(error, 'answers')
   }

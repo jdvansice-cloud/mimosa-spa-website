@@ -13,6 +13,14 @@ type Page<T> = PromiseLike<{ data: T[] | null; error: DbError | null }>
 /** Rows asked for per request. The server may answer fewer (its own cap): readAll does not rely on getting them. */
 export const READ_PAGE = 1000
 
+/**
+ * Values per `.in()` filter, for every mailer read or update that filters on a
+ * list of addresses, uuids, ids or codes. The list goes in the request URL: 150
+ * addresses or uuids keep it near 6 KB (500 made 14–20 KB, past what proxies
+ * and PostgREST's server reliably take).
+ */
+export const IN_CHUNK = 150
+
 /** MailerNotMigrated for a table or column the database does not have; otherwise an Error naming what failed. */
 export function fail(error: DbError, what: string): never {
   if (isNotMigrated(error)) throw new MailerNotMigrated(what)

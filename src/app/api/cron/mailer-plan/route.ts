@@ -15,7 +15,7 @@ import {
 } from '@/lib/mailer/audience'
 import { latestConsent, normalizeEmail } from '@/lib/mailer/consent'
 import { readSettingsIfMigrated } from '@/lib/mailer/migrated'
-import { chunks, fail, MailerNotMigrated, readAll, type DbError } from '@/lib/mailer/readAll'
+import { chunks, fail, IN_CHUNK, MailerNotMigrated, readAll, type DbError } from '@/lib/mailer/readAll'
 import { newPersonalCode } from '@/lib/mailer/offers'
 import { isPlaceholderEmail } from '@/lib/mailer/placeholders'
 import { MAILER_FLOWS, type MailerSettings } from '@/lib/mailer/settings'
@@ -23,8 +23,8 @@ import type { MailerFlow } from '@/lib/mailer/types'
 
 export const maxDuration = 300
 
-/** Ids or addresses per `.in()` filter. */
-const IN_CHUNK = 500
+/** Rows per insert or upsert (a request body, not a URL: `.in()` reads use IN_CHUNK). */
+const WRITE_CHUNK = 500
 /** How far back appointments are read: past the win-back catch-up's 540 days. */
 const VISIT_DAYS = 545
 const VISIT_STATUSES = ['Completed', 'Arrived', 'Booked', 'Confirmed']
@@ -348,7 +348,7 @@ export async function GET(request: NextRequest) {
 
     // Each offer is written before the email that carries its code.
     const taken = new Set<string>()
-    for (const part of chunks(queued, IN_CHUNK)) {
+    for (const part of chunks(queued, WRITE_CHUNK)) {
       const offers = part.map((c) => {
         const o = settings.flows[c.flow].offer
         return {
@@ -367,7 +367,7 @@ export async function GET(request: NextRequest) {
       await writeSends(db, part.map((c, i) => row(c, { status: 'queued', offer_code: offers[i].code })))
       for (const c of part) count(c.flow, 'queued')
     }
-    for (const part of chunks(others, IN_CHUNK)) await writeSends(db, part)
+    for (const part of chunks(others, WRITE_CHUNK)) await writeSends(db, part)
 
     if (typeof flows.winback === 'object' && catchUp) flows.winback.waiting = waiting
     const summary = MAILER_FLOWS.map((f) => {

@@ -2,6 +2,7 @@ import { describe, it, expect } from 'vitest'
 import type { SupabaseClient } from '@supabase/supabase-js'
 import { fakeSupabase, type FakeRow, type FakeTables } from '@/lib/testing/fakeSupabase'
 import { normalizeEmail, latestConsent, latestConsentRows, recordConsent, CONSENT_WORDING } from './consent'
+import { IN_CHUNK } from './readAll'
 
 describe('consent store', () => {
   it('normalizes case and spaces', () => {
@@ -36,6 +37,26 @@ describe('consent store', () => {
     const rows = Array.from({ length: 1200 }, (_, i) => ({ email: `u${i}@x.com`, status: 'yes', at: '2026-12-01T10:00:00Z' }))
     const m = await latestConsent(fakeSupabase({ email_consents: rows }), rows.map((r) => r.email))
     expect(m.size).toBe(1200)
+  })
+  it('reads 400 addresses in groups of at most IN_CHUNK: several short requests, never one long URL', async () => {
+    const rows = Array.from({ length: 400 }, (_, i) => ({ id: `c${i}`, email: `u${i}@x.com`, status: 'yes', at: '2026-12-01T10:00:00Z' }))
+    const base = fakeSupabase({ email_consents: rows })
+    const sizes: number[] = []
+    const db = {
+      from: (table: string) => {
+        const q = base.from(table) as unknown as Record<string, (...a: unknown[]) => unknown>
+        const inner = q.in
+        q.in = (col: unknown, values: unknown) => {
+          sizes.push((values as unknown[]).length)
+          return inner(col, values)
+        }
+        return q
+      },
+    } as unknown as SupabaseClient
+    const m = await latestConsent(db, rows.map((r) => r.email))
+    expect(m.size).toBe(400)
+    expect(sizes.length).toBeGreaterThanOrEqual(3)
+    expect(Math.max(...sizes)).toBeLessThanOrEqual(IN_CHUNK)
   })
   it('recordConsent stores the normalized address', async () => {
     const tables: FakeTables = { email_consents: [] }

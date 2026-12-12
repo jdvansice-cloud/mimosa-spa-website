@@ -8,13 +8,13 @@ import { isPlaceholderEmail } from '@/lib/mailer/placeholders'
 import { unsubscribeHeaders, unsubscribeUrl } from '@/lib/mailer/unsubscribeToken'
 import { MAILER_FLOWS, readMailerSettings, writeGlobal } from '@/lib/mailer/settings'
 import { deliverabilityCounts, deliverabilityVerdict } from '@/lib/mailer/deliverability'
+import { chunks, IN_CHUNK } from '@/lib/mailer/readAll'
 import type { MailerFlow } from '@/lib/mailer/types'
 
 export const maxDuration = 120
 
 const RUN_MAX = 500
 const BATCH = 100
-const IN_CHUNK = 500
 /** A row due longer ago than this is not sent (a late birthday, a flood after a long pause). */
 const STALE_MS = 48 * 3_600_000
 
@@ -45,12 +45,6 @@ function isSendingHour(now: Date): boolean {
 // Any address in a message (Resend's errors can quote one) is written as
 // [address]: the log names people by email_sends id only.
 const noAddress = (s: string) => s.replace(/\S+@\S+/g, '[address]')
-
-function chunks<T>(list: T[], size: number): T[][] {
-  const out: T[][] = []
-  for (let i = 0; i < list.length; i += size) out.push(list.slice(i, i + size))
-  return out
-}
 
 async function readOffers(db: SupabaseClient, codes: string[]): Promise<Map<string, OfferRow>> {
   const out = new Map<string, OfferRow>()

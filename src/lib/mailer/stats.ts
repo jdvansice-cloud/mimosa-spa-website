@@ -1,6 +1,6 @@
 import type { SupabaseClient } from '@supabase/supabase-js'
 import { addDays, panamaToday } from '@/lib/bookingPanel/dates'
-import { chunks, fail, readAll, type DbError } from './readAll'
+import { chunks, fail, IN_CHUNK, readAll, type DbError } from './readAll'
 import { MAILER_FLOWS } from './settings'
 import type { ConsentSource, MailerFlow, SendStatus } from './types'
 
@@ -184,9 +184,6 @@ export function campaignResults(i: {
 }
 
 // ---------- reads ----------
-
-/** Ids per `.in()` filter: 200 uuids keep the request line near 8 KB. */
-const IN_CHUNK = 200
 
 async function readCompletedVisits(db: SupabaseClient, clientIds: string[], from: string): Promise<CompletedVisit[]> {
   const out: CompletedVisit[] = []
