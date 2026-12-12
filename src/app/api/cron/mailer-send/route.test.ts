@@ -25,6 +25,7 @@ const run = (auth = 'Bearer cron-secret') =>
   GET(new NextRequest('https://mimosa.example/api/cron/mailer-send', { headers: { authorization: auth } }))
 
 const minutesAgo = (n: number) => new Date(Date.now() - n * 60_000).toISOString()
+const hoursAgo = (n: number) => new Date(Date.now() - n * 3_600_000).toISOString()
 const daysAgo = (n: number) => new Date(Date.now() - n * 86_400_000).toISOString()
 
 const OFFER = {
@@ -98,6 +99,9 @@ let log: () => string
 let nextId = 0
 
 beforeEach(() => {
+  // 16:00 UTC = 11:00 in Panama, inside the sending hours (9:00–18:59).
+  vi.useFakeTimers({ toFake: ['Date'] })
+  vi.setSystemTime(new Date('2026-12-12T16:00:00Z'))
   vi.stubEnv('CRON_SECRET', 'cron-secret')
   vi.stubEnv('MAILER_SECRET', 'mailer-secret')
   tables.current = {}
@@ -121,6 +125,7 @@ beforeEach(() => {
 })
 
 afterEach(() => {
+  vi.useRealTimers()
   vi.unstubAllEnvs()
   vi.restoreAllMocks()
 })
@@ -142,6 +147,31 @@ describe('GET /api/cron/mailer-send, before anything is read', () => {
     expect(db.createClient).not.toHaveBeenCalled()
     expect(email.sendEmailBatch).not.toHaveBeenCalled()
     expect(sendRow('send-1').status).toBe('queued')
+  })
+
+  it.each([
+    ['13:59 UTC, 8:59 in Panama', '2026-12-12T13:59:00Z'],
+    ['00:00 UTC, 19:00 in Panama', '2026-12-13T00:00:00Z'],
+  ])('at %s it sends nothing and never opens the database', async (_when, at) => {
+    vi.setSystemTime(new Date(at))
+    world([person(1)])
+    const res = await run()
+    expect(res.status).toBe(200)
+    expect(await res.json()).toEqual({ skipped: 'outside hours' })
+    expect(db.createClient).not.toHaveBeenCalled()
+    expect(email.sendEmailBatch).not.toHaveBeenCalled()
+    expect(sendRow('send-1').status).toBe('queued')
+  })
+
+  it.each([
+    ['14:00 UTC, 9:00 in Panama', '2026-12-12T14:00:00Z'],
+    ['23:59 UTC, 18:59 in Panama', '2026-12-12T23:59:00Z'],
+  ])('at %s it sends', async (_when, at) => {
+    vi.setSystemTime(new Date(at))
+    world([person(1)])
+    const res = await run()
+    expect(await res.json()).toMatchObject({ sent: 1 })
+    expect(sendRow('send-1').status).toBe('sent')
   })
 
   it('without the email key it leaves every row queued and never opens the database', async () => {
@@ -323,6 +353,25 @@ describe('GET /api/cron/mailer-send, sending', () => {
 })
 
 describe('GET /api/cron/mailer-send, rows that are not sent', () => {
+  it('a row due more than 48 hours ago is skipped as stale and never sent; one due 47 hours ago goes', async () => {
+    world([person(1, { scheduled_for: hoursAgo(49) }), person(2, { scheduled_for: hoursAgo(47) })])
+
+    const res = await run()
+
+    expect(sendRow('send-1')).toMatchObject({ status: 'skipped', skip_reason: 'stale', resend_id: null, sent_at: null })
+    expect(sendRow('send-2').status).toBe('sent')
+    expect(batchItems().map((i) => i.to)).toEqual(['client2@example.com'])
+    expect(await res.json()).toMatchObject({ sent: 1, skipped: 1, skippedBy: { stale: 1 } })
+  })
+
+  it('a stale row is decided before any consent is read', async () => {
+    world([person(1, { scheduled_for: hoursAgo(49) })])
+    await run()
+    expect(sendRow('send-1')).toMatchObject({ status: 'skipped', skip_reason: 'stale' })
+    expect(db.reads).not.toContain('email_consents')
+    expect(email.sendEmailBatch).not.toHaveBeenCalled()
+  })
+
   it('a client who said no after the row was queued is skipped with no_consent and not sent', async () => {
     const p = person(1)
     world([p, person(2)])

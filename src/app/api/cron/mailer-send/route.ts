@@ -21,6 +21,8 @@ export const maxDuration = 120
 const RUN_MAX = 500
 const BATCH = 100
 const IN_CHUNK = 500
+/** A row due longer ago than this is not sent (a late birthday, a flood after a long pause). */
+const STALE_MS = 48 * 3_600_000
 
 interface QueuedRow {
   id: string
@@ -29,6 +31,7 @@ interface QueuedRow {
   flow: string
   step: number
   offer_code: string | null
+  scheduled_for: string
 }
 interface OfferRow {
   code: string
@@ -37,7 +40,13 @@ interface OfferRow {
   weekdays: number[] | null
   active: boolean | null
 }
-type SkipReason = 'no_consent' | 'flow_off' | 'no_offer'
+type SkipReason = 'stale' | 'no_consent' | 'flow_off' | 'no_offer'
+
+/** 9:00–18:59 in Panama (UTC-5 all year, no summer time). */
+function isSendingHour(now: Date): boolean {
+  const panamaHour = (now.getUTCHours() + 24 - 5) % 24
+  return panamaHour >= 9 && panamaHour < 19
+}
 
 // Any address in a message (Resend's errors can quote one) is written as
 // [address]: the log names people by email_sends id only.
@@ -85,12 +94,14 @@ async function readFirstNames(db: SupabaseClient, clientIds: string[]): Promise<
  * GET /api/cron/mailer-send — every 10 minutes, 9:00–19:00 Panama.
  *
  * Sends the queued offer emails that are due (the planner queues them):
- * 1. Nothing at all without MAILER_SECRET or the Resend key (rows stay queued).
+ * 1. Nothing at all without MAILER_SECRET or the Resend key, or outside
+ *    9:00–18:59 Panama (rows stay queued).
  * 2. Nothing while the owner's pause is on; the safety check over the last 7
  *    days turns the pause on by itself and stops.
- * 3. Up to 500 due rows. Each is checked again at send time: the address's
- *    latest consent must still be yes (no_consent), the flow still on
- *    (flow_off), the offer still there, on and not past its end (no_offer).
+ * 3. Up to 500 due rows. A row due more than 48 hours ago is not sent (stale).
+ *    Each other row is checked again at send time: the address's latest
+ *    consent must still be yes (no_consent), the flow still on (flow_off),
+ *    the offer still there, on and not past its end (no_offer).
  * 4. Batches of 100 through Resend, each with the one-click unsubscribe
  *    headers. A row is claimed before its batch goes, so it is sent at most
  *    once even when its result cannot be written.
@@ -102,9 +113,10 @@ export async function GET(request: NextRequest) {
   if (!process.env.MAILER_SECRET || !isEmailConfigured()) {
     return NextResponse.json({ skipped: 'not configured' })
   }
+  const now = new Date()
+  if (!isSendingHour(now)) return NextResponse.json({ skipped: 'outside hours' })
 
   const db = createClient(process.env.NEXT_PUBLIC_SUPABASE_URL!, process.env.SUPABASE_SERVICE_ROLE_KEY!)
-  const now = new Date()
 
   try {
     const settings = await readMailerSettings(db)
@@ -119,14 +131,22 @@ export async function GET(request: NextRequest) {
 
     const { data, error } = await db
       .from('email_sends')
-      .select('id, email, client_id, flow, step, offer_code')
+      .select('id, email, client_id, flow, step, offer_code, scheduled_for')
       .eq('status', 'queued')
       .lte('scheduled_for', now.toISOString())
       .order('scheduled_for', { ascending: true })
       .limit(RUN_MAX)
     if (error) throw new Error(`queue: ${error.message}`)
-    const rows = (data ?? []) as QueuedRow[]
-    if (rows.length === 0) return NextResponse.json({ sent: 0, failed: 0, skipped: 0 })
+    const queued = (data ?? []) as QueuedRow[]
+    if (queued.length === 0) return NextResponse.json({ sent: 0, failed: 0, skipped: 0 })
+
+    const skips: Record<SkipReason, string[]> = { stale: [], no_consent: [], flow_off: [], no_offer: [] }
+    // Stale rows are decided first: they cost no consent, offer or name lookups.
+    const rows: QueuedRow[] = []
+    for (const r of queued) {
+      if (now.getTime() - Date.parse(r.scheduled_for) > STALE_MS) skips.stale.push(r.id)
+      else rows.push(r)
+    }
 
     const [consent, offers, names] = await Promise.all([
       latestConsent(db, rows.map((r) => r.email)),
@@ -135,7 +155,6 @@ export async function GET(request: NextRequest) {
     ])
 
     const today = panamaToday(now)
-    const skips: Record<SkipReason, string[]> = { no_consent: [], flow_off: [], no_offer: [] }
     const ready: Array<{ id: string; to: string; subject: string; html: string }> = []
     for (const r of rows) {
       const to = normalizeEmail(r.email)
