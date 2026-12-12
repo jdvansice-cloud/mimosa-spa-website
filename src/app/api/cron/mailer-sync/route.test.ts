@@ -40,6 +40,9 @@ interface Member {
   last_changed: string
   timestamp_opt: string
   timestamp_signup: string
+  /** Set by Mailchimp's own sign-up form (the person's IP); empty for an import or a hand-add. */
+  ip_signup: string
+  ip_opt: string
   fname: string
   tags: string[]
 }
@@ -57,6 +60,8 @@ const inAudience = (email: string, status = 'subscribed', over: Partial<Member> 
     last_changed: '2026-12-11T12:00:00+00:00',
     timestamp_opt: '2026-12-11T12:00:00+00:00',
     timestamp_signup: '',
+    ip_signup: '',
+    ip_opt: '',
     fname: '',
     tags: [],
     ...over,
@@ -107,6 +112,8 @@ async function mailchimp(input: string | URL, init?: RequestInit): Promise<Respo
         last_changed: m.last_changed,
         timestamp_opt: m.timestamp_opt,
         timestamp_signup: m.timestamp_signup,
+        ip_signup: m.ip_signup,
+        ip_opt: m.ip_opt,
       })),
     })
   }
@@ -327,28 +334,70 @@ describe('Mailchimp → the site', () => {
     expect(written()).toEqual([])
   })
 
-  it.each([
-    ['opted in and last changed before it', { timestamp_opt: '2026-12-11T09:00:00+00:00', last_changed: '2026-12-11T09:00:00+00:00' }],
-    ['opted in before it, changed after it (a tag or a name)', { timestamp_opt: '2026-11-01T09:00:00+00:00', last_changed: '2026-12-11T20:00:00+00:00' }],
-  ])('a Mailchimp subscriber older than the site\'s latest "no" (%s) writes nothing', async (_what, over) => {
-    world({ email_consents: [consent('leo@gmail.com', 'no', 'unsubscribe', '2026-12-11T10:00:00Z')] })
-    inAudience('leo@gmail.com', 'subscribed', over)
-    await run()
-    expect(written().filter((r) => r.source === 'mailchimp')).toEqual([])
+  // A "no" from before the cursor: handled on an earlier night, and Mailchimp
+  // did not have the address then (the unsubscribe found nobody).
+  const OLD_NO = '2026-12-05T10:00:00Z'
+  const patchedUnsubscribed = (email: string) =>
+    mcWrites.some((w) => w.op === 'patch' && w.email === email && (w.body as { status?: string }).status === 'unsubscribed')
+
+  it('an import (no sign-up form, no opt-in time) changed after the site\'s "no" writes nothing, and the member is unsubscribed', async () => {
+    world({ email_consents: [consent('leo@gmail.com', 'no', 'unsubscribe', OLD_NO)], mb_clients: [client('2002', 'leo@gmail.com')] })
+    inAudience('leo@gmail.com', 'subscribed', { timestamp_opt: '', timestamp_signup: '', last_changed: '2026-12-11T12:00:00+00:00' })
+    const res = await run()
+    expect(res.status).toBe(200)
+    expect(written()).toEqual([])
+    expect(patchedUnsubscribed('leo@gmail.com')).toBe(true)
+    expect(audience.get('leo@gmail.com')!.status).toBe('unsubscribed')
+    // An old "no": Mindbody had it written on its own night.
+    expect(mb.updateClient).not.toHaveBeenCalled()
+    expect((await res.json()).steps['mailchimp-yes']).toMatchObject({ keptNo: 1 })
   })
 
-  it('a Mailchimp sign-up newer than the site\'s latest "no" is a "yes"', async () => {
-    world({ email_consents: [consent('leo@gmail.com', 'no', 'unsubscribe', '2026-12-01T10:00:00Z')] })
-    inAudience('leo@gmail.com', 'subscribed', { timestamp_opt: '2026-12-11T12:00:00+00:00' })
-    await run()
-    expect(written()).toEqual([expect.objectContaining({ email: 'leo@gmail.com', status: 'yes', source: 'mailchimp' })])
-  })
-
-  it('a Mailchimp import (no opt-in time) is read by its last change', async () => {
-    world({ email_consents: [consent('leo@gmail.com', 'no', 'unsubscribe', '2026-12-11T10:00:00Z')] })
-    inAudience('leo@gmail.com', 'subscribed', { timestamp_opt: '', last_changed: '2026-12-11T09:00:00+00:00' })
+  it('an import or hand-add with an opt-in time after the site\'s "no" but no sign-up form writes nothing, and the member is unsubscribed', async () => {
+    world({ email_consents: [consent('leo@gmail.com', 'no', 'unsubscribe', OLD_NO)] })
+    inAudience('leo@gmail.com', 'subscribed', { timestamp_opt: '2026-12-11T12:00:00+00:00', last_changed: '2026-12-11T12:00:00+00:00' })
     await run()
     expect(written()).toEqual([])
+    expect(patchedUnsubscribed('leo@gmail.com')).toBe(true)
+  })
+
+  it.each([
+    ['the opt-in IP', { ip_opt: '190.140.1.2' }],
+    ['the sign-up IP', { ip_signup: '190.140.1.2', timestamp_opt: '', timestamp_signup: '2026-12-11T12:00:00+00:00' }],
+  ])('a sign-up through Mailchimp\'s form (%s) after the site\'s "no" is a "yes"', async (_what, over) => {
+    world({ email_consents: [consent('leo@gmail.com', 'no', 'unsubscribe', OLD_NO)] })
+    inAudience('leo@gmail.com', 'subscribed', { timestamp_opt: '2026-12-11T12:00:00+00:00', ...over })
+    await run()
+    expect(written()).toEqual([expect.objectContaining({ email: 'leo@gmail.com', status: 'yes', source: 'mailchimp' })])
+    expect(patchedUnsubscribed('leo@gmail.com')).toBe(false)
+  })
+
+  it('a sign-up through the form from before the site\'s "no" writes nothing, even when a tag changed it since', async () => {
+    world({ email_consents: [consent('leo@gmail.com', 'no', 'unsubscribe', OLD_NO)] })
+    inAudience('leo@gmail.com', 'subscribed', {
+      ip_opt: '190.140.1.2',
+      timestamp_opt: '2026-11-01T09:00:00+00:00',
+      last_changed: '2026-12-11T20:00:00+00:00',
+    })
+    await run()
+    expect(written()).toEqual([])
+    expect(patchedUnsubscribed('leo@gmail.com')).toBe(true)
+  })
+
+  it('a form sign-up with no opt-in time is never overturned by its last change', async () => {
+    world({ email_consents: [consent('leo@gmail.com', 'no', 'unsubscribe', OLD_NO)] })
+    inAudience('leo@gmail.com', 'subscribed', { ip_opt: '190.140.1.2', timestamp_opt: '', timestamp_signup: '', last_changed: '2026-12-11T20:00:00+00:00' })
+    await run()
+    expect(written()).toEqual([])
+    expect(patchedUnsubscribed('leo@gmail.com')).toBe(true)
+  })
+
+  it('a subscriber on the site\'s "no" given since the cursor is unsubscribed once', async () => {
+    world({ email_consents: [consent('leo@gmail.com', 'no', 'unsubscribe', '2026-12-11T10:00:00Z')] })
+    inAudience('leo@gmail.com', 'subscribed', { timestamp_opt: '2026-12-11T09:00:00+00:00', last_changed: '2026-12-11T09:00:00+00:00' })
+    await run()
+    expect(written()).toEqual([])
+    expect(mcWrites.filter((w) => w.op === 'patch')).toHaveLength(1)
   })
 })
 
@@ -426,7 +475,13 @@ describe('the site → Mailchimp and Mindbody', () => {
     expect(res.status).toBe(200)
     expect(mb.updateClient).not.toHaveBeenCalled()
     expect(mcCalls).toContain('patch familia@gmail.com')
-    expect(log()).toMatch(/11 client records/)
+    expect((await res.json()).steps['site-no']).toMatchObject({ tooManyRecords: 1, mindbodyClients: 0 })
+    const text = log()
+    expect(text).toMatch(/11 client records/)
+    // Up to 10 client ids, and never the address.
+    for (let i = 0; i < 10; i++) expect(text).toContain(String(3000 + i))
+    expect(text).not.toContain('3010')
+    expect(text).not.toMatch(/@/)
   })
 
   it('a site "yes" adds the client to Mailchimp with the first name and the tag cliente', async () => {
@@ -649,6 +704,33 @@ describe('the cursor and failures', () => {
       { Id: '2001', SendPromotionalEmails: false },
     ])
     expect(flagOf('2001')).toBe(false)
+  })
+
+  it('Mindbody failing for one address (a 500) does not stop the others; the run answers 500 and keeps the cursor', async () => {
+    // The failing address is read first, and there are more addresses than calls at a time.
+    const others = Array.from({ length: 9 }, (_, i) => `otra${i}@gmail.com`)
+    world({
+      email_consents: [consent('ana@gmail.com', 'no', 'unsubscribe', SINCE_CURSOR), ...others.map((a) => consent(a, 'no', 'unsubscribe', SINCE_CURSOR))],
+      mb_clients: [
+        client('2001', 'ana@gmail.com'),
+        client('2009', 'ana@gmail.com'),
+        ...others.map((a, i) => client(String(2100 + i), a)),
+      ],
+    })
+    for (const a of ['ana@gmail.com', ...others]) inAudience(a, 'subscribed', { last_changed: '2026-10-01T10:00:00+00:00' })
+    mb.updateClient.mockImplementation(async (data: { Id: string }) => {
+      if (data.Id === '2001') throw new Error('Mindbody API error: 500 - Internal Server Error')
+      return { Id: data.Id }
+    })
+    const res = await run()
+    expect(res.status).toBe(500)
+    expect(await res.json()).toMatchObject({ failed: ['site-no'] })
+    expect(cursor()).toBe(CURSOR)
+    for (const a of ['ana@gmail.com', ...others]) expect(audience.get(a)!.status).toBe('unsubscribed')
+    // Every other client record got the "no", the failing address's second record included.
+    expect(flagOf('2001')).toBeNull()
+    expect(flagOf('2009')).toBe(false)
+    for (let i = 0; i < 9; i++) expect(flagOf(String(2100 + i))).toBe(false)
   })
 
   it('Mindbody refusing one client (a 4xx) is logged by id and the rest go on; the cursor moves', async () => {

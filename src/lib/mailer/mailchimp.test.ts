@@ -185,6 +185,8 @@ describe('changedMembers', () => {
     last_changed: '2026-12-11T10:00:00+00:00',
     timestamp_opt: n % 2 ? '2026-01-01T10:00:00+00:00' : '',
     timestamp_signup: '',
+    ip_signup: '',
+    ip_opt: '',
   })
 
   it('asks for the members of one status changed since the time, 1000 at a time, oldest change first', async () => {
@@ -200,8 +202,31 @@ describe('changedMembers', () => {
     expect(q.get('sort_field')).toBe('last_changed')
     expect(q.get('sort_dir')).toBe('ASC')
     expect(out).toEqual([
-      { email: 'u1@x.com', status: 'unsubscribed', changedAt: '2026-12-11T10:00:00+00:00', optedInAt: '2026-01-01T10:00:00+00:00' },
+      {
+        email: 'u1@x.com',
+        status: 'unsubscribed',
+        changedAt: '2026-12-11T10:00:00+00:00',
+        optedInAt: '2026-01-01T10:00:00+00:00',
+        formSignUp: false,
+      },
     ])
+    expect(q.get('fields')).toContain('members.ip_opt')
+    expect(q.get('fields')).toContain('members.ip_signup')
+  })
+
+  it('a member with the sign-up or opt-in IP Mailchimp\'s form records came through the form', async () => {
+    answer(
+      json(200, {
+        members: [
+          { ...member(1), ip_opt: '190.140.1.2' },
+          { ...member(2), ip_signup: '190.140.1.3' },
+          { ...member(3), ip_opt: '', ip_signup: '' },
+        ],
+        total_items: 3,
+      })
+    )
+    const out = await changedMembers(C, { sinceIso: '2026-12-11T07:00:00.000Z', status: 'subscribed' })
+    expect(out.map((m) => m.formSignUp)).toEqual([true, true, false])
   })
 
   it('pages through more than 1000 members by offset', async () => {

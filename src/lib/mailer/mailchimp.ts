@@ -146,20 +146,37 @@ export async function unsubscribeMember(c: MailchimpConfig, email: string): Prom
 /** "2026-12-11T07:00:00+00:00": the form Mailchimp's documentation shows. */
 const mailchimpTime = (iso: string) => new Date(iso).toISOString().replace(/\.\d{3}Z$/, '+00:00')
 
+/** A member as changedMembers reads it. */
+export interface ChangedMember {
+  email: string
+  status: string
+  /** Moves with any change to the record, a tag or a name included. */
+  changedAt: string
+  /** When the member opted in (timestamp_opt, else timestamp_signup); null when Mailchimp has neither (an import). */
+  optedInAt: string | null
+  /** Mailchimp's sign-up form recorded the person's IP (ip_opt or ip_signup); an import or a hand-add has none. */
+  formSignUp: boolean
+}
+
 /**
  * The members of one status whose record changed after `sinceIso`, oldest
  * change first, 1000 a page. Each page moves on by the members received,
- * until a page comes back empty or the total is reached. `optedInAt` is when
- * the member opted in (Mailchimp's timestamp_opt, else timestamp_signup), null
- * when Mailchimp has neither (an import): `changedAt` also moves when only a
- * tag or a name changes.
+ * until a page comes back empty or the total is reached.
  */
 export async function changedMembers(
   c: MailchimpConfig,
   q: { sinceIso: string; status: 'subscribed' | 'unsubscribed' | 'cleaned' }
-): Promise<Array<{ email: string; status: string; changedAt: string; optedInAt: string | null }>> {
-  type Row = { email_address?: string; status?: string; last_changed?: string; timestamp_opt?: string; timestamp_signup?: string }
-  const out: Array<{ email: string; status: string; changedAt: string; optedInAt: string | null }> = []
+): Promise<ChangedMember[]> {
+  type Row = {
+    email_address?: string
+    status?: string
+    last_changed?: string
+    timestamp_opt?: string
+    timestamp_signup?: string
+    ip_opt?: string
+    ip_signup?: string
+  }
+  const out: ChangedMember[] = []
   for (let offset = 0; ; ) {
     const params = new URLSearchParams({
       status: q.status,
@@ -168,7 +185,12 @@ export async function changedMembers(
       offset: String(offset),
       sort_field: 'last_changed',
       sort_dir: 'ASC',
-      fields: 'total_items,members.email_address,members.status,members.last_changed,members.timestamp_opt,members.timestamp_signup',
+      fields: [
+        'total_items',
+        ...['email_address', 'status', 'last_changed', 'timestamp_opt', 'timestamp_signup', 'ip_opt', 'ip_signup'].map(
+          (f) => `members.${f}`
+        ),
+      ].join(','),
     })
     const page = await call<{ members?: Row[]; total_items?: number }>(c, `${q.status} members`, 'GET', `/members?${params}`)
     const members = page.members ?? []
@@ -178,6 +200,7 @@ export async function changedMembers(
         status: String(m.status ?? ''),
         changedAt: String(m.last_changed ?? ''),
         optedInAt: m.timestamp_opt || m.timestamp_signup || null,
+        formSignUp: !!(m.ip_opt?.trim() || m.ip_signup?.trim()),
       })
     }
     offset += members.length

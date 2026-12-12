@@ -11,6 +11,7 @@ import {
   setTags,
   unsubscribeMember,
   upsertMember,
+  type ChangedMember,
   type MailchimpConfig,
   type MailchimpMember,
 } from '@/lib/mailer/mailchimp'
@@ -40,6 +41,8 @@ const TAG_LOOKBACK_DAYS = 2
 const PARALLEL = 5
 /** An address on more client records than this is a shared or placeholder one: Mindbody is left alone. */
 const MAX_RECORDS_PER_ADDRESS = 10
+/** Client ids named in the log line about such an address. */
+const LOGGED_IDS = 10
 const VISITED = ['Completed', 'Arrived']
 
 type DbError = { code?: string | null; message: string }
@@ -95,22 +98,26 @@ async function readAll<T>(what: string, page: (from: number, to: number) => unkn
   }
 }
 
-/** Runs `work` on every item, `limit` at a time; the first failure stops the rest and is thrown. */
+/**
+ * Runs `work` on every item, `limit` at a time. A failing item does not stop
+ * the others (one address that keeps failing must not hold back every later
+ * one, night after night); the first failure is thrown once all are done.
+ */
 async function eachLimited<T>(items: T[], limit: number, work: (item: T) => Promise<void>): Promise<void> {
   let next = 0
-  let failure: { error: unknown } | null = null
+  const failures: unknown[] = []
   const worker = async () => {
-    while (!failure && next < items.length) {
+    while (next < items.length) {
       const item = items[next++]
       try {
         await work(item)
       } catch (error) {
-        failure ??= { error }
+        failures.push(error)
       }
     }
   }
   await Promise.all(Array.from({ length: Math.min(limit, items.length) }, worker))
-  if (failure) throw (failure as { error: unknown }).error
+  if (failures.length > 0) throw failures[0]
 }
 
 /** A usable address that is not a desk placeholder, or null. */
@@ -276,36 +283,40 @@ async function mailchimpNos(db: SupabaseClient, c: MailchimpConfig, since: strin
 
 // ---------- 2. Mailchimp subscribers → the site's "yes" ----------
 
+/**
+ * An address with no answer on the site becomes a "yes". A "no" on the site
+ * is overturned only by the person signing up again through Mailchimp's own
+ * form (Mailchimp recorded their IP) at a known opt-in time after that "no":
+ * never by an import or a hand-add, and never by `last_changed`, which moves
+ * with any tag or name. A "no" that stands is answered by unsubscribing the
+ * member (step 4): Mailchimp may not have had the address when the "no" was
+ * given. Answers the counts and the addresses whose "no" stands.
+ */
 async function mailchimpYeses(db: SupabaseClient, c: MailchimpConfig, since: string) {
-  const members = await changedMembers(c, { sinceIso: since, status: 'subscribed' })
-  // When each address said yes in Mailchimp: its opt-in, else (an import) its last change.
-  const saidYes = new Map<string, number>()
-  for (const m of members) {
+  const members = new Map<string, ChangedMember>()
+  for (const m of await changedMembers(c, { sinceIso: since, status: 'subscribed' })) {
     const a = usable(m.email)
-    if (!a) continue
-    const optedIn = Date.parse(m.optedInAt ?? '')
-    const when = Number.isNaN(optedIn) ? Date.parse(m.changedAt) : optedIn
-    saidYes.set(a, Math.max(saidYes.get(a) ?? Number.NEGATIVE_INFINITY, Number.isNaN(when) ? Number.NEGATIVE_INFINITY : when))
+    if (a) members.set(a, m)
   }
-  const latest = await latestConsentRows(db, [...saidYes.keys()])
+  const latest = await latestConsentRows(db, [...members.keys()])
   const record: string[] = []
-  let keptNo = 0
-  for (const [a, when] of saidYes) {
+  const keptNo: string[] = []
+  for (const [a, m] of members) {
     const l = latest.get(a)
     // Already yes (our own push coming back, or an earlier night): no row.
     if (l?.status === 'yes') continue
-    // A "no" on the site newer than the Mailchimp yes stands.
     if (l?.status === 'no') {
+      const optedIn = Date.parse(m.optedInAt ?? '')
       const noAt = Date.parse(l.at)
-      if (Number.isNaN(noAt) || noAt >= when) {
-        keptNo++
+      if (!(m.formSignUp && optedIn > noAt)) {
+        keptNo.push(a)
         continue
       }
     }
     record.push(a)
   }
   await insertAnswers(db, record, 'yes')
-  return { seen: saidYes.size, recorded: record.length, keptNo }
+  return { counts: { seen: members.size, recorded: record.length, keptNo: keptNo.length }, keptNo }
 }
 
 // ---------- 3. The site's "yes" → the Mailchimp audience ----------
@@ -355,11 +366,14 @@ async function siteYeses(db: SupabaseClient, c: MailchimpConfig, since: string) 
 
 // ---------- 4. The site's "no" → Mailchimp and Mindbody ----------
 
-async function siteNos(db: SupabaseClient, c: MailchimpConfig, since: string) {
-  const counts = { seen: 0, unsubscribed: 0, mindbodyClients: 0, mindbodyRefused: 0, sharedAddresses: 0, refused: 0 }
+async function siteNos(db: SupabaseClient, c: MailchimpConfig, since: string, mailchimpStillSubscribed: string[]) {
+  const counts = { seen: 0, unsubscribed: 0, mindbodyClients: 0, mindbodyRefused: 0, tooManyRecords: 0, refused: 0 }
   // Every "no" since the cursor, Mailchimp's included (written by step 1):
-  // Mailchimp is told every "no" it did not give; Mindbody every "no" it did not give.
+  // Mailchimp is told every "no" it did not give; Mindbody every "no" it did
+  // not give. Members Mailchimp has as subscribed against a standing "no"
+  // (step 2) are unsubscribed too; Mindbody had that "no" on its own night.
   const sends = new Map<string, { toMailchimp: boolean; toMindbody: boolean }>()
+  for (const a of mailchimpStillSubscribed) sends.set(a, { toMailchimp: true, toMindbody: false })
   for (const r of await answersSince(db, since, 'no')) {
     const a = normalizeEmail(r.email)
     if (!a) continue
@@ -383,16 +397,25 @@ async function siteNos(db: SupabaseClient, c: MailchimpConfig, since: string) {
     if (!s.toMindbody) return
     const records = clients.get(a) ?? []
     if (records.length > MAX_RECORDS_PER_ADDRESS) {
-      counts.sharedAddresses++
-      console.warn(`[mailer] Mailchimp sync: a "no" for an address on ${records.length} client records was not written to Mindbody`)
+      counts.tooManyRecords++
+      const ids = records.slice(0, LOGGED_IDS).map((r) => r.id).join(', ')
+      console.warn(
+        `[mailer] Mailchimp sync: a "no" for an address on ${records.length} client records was not written to Mindbody ` +
+          `(clients ${ids}${records.length > LOGGED_IDS ? ', …' : ''})`
+      )
       return
     }
+    // Every record of the address is tried; the first failure is thrown after.
+    let failure: { error: unknown } | null = null
     for (const client of records) {
       try {
         await updateClient({ Id: client.id, SendPromotionalEmails: false })
       } catch (e) {
         const status = mindbodyRefusal(e)
-        if (status === null) throw e
+        if (status === null) {
+          failure ??= { error: e }
+          continue
+        }
         counts.mindbodyRefused++
         console.warn(`[mailer] Mailchimp sync: Mindbody refused the "no" for client ${client.id} (${status})`)
         continue
@@ -402,6 +425,7 @@ async function siteNos(db: SupabaseClient, c: MailchimpConfig, since: string) {
       if (error) fail(error, `client ${client.id} flag`)
       counts.mindbodyClients++
     }
+    if (failure) throw failure.error
   })
   return counts
 }
@@ -504,8 +528,10 @@ const summary = (steps: Record<string, Record<string, number>>) =>
  * 1. Mailchimp's unsubscribed and cleaned members changed since the cursor →
  *    a "no" (source mailchimp), unless the address's latest answer is already "no".
  * 2. Mailchimp's subscribed members changed since the cursor → a "yes"
- *    (source mailchimp), unless the latest answer is already "yes" or is a
- *    "no" newer than the member's opt-in.
+ *    (source mailchimp) for an address with no answer on the site. A "no"
+ *    on the site is overturned only by a sign-up through Mailchimp's form
+ *    (its IP recorded) at an opt-in time after the "no"; otherwise the "no"
+ *    stands and the member is unsubscribed in step 4.
  * 3. The site's "yes" answers since the cursor (not Mailchimp's) that are
  *    still the latest → the address added to Mailchimp as subscribed (first
  *    name and email only), tagged cliente when it is on a client record. A
@@ -514,7 +540,10 @@ const summary = (steps: Record<string, Record<string, number>>) =>
  * 4. Every "no" since the cursor that is still the latest → unsubscribed in
  *    Mailchimp (unless it came from Mailchimp), and SendPromotionalEmails
  *    false in Mindbody on every client record with the address (unless it
- *    came from Mindbody), then mb_clients.promo_email_ok false.
+ *    came from Mindbody), then mb_clients.promo_email_ok false. An address
+ *    on more than 10 records is left alone in Mindbody, counted
+ *    (tooManyRecords) and logged by client id. One failing address does not
+ *    hold back the others.
  * 5. Campaign code uses and new clients from Mailchimp → tag booked (ends the
  *    welcome series); a completed visit by such a client → booked and cliente.
  * 6. The cursor moves to the run's start only when every step succeeded; a
@@ -553,9 +582,14 @@ export async function GET(request: NextRequest) {
       }
     }
     await step('mailchimp-no', () => mailchimpNos(db, c, since))
-    await step('mailchimp-yes', () => mailchimpYeses(db, c, since))
+    let stillSubscribed: string[] = []
+    await step('mailchimp-yes', async () => {
+      const r = await mailchimpYeses(db, c, since)
+      stillSubscribed = r.keptNo
+      return r.counts
+    })
     await step('site-yes', () => siteYeses(db, c, since))
-    await step('site-no', () => siteNos(db, c, since))
+    await step('site-no', () => siteNos(db, c, since, stillSubscribed))
     await step('tags', () => bookingTags(db, c, since))
     if (failed.length === 0) {
       await step('cursor', async () => {
