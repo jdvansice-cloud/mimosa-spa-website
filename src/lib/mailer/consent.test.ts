@@ -1,7 +1,7 @@
 import { describe, it, expect } from 'vitest'
 import type { SupabaseClient } from '@supabase/supabase-js'
 import { fakeSupabase, type FakeRow, type FakeTables } from '@/lib/testing/fakeSupabase'
-import { normalizeEmail, latestConsent, recordConsent, CONSENT_WORDING } from './consent'
+import { normalizeEmail, latestConsent, latestConsentRows, recordConsent, CONSENT_WORDING } from './consent'
 
 describe('consent store', () => {
   it('normalizes case and spaces', () => {
@@ -20,6 +20,17 @@ describe('consent store', () => {
     expect(m.get('leo@gmail.com')).toBe('yes')
     expect(m.has('new@x.com')).toBe(false)
     expect(m.size).toBe(2)
+  })
+  it('latestConsentRows answers the latest row\'s status, source and time', async () => {
+    const db = fakeSupabase({ email_consents: [
+      { email: 'ana@gmail.com', status: 'yes', source: 'mailchimp', at: '2026-12-01T10:00:00Z' },
+      { email: 'ana@gmail.com', status: 'no', source: 'unsubscribe', at: '2026-12-05T10:00:00Z' },
+      { email: 'leo@gmail.com', status: 'yes', source: 'signin', at: '2026-12-02T10:00:00Z' } ] })
+    const m = await latestConsentRows(db, [' ANA@gmail.com', 'leo@gmail.com', 'new@x.com'])
+    expect(Object.fromEntries(m)).toEqual({
+      'ana@gmail.com': { status: 'no', source: 'unsubscribe', at: '2026-12-05T10:00:00Z' },
+      'leo@gmail.com': { status: 'yes', source: 'signin', at: '2026-12-02T10:00:00Z' },
+    })
   })
   it('reads more than 500 addresses in chunks', async () => {
     const rows = Array.from({ length: 1200 }, (_, i) => ({ email: `u${i}@x.com`, status: 'yes', at: '2026-12-01T10:00:00Z' }))

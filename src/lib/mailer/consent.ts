@@ -33,9 +33,25 @@ export async function recordConsent(
 
 const CONSENT_PAGE = 1000
 
+/** The latest row for an address: its answer, where it came from and when. */
+export interface LatestConsent {
+  status: ConsentStatus
+  source: ConsentSource
+  at: string
+}
+
 /**
  * The latest answer per address, keyed by the normalized address. Addresses
  * with no row are absent. Throws when any read fails.
+ */
+export async function latestConsent(db: SupabaseClient, emails: string[]): Promise<Map<string, ConsentStatus>> {
+  const rows = await latestConsentRows(db, emails)
+  return new Map([...rows].map(([email, v]) => [email, v.status]))
+}
+
+/**
+ * The latest row per address (status, source, time), keyed by the normalized
+ * address. Addresses with no row are absent. Throws when any read fails.
  *
  * The table only grows, and the server cuts every answer at its row cap (1000
  * by default, maybe less): an unpaged read could drop an address's newest row,
@@ -44,31 +60,31 @@ const CONSENT_PAGE = 1000
  * actually received, until a page comes back empty: a short page alone cannot
  * tell the end from a cap lower than the page asked for.
  */
-export async function latestConsent(db: SupabaseClient, emails: string[]): Promise<Map<string, ConsentStatus>> {
+export async function latestConsentRows(db: SupabaseClient, emails: string[]): Promise<Map<string, LatestConsent>> {
   const wanted = [...new Set(emails.map(normalizeEmail).filter((e): e is string => e !== null))]
-  const latest = new Map<string, { status: ConsentStatus; at: string }>()
+  const latest = new Map<string, LatestConsent>()
   for (let i = 0; i < wanted.length; i += 500) {
     const group = wanted.slice(i, i + 500)
     for (let from = 0; ; ) {
       const { data, error } = await db
         .from('email_consents')
-        .select('email, status, at')
+        .select('email, status, source, at')
         .in('email', group)
         .order('email', { ascending: true })
         .order('at', { ascending: false })
         .order('id', { ascending: true })
         .range(from, from + CONSENT_PAGE - 1)
       if (error) throw new Error(`latestConsent: ${error.message}`)
-      const page = (data ?? []) as Array<{ email: string; status: ConsentStatus; at: string }>
+      const page = (data ?? []) as Array<LatestConsent & { email: string }>
       if (page.length === 0) break
       from += page.length
       for (const row of page) {
         const key = normalizeEmail(row.email)
         if (!key) continue
         const seen = latest.get(key)
-        if (!seen || String(row.at) >= String(seen.at)) latest.set(key, { status: row.status, at: row.at })
+        if (!seen || String(row.at) >= String(seen.at)) latest.set(key, { status: row.status, source: row.source, at: row.at })
       }
     }
   }
-  return new Map([...latest].map(([email, v]) => [email, v.status]))
+  return latest
 }

@@ -48,6 +48,10 @@
     {
       "path": "/api/cron/mailer-plan",
       "schedule": "20 14 * * *"
+    },
+    {
+      "path": "/api/cron/mailer-sync",
+      "schedule": "0 7 * * *"
     }
   ]
 }
