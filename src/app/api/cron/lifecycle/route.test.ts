@@ -615,6 +615,28 @@ describe('GET /api/cron/lifecycle, before the mailer\'s migration', () => {
   })
 })
 
+// Resend's refusal can quote an address (its test mode names the account's):
+// the log names the client by Mindbody id only.
+describe('GET /api/cron/lifecycle, an email Resend refuses', () => {
+  it('logs the welcome, thanks and birthday failures by client id, with any address in Resend\'s answer masked', async () => {
+    const written = captureLog()
+    email.sendEmail.mockResolvedValue({ ok: false, error: 'You can only send testing emails to your own email address (owner@mimosa.example).' })
+    const id = birthdayId(true)
+    tables.current.mb_clients = [newClient('1501', null, 'welcome@example.com'), birthdayClient(id, null, 'birthday@example.com')]
+    tables.current.bookings = [firstVisit('2501', null, 'thanks@example.com')]
+
+    await run()
+
+    expect(email.sendEmail).toHaveBeenCalledTimes(3)
+    const log = written()
+    expect(log).toContain('Welcome email failed for 1501')
+    expect(log).toContain('First-visit email failed for 2501')
+    expect(log).toContain(`Birthday email failed for ${id}`)
+    expect(log).toContain('[address]')
+    expect(log).not.toMatch(/@/)
+  })
+})
+
 // After the migration only "not migrated" means "as before": a consent read
 // that fails for any other reason must never let an email reach someone who
 // said no, so that run sends no welcome, thanks or birthday email (M2).

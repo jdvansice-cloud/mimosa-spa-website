@@ -332,7 +332,7 @@ export async function GET(request: NextRequest) {
       if (email && isEmailConfigured()) {
         const r = await sendRelation(email, unsubscribe => welcomeEmail({ clientName: name, unsubscribeUrl: unsubscribe }))
         ch.email = r.ok
-        if (!r.ok) console.error(`Welcome email failed for ${clientId}:`, r.error)
+        if (!r.ok) console.error(`Welcome email failed for ${clientId}: ${messageOf(r.error ?? 'no answer')}`)
       }
       await recordChannels(clientId, 'welcome', 0, ch)
       if (ch.wa || ch.email) welcomesSent++
@@ -396,7 +396,7 @@ export async function GET(request: NextRequest) {
           firstVisitEmail({ clientName: name, locationId: b.location_id as number | null, unsubscribeUrl: unsubscribe })
         )
         ch.email = r.ok
-        if (!r.ok) console.error(`First-visit email failed for ${clientId}:`, r.error)
+        if (!r.ok) console.error(`First-visit email failed for ${clientId}: ${messageOf(r.error ?? 'no answer')}`)
       }
       await recordChannels(clientId, 'first_visit', 0, ch)
       if (ch.wa || ch.email) firstVisitsSent++
@@ -450,7 +450,7 @@ export async function GET(request: NextRequest) {
       if (email && isEmailConfigured()) {
         const r = await sendRelation(email, unsubscribe => birthdayEmail({ clientName: name, unsubscribeUrl: unsubscribe }))
         ch.email = r.ok
-        if (!r.ok) console.error(`Birthday email failed for ${clientId}:`, r.error)
+        if (!r.ok) console.error(`Birthday email failed for ${clientId}: ${messageOf(r.error ?? 'no answer')}`)
       }
       await recordChannels(clientId, 'birthday', year, ch)
       if (ch.wa || ch.email) birthdaysSent++
