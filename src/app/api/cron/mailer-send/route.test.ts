@@ -196,7 +196,8 @@ describe('GET /api/cron/mailer-send, the safety pause', () => {
     expect(sendRow('send-1').status).toBe('queued')
   })
 
-  it('two complaints in a thousand sent this week pause the sender, with the reason, and nothing goes', async () => {
+  /** 1000 win-back emails sent 3 days ago, two of which drew a complaint (2 and 1 days ago), and one row due now. */
+  const badWeek = (global: FakeRow) => {
     const sent = Array.from({ length: 1000 }, (_, i) => ({
       id: `old-${i}`,
       email: `old${i}@example.com`,
@@ -217,6 +218,11 @@ describe('GET /api/cron/mailer-send, the safety pause', () => {
       ],
     })
     tables.current.email_sends.push(...sent)
+    tables.current.mailer_settings = settings({}, global)
+  }
+
+  it('two complaints in a thousand sent this week pause the sender, with the reason, and nothing goes', async () => {
+    badWeek({ resumedAt: null })
 
     const res = await run()
 
@@ -226,6 +232,17 @@ describe('GET /api/cron/mailer-send, the safety pause', () => {
     expect(String(global.pausedReason)).toMatch(/queja/i)
     expect(email.sendEmailBatch).not.toHaveBeenCalled()
     expect(sendRow('send-1').status).toBe('queued')
+  })
+
+  it('after the owner resumes, the complaints from before do not pause it again', async () => {
+    badWeek({ resumedAt: hoursAgo(1) })
+
+    const res = await run()
+
+    expect(await res.json()).toMatchObject({ sent: 1 })
+    const global = tables.current.mailer_settings.find((r) => r.key === 'global')!.value as Record<string, unknown>
+    expect(global).toMatchObject({ paused: false, pausedReason: null })
+    expect(sendRow('send-1').status).toBe('sent')
   })
 })
 

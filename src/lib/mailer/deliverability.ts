@@ -43,9 +43,18 @@ const IN_CHUNK = 500
  * events for every email the site sends through Resend (receipts, bookings,
  * gift cards too); only the offer emails' own events count here, so the rate
  * is of offer emails. Throws when the database does not answer.
+ *
+ * When the owner resumed sending within those 7 days (`resumedAt`), the counts
+ * start there: what paused the sender before the resume does not pause it again.
  */
-export async function deliverabilityCounts(db: SupabaseClient, now: Date): Promise<DeliverabilityCounts> {
-  const since = new Date(now.getTime() - WINDOW_DAYS * 86_400_000).toISOString()
+export async function deliverabilityCounts(
+  db: SupabaseClient,
+  now: Date,
+  resumedAt: string | null = null
+): Promise<DeliverabilityCounts> {
+  const weekAgo = now.getTime() - WINDOW_DAYS * 86_400_000
+  const resumed = resumedAt ? Date.parse(resumedAt) : NaN
+  const since = new Date(Number.isFinite(resumed) ? Math.max(weekAgo, resumed) : weekAgo).toISOString()
 
   const { count, error } = await db
     .from('email_sends')

@@ -12,6 +12,8 @@ export interface MailerGlobal {
   /** YYYY-MM-DD: the win-back catch-up runs while today is on or before it. */
   winbackCatchupUntil: string | null
   mailchimpSyncedAt: string | null
+  /** When the owner last resumed sending (ISO time): the safety counts start no earlier. */
+  resumedAt: string | null
 }
 
 export interface MailerSettings {
@@ -22,7 +24,13 @@ export interface MailerSettings {
 export const MAILER_FLOWS: readonly MailerFlow[] = ['birthday', 'second_visit', 'winback']
 
 const SEED_OFFER: OfferSettings = { offerName: '', shortText: '', validDays: 30, weekdays: [1, 2, 3, 4], serviceId: null }
-const SEED_GLOBAL: MailerGlobal = { paused: false, pausedReason: null, winbackCatchupUntil: null, mailchimpSyncedAt: null }
+const SEED_GLOBAL: MailerGlobal = {
+  paused: false,
+  pausedReason: null,
+  winbackCatchupUntil: null,
+  mailchimpSyncedAt: null,
+  resumedAt: null,
+}
 
 type Stored = Record<string, unknown>
 const isObject = (v: unknown): v is Stored => typeof v === 'object' && v !== null && !Array.isArray(v)

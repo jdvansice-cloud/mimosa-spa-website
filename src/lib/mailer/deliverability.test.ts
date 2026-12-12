@@ -74,6 +74,33 @@ describe('deliverabilityCounts', () => {
     expect((await deliverabilityCounts(db, now)).bounced).toBe(1)
   })
 
+  describe('after the owner resumes', () => {
+    const hoursAgo = (n: number) => new Date(now.getTime() - n * 3_600_000).toISOString()
+    const week = () =>
+      fakeSupabase({
+        email_sends: [
+          { id: 's1', status: 'sent', sent_at: daysAgo(3), resend_id: 're_1' },
+          { id: 's2', status: 'sent', sent_at: daysAgo(2), resend_id: 're_2' },
+          { id: 's3', status: 'sent', sent_at: hoursAgo(0.5), resend_id: 're_3' },
+        ],
+        email_events: [
+          { resend_id: 're_1', type: 'complained', at: daysAgo(2) },
+          { resend_id: 're_2', type: 'bounced', at: daysAgo(1) },
+          { resend_id: 're_3', type: 'bounced', at: hoursAgo(0.2) },
+        ],
+      })
+
+    it('counts sends, bounces and complaints from the resume on', async () => {
+      expect(await deliverabilityCounts(week(), now, hoursAgo(1))).toEqual({ sent: 1, bounced: 1, complained: 0 })
+    })
+    it('a resume more than 7 days ago changes nothing', async () => {
+      expect(await deliverabilityCounts(week(), now, daysAgo(10))).toEqual({ sent: 3, bounced: 2, complained: 1 })
+    })
+    it('no resume counts the whole 7 days', async () => {
+      expect(await deliverabilityCounts(week(), now, null)).toEqual({ sent: 3, bounced: 2, complained: 1 })
+    })
+  })
+
   it('throws when the database does not answer', async () => {
     const db = fakeSupabase({ email_sends: [], email_events: [] }, { readFails: () => true })
     await expect(deliverabilityCounts(db, now)).rejects.toThrow()

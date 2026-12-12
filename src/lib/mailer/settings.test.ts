@@ -16,7 +16,7 @@ describe('readMailerSettings', () => {
         offer: { offerName: '', shortText: '', validDays: 30, weekdays: [1, 2, 3, 4], serviceId: null },
       })
     }
-    expect(s.global).toEqual({ paused: false, pausedReason: null, winbackCatchupUntil: null, mailchimpSyncedAt: null })
+    expect(s.global).toEqual({ paused: false, pausedReason: null, winbackCatchupUntil: null, mailchimpSyncedAt: null, resumedAt: null })
   })
 
   it('reads the stored rows, filling any missing field from the seed', async () => {
@@ -34,7 +34,14 @@ describe('readMailerSettings', () => {
       offer: { offerName: 'Facial express', shortText: 'Un regalo', validDays: 30, weekdays: [1, 2, 3, 4], serviceId: 77 },
     })
     expect(s.flows.winback.enabled).toBe(false)
-    expect(s.global).toEqual({ paused: true, pausedReason: 'quejas', winbackCatchupUntil: null, mailchimpSyncedAt: null })
+    expect(s.global).toEqual({ paused: true, pausedReason: 'quejas', winbackCatchupUntil: null, mailchimpSyncedAt: null, resumedAt: null })
+  })
+
+  it('the seed global row, written before resumedAt existed, reads resumedAt as null; a stored one is kept', async () => {
+    const seed = { key: 'global', value: { paused: false, pausedReason: null, winbackCatchupUntil: null, mailchimpSyncedAt: null } }
+    expect((await readMailerSettings(fakeSupabase({ mailer_settings: [seed] }))).global.resumedAt).toBeNull()
+    const resumed = { key: 'global', value: { ...seed.value, resumedAt: '2026-12-12T15:00:00.000Z' } }
+    expect((await readMailerSettings(fakeSupabase({ mailer_settings: [resumed] }))).global.resumedAt).toBe('2026-12-12T15:00:00.000Z')
   })
 
   it('throws when the database does not answer, rather than reading every flow as off', async () => {
@@ -86,6 +93,7 @@ describe('writeGlobal', () => {
       pausedReason: null,
       winbackCatchupUntil: '2026-12-26',
       mailchimpSyncedAt: '2026-12-12T05:00:00Z',
+      resumedAt: null,
     })
   })
 
@@ -95,7 +103,7 @@ describe('writeGlobal', () => {
     expect(tables.mailer_settings).toEqual([
       expect.objectContaining({
         key: 'global',
-        value: { paused: true, pausedReason: 'rebotes', winbackCatchupUntil: null, mailchimpSyncedAt: null },
+        value: { paused: true, pausedReason: 'rebotes', winbackCatchupUntil: null, mailchimpSyncedAt: null, resumedAt: null },
       }),
     ])
   })

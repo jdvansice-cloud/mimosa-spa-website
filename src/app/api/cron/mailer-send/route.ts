@@ -97,7 +97,8 @@ async function readFirstNames(db: SupabaseClient, clientIds: string[]): Promise<
  * 1. Nothing at all without MAILER_SECRET or the Resend key, or outside
  *    9:00–18:59 Panama (rows stay queued).
  * 2. Nothing while the owner's pause is on; the safety check over the last 7
- *    days turns the pause on by itself and stops.
+ *    days (from the owner's last resume, when later) turns the pause on by
+ *    itself and stops.
  * 3. Up to 500 due rows. A row due more than 48 hours ago is not sent (stale).
  *    Each other row is checked again at send time: the address's latest
  *    consent must still be yes (no_consent), the flow still on (flow_off),
@@ -122,7 +123,7 @@ export async function GET(request: NextRequest) {
     const settings = await readMailerSettings(db)
     if (settings.global.paused) return NextResponse.json({ skipped: 'paused' })
 
-    const verdict = deliverabilityVerdict(await deliverabilityCounts(db, now))
+    const verdict = deliverabilityVerdict(await deliverabilityCounts(db, now, settings.global.resumedAt))
     if (!verdict.ok) {
       await writeGlobal(db, { paused: true, pausedReason: verdict.reason })
       console.error(`[mailer] offer emails paused: ${verdict.reason}`)
