@@ -1,5 +1,5 @@
 import type { SupabaseClient } from '@supabase/supabase-js'
-import { chunks, IN_CHUNK, readAll } from './readAll'
+import { chunks, fail, IN_CHUNK, readAll } from './readAll'
 
 // The safety pause (spec §12), below Resend's own limits (0.08% complaints,
 // 4% bounces): over the last 7 days, complaints at 0.05% and at least 2 of
@@ -63,7 +63,7 @@ export async function deliverabilityCounts(
     .select('id', { count: 'exact', head: true })
     .eq('status', 'sent')
     .gte('sent_at', since)
-  if (error) throw new Error(`deliverabilityCounts: ${error.message}`)
+  if (error) fail(error, 'deliverabilityCounts')
 
   const events = await readAll<{ resend_id: string; type: string }>('deliverabilityCounts: events', (from, to) =>
     db

@@ -1,6 +1,7 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 import { NextRequest } from 'next/server'
 import { fakeSupabase, type FakeRow, type FakeTables } from '@/lib/testing/fakeSupabase'
+import { withoutTable } from '@/lib/testing/missingColumn'
 import { captureLog } from '@/lib/testing/writtenLog'
 
 // The offer email sender: every 10 minutes, 9:00–19:00 Panama, it takes the
@@ -182,6 +183,35 @@ describe('GET /api/cron/mailer-send, before anything is read', () => {
     expect(await res.json()).toEqual({ skipped: 'not configured' })
     expect(db.createClient).not.toHaveBeenCalled()
     expect(sendRow('send-1').status).toBe('queued')
+  })
+})
+
+describe('GET /api/cron/mailer-send, before the mailer\'s migration', () => {
+  it('answers 200 not migrated, sends nothing and logs no error', async () => {
+    world([person(1)])
+    const MAILER_TABLES = ['mailer_settings', 'email_sends', 'email_events', 'email_consents', 'email_offers', 'email_offer_uses']
+    db.createClient.mockImplementation(() =>
+      MAILER_TABLES.reduce((client, t) => withoutTable(client, t), fakeSupabase(tables.current as FakeTables))
+    )
+
+    const res = await run()
+
+    expect(res.status).toBe(200)
+    expect(await res.json()).toEqual({ skipped: 'not migrated' })
+    expect(email.sendEmailBatch).not.toHaveBeenCalled()
+    expect(vi.mocked(console.error)).not.toHaveBeenCalled()
+  })
+
+  it.each(['email_events', 'email_sends', 'email_consents', 'email_offers'])('a table read later (%s) that is not there yet is not migrated too, never a failure', async (missing) => {
+    world([person(1)])
+    db.createClient.mockImplementation(() => withoutTable(fakeSupabase(tables.current as FakeTables), missing))
+
+    const res = await run()
+
+    expect(res.status).toBe(200)
+    expect(await res.json()).toEqual({ skipped: 'not migrated' })
+    expect(email.sendEmailBatch).not.toHaveBeenCalled()
+    expect(vi.mocked(console.error)).not.toHaveBeenCalled()
   })
 })
 

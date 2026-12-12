@@ -6,9 +6,10 @@ import { panamaToday } from '@/lib/bookingPanel/dates'
 import { latestConsent, normalizeEmail } from '@/lib/mailer/consent'
 import { isPlaceholderEmail } from '@/lib/mailer/placeholders'
 import { unsubscribeHeaders, unsubscribeUrl } from '@/lib/mailer/unsubscribeToken'
-import { MAILER_FLOWS, readMailerSettings, writeGlobal } from '@/lib/mailer/settings'
+import { MAILER_FLOWS, writeGlobal } from '@/lib/mailer/settings'
+import { readSettingsIfMigrated } from '@/lib/mailer/migrated'
 import { deliverabilityCounts, deliverabilityVerdict } from '@/lib/mailer/deliverability'
-import { chunks, IN_CHUNK } from '@/lib/mailer/readAll'
+import { chunks, fail, IN_CHUNK, MailerNotMigrated } from '@/lib/mailer/readAll'
 import type { MailerFlow } from '@/lib/mailer/types'
 
 export const maxDuration = 120
@@ -53,7 +54,7 @@ async function readOffers(db: SupabaseClient, codes: string[]): Promise<Map<stri
       .from('email_offers')
       .select('code, offer_name, valid_until, weekdays, active')
       .in('code', part)
-    if (error) throw new Error(`offers: ${error.message}`)
+    if (error) fail(error, 'offers')
     for (const o of (data ?? []) as OfferRow[]) out.set(o.code, o)
   }
   return out
@@ -63,7 +64,7 @@ async function readFirstNames(db: SupabaseClient, clientIds: string[]): Promise<
   const out = new Map<string, string>()
   for (const part of chunks([...new Set(clientIds)], IN_CHUNK)) {
     const { data, error } = await db.from('mb_clients').select('id, first_name').in('id', part)
-    if (error) throw new Error(`client names: ${error.message}`)
+    if (error) fail(error, 'client names')
     for (const c of (data ?? []) as Array<{ id: string; first_name: string | null }>) {
       out.set(String(c.id), (c.first_name ?? '').trim())
     }
@@ -76,7 +77,8 @@ async function readFirstNames(db: SupabaseClient, clientIds: string[]): Promise<
  *
  * Sends the queued offer emails that are due (the planner queues them):
  * 1. Nothing at all without MAILER_SECRET or the Resend key, or outside
- *    9:00–18:59 Panama (rows stay queued).
+ *    9:00–18:59 Panama (rows stay queued). Before the mailer's migration
+ *    (200, 'not migrated', as the planner and the sync answer).
  * 2. Nothing while the owner's pause is on; the safety check over the last 7
  *    days (from the owner's last resume, when later) turns the pause on by
  *    itself and stops.
@@ -101,7 +103,8 @@ export async function GET(request: NextRequest) {
   const db = createClient(process.env.NEXT_PUBLIC_SUPABASE_URL!, process.env.SUPABASE_SERVICE_ROLE_KEY!)
 
   try {
-    const settings = await readMailerSettings(db)
+    const settings = await readSettingsIfMigrated(db)
+    if (settings === 'not migrated') return NextResponse.json({ skipped: 'not migrated' })
     if (settings.global.paused) return NextResponse.json({ skipped: 'paused' })
 
     const verdict = deliverabilityVerdict(await deliverabilityCounts(db, now, settings.global.resumedAt))
@@ -118,7 +121,7 @@ export async function GET(request: NextRequest) {
       .lte('scheduled_for', now.toISOString())
       .order('scheduled_for', { ascending: true })
       .limit(RUN_MAX)
-    if (error) throw new Error(`queue: ${error.message}`)
+    if (error) fail(error, 'queue')
     const queued = (data ?? []) as QueuedRow[]
     if (queued.length === 0) return NextResponse.json({ sent: 0, failed: 0, skipped: 0 })
 
@@ -235,6 +238,7 @@ export async function GET(request: NextRequest) {
       skippedBy: Object.fromEntries(Object.entries(skips).map(([k, ids]) => [k, ids.length])),
     })
   } catch (e) {
+    if (e instanceof MailerNotMigrated) return NextResponse.json({ skipped: 'not migrated' })
     console.error(`[mailer] sender failed: ${noAddress(e instanceof Error ? e.message : String(e))}`)
     return NextResponse.json({ error: 'sender failed' }, { status: 500 })
   }
