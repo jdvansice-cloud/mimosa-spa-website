@@ -25,7 +25,7 @@
 - Offer emails send from `MAILER_EMAIL_FROM` (default `Mimosa Spa Retreat <hola@novedades.mimosaretreat.com>`); receipts, booking, gift-card and today's lifecycle emails keep their current senders.
 - Every marketing email carries a visible "Darme de baja" link, `List-Unsubscribe: <https://…>` and `List-Unsubscribe-Post: List-Unsubscribe=One-Click`, the business name and both street addresses (`locations.costaDelEste.address` / `locations.sanFrancisco.address` in `src/messages/es.json`), and the line "Recibes este correo porque aceptaste recibir ofertas de Mimosa Spa Retreat."
 - Consent wording shown and stored, exactly: ES `Quiero recibir ofertas y novedades de Mimosa por correo`, EN `I'd like to receive Mimosa offers and news by email`. The box is never pre-ticked.
-- Mindbody's `SendPromotionalEmails` counts only as a "no" (spec §6).
+- Mindbody's `SendPromotionalEmails` is never a yes; only an observed switch from on to off counts as a "no" (spec §6, revised Dec 12).
 - New env vars, all inert when unset: `MAILER_SECRET`, `MAILER_EMAIL_FROM`, `MAILER_REPLY_TO`, `RESEND_WEBHOOK_SECRET`, `MAILCHIMP_API_KEY`, `MAILCHIMP_LIST_ID`. Add each, with a comment, to `.env.example`.
 - Copy is Spanish first (EN where the page is bilingual); the owner reviews all email wording before any flow is switched on.
 - Commands: one file `npm test -- <path>`; whole suite `npm test`; types `npx tsc --noEmit`; lint `npm run lint`.

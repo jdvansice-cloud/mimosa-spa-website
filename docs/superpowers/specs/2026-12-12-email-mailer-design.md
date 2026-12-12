@@ -93,7 +93,7 @@ A client receives Mimosa's offer emails only with a recorded yes **(my call)**. 
 
 Rules:
 - Every yes is stored with when, where, and the wording shown.
-- Mindbody's `SendPromotionalEmails` counts only as a **no** (false = never email), never as a yes. A "no" in Mimosa's records is written back to Mindbody **(my call)**.
+- Mindbody's `SendPromotionalEmails` is never a yes, and **only a switch from on to off counts as a no** (revised during the build, Dec 12: a read-only count found the box off on 98% of client records and on every client created in the last 30 days, so off is Mindbody's default here, not a client's answer; treating it as "never email" would block nearly everyone, including every yes given on the site). A "no" in Mimosa's records is written back to Mindbody **(my call)**.
 - Not affected: receipts, booking emails, gift cards, and today's welcome / first-visit thanks / plain birthday greeting (no offer). They stay as they are, gain the unsubscribe link, and respect a "no".
 
 ## 7. The site's flows (Mimosa's own clients, with a yes)
