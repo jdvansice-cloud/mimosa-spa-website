@@ -8,7 +8,7 @@ import { isMissingColumn } from '@/lib/giftshop/missingColumn'
 import { isHoldout } from '@/lib/mailer/audience'
 import { latestConsent, normalizeEmail, recordConsent } from '@/lib/mailer/consent'
 import { readSettingsIfMigrated } from '@/lib/mailer/migrated'
-import { isPlaceholderEmail } from '@/lib/mailer/placeholders'
+import { isFillerBirthDate, isPlaceholderEmail } from '@/lib/mailer/placeholders'
 import type { MailerSettings } from '@/lib/mailer/settings'
 import type { ConsentStatus } from '@/lib/mailer/types'
 import { unsubscribeHeaders, unsubscribeUrl } from '@/lib/mailer/unsubscribeToken'
@@ -35,6 +35,8 @@ interface BirthdayRow {
   first_name: string | null
   email: string | null
   phone: string | null
+  birth_date: string | null
+  creation_date: string | null
 }
 
 // Any address in a message (a database error can quote one) is written as
@@ -74,8 +76,9 @@ function whatsAppPhone(written: string | null): string | null {
  *   unchanged);
  * - the birthday email gives way to the planner's birthday gift for a client
  *   the planner will write to (the gift on, with an offer, not paused; a
- *   usable address that said yes; not in the comparison group). The
- *   WhatsApp greeting still goes.
+ *   usable address that said yes; not in the comparison group; a birth date
+ *   that is not a filler, by the planner's own test). The WhatsApp greeting
+ *   still goes.
  * - with MAILER_SECRET set, every email here carries the "Darme de baja"
  *   footer and the one-click unsubscribe headers.
  * Before the migration, or when the mailer's tables cannot be read, every
@@ -399,7 +402,7 @@ export async function GET(request: NextRequest) {
     const handOver = withFooter && !!gift?.enabled && !!gift.offer.offerName.trim() && !mailer?.global.paused
     const { data: bdayRows } = await supabase
       .from('mb_clients')
-      .select('id, first_name, email, phone')
+      .select('id, first_name, email, phone, birth_date, creation_date')
       .eq('birth_md', birthMd)
       .limit(200)
     const bdays = (bdayRows ?? []) as BirthdayRow[]
@@ -416,7 +419,9 @@ export async function GET(request: NextRequest) {
         address &&
         !isPlaceholderEmail(address) &&
         consent?.get(address) === 'yes' &&
-        !isHoldout(clientId, 'birthday')
+        !isHoldout(clientId, 'birthday') &&
+        // The planner skips a filler birth date: such a client keeps the plain greeting.
+        !isFillerBirthDate(c.birth_date, c.creation_date)
       ) {
         email = null // the planner's birthday gift goes instead
       }

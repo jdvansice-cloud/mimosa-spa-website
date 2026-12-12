@@ -470,6 +470,40 @@ describe('GET /api/cron/lifecycle, the birthday email and the birthday gift', ()
     expect(wati.sendBirthday).toHaveBeenCalledWith({ clientName: 'Mariela', clientPhone: '50766124546' })
   })
 
+  // A filler birth date (isFillerBirthDate) gets no gift from the planner, so
+  // the plain greeting is not handed over: exactly what such a client gets
+  // today, never nothing and never both.
+  const md = () => {
+    const n = todayInPanama()
+    return `${String(Math.floor(n / 100)).padStart(2, '0')}-${String(n % 100).padStart(2, '0')}`
+  }
+  it.each([
+    ['the year 2000 on the record\'s creation day', () => ({ birth_date: `2000-${md()}`, creation_date: `2015-${md()}T10:00:00` })],
+    ['a birth year within 3 years of the record\'s creation', () => ({ birth_date: `2023-${md()}`, creation_date: '2024-02-01T10:00:00' })],
+  ])('a filler birth date (%s): the plain birthday email still goes, with the WhatsApp greeting', async (_what, dates) => {
+    const id = birthdayId(false)
+    tables.current.mailer_settings = mailerSettings()
+    tables.current.mb_clients = [{ ...birthdayClient(id, COMPLETE, `client${id}@example.com`), ...dates() }]
+    tables.current.email_consents = [yes(`client${id}@example.com`)]
+
+    await run()
+
+    expect(emailCalls()).toEqual([expect.objectContaining({ to: `client${id}@example.com` })])
+    expect(emailCalls()[0].html).toContain('¡Feliz cumpleaños, Mariela!')
+    expect(wati.sendBirthday).toHaveBeenCalledWith({ clientName: 'Mariela', clientPhone: '50766124546' })
+  })
+
+  it('the creation month and day in another year is a real birth date: handed over to the gift', async () => {
+    const id = birthdayId(false)
+    tables.current.mailer_settings = mailerSettings()
+    tables.current.mb_clients = [{ ...birthdayClient(id, null, `client${id}@example.com`), birth_date: `1990-${md()}`, creation_date: `2015-${md()}T10:00:00` }]
+    tables.current.email_consents = [yes(`client${id}@example.com`)]
+
+    await run()
+
+    expect(email.sendEmail).not.toHaveBeenCalled()
+  })
+
   it('a client with no answer recorded gets the plain birthday email', async () => {
     const id = birthdayId(false)
     tables.current.mailer_settings = mailerSettings()

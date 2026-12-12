@@ -17,7 +17,7 @@ import { latestConsent, normalizeEmail } from '@/lib/mailer/consent'
 import { readSettingsIfMigrated } from '@/lib/mailer/migrated'
 import { chunks, fail, IN_CHUNK, MailerNotMigrated, readAll, type DbError } from '@/lib/mailer/readAll'
 import { newPersonalCode } from '@/lib/mailer/offers'
-import { isPlaceholderEmail } from '@/lib/mailer/placeholders'
+import { isFillerBirthDate, isPlaceholderEmail } from '@/lib/mailer/placeholders'
 import { MAILER_FLOWS, type MailerSettings } from '@/lib/mailer/settings'
 import type { MailerFlow } from '@/lib/mailer/types'
 
@@ -67,12 +67,24 @@ async function readClients(db: SupabaseClient, ids: string[]): Promise<Map<strin
   return out
 }
 
-/** Clients whose birthday (month and day) is today in Panama. */
+/**
+ * Clients whose birthday (month and day) is today in Panama, leaving out a
+ * filler birth date (isFillerBirthDate: typed by a desk to fill the field).
+ * The lifecycle's birthday email hands over to this gift by the same test.
+ */
 async function birthdaysDue(db: SupabaseClient, today: string): Promise<{ due: Due[]; clients: ClientRow[] }> {
   const birthMd = Number(today.slice(5, 7)) * 100 + Number(today.slice(8, 10))
-  const clients = await readAll<ClientRow>('birthdays', (from, to) =>
-    db.from('mb_clients').select('id, first_name, email').eq('birth_md', birthMd).order('id').range(from, to)
+  const rows = await readAll<ClientRow & { birth_date: string | null; creation_date: string | null }>('birthdays', (from, to) =>
+    db
+      .from('mb_clients')
+      .select('id, first_name, email, birth_date, creation_date')
+      .eq('birth_md', birthMd)
+      .order('id')
+      .range(from, to)
   )
+  const clients: ClientRow[] = rows
+    .filter((c) => !isFillerBirthDate(c.birth_date, c.creation_date))
+    .map((c) => ({ id: c.id, first_name: c.first_name, email: c.email }))
   const due = clients.map((c) => ({ clientId: String(c.id), flow: 'birthday' as const, step: 1, period: today.slice(0, 4) }))
   return { due, clients }
 }
@@ -212,7 +224,8 @@ async function writeSends(db: SupabaseClient, rows: Array<Record<string, unknown
  *    send it), before the mailer's migration ('not migrated'), with every
  *    flow off, or while the owner's pause is on. A flow switched on with no
  *    offer named is not ready: nothing is planned for it.
- * 2. Who is due: birthdays today (mb_clients.birth_md); second visit and
+ * 2. Who is due: birthdays today (mb_clients.birth_md, a filler birth date
+ *    left out); second visit and
  *    win-back from the appointments of the last 545 days. Each needs a usable
  *    address that is not a placeholder and a latest answer of yes (the
  *    consent log alone decides: Mindbody's unticked box is its default, and
