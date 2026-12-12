@@ -3,6 +3,7 @@ import { createClient, SupabaseClient } from '@supabase/supabase-js'
 import { getOnlineBookableServicesForPromotions } from '@/lib/booking/mindbody'
 import { isPromoBookableOnline } from '@/lib/promotions/quantities'
 import { panamaToday } from '@/lib/giftshop/treatmentOptions'
+import { normalizeWeekdays } from '@/lib/promotions/visibility'
 
 // Lazy-initialized Supabase client
 let supabaseAdmin: SupabaseClient | null = null
@@ -18,6 +19,9 @@ function getSupabaseAdmin() {
 }
 
 // GET /api/promotions/[id]/with-services - Fetch promotion with Mindbody services populated
+// A link-only promotion (`hidden`) is served too: this is how its email link
+// opens it. `weekdays` (the days it may be booked on, null = any day) goes
+// along, so the booking panel's date step offers only those days.
 export async function GET(
   request: NextRequest,
   { params }: { params: Promise<{ id: string }> }
@@ -60,6 +64,9 @@ export async function GET(
       )
     }
 
+    // select('*'): absent before 20261212_mailer.sql, then any day.
+    const weekdays = normalizeWeekdays(promotion.weekdays)
+
     // If no Mindbody service IDs, return promotion as-is
     if (!promotion.mindbody_service_ids || promotion.mindbody_service_ids.length === 0) {
       return NextResponse.json({
@@ -76,6 +83,7 @@ export async function GET(
           valid_from: promotion.valid_from,
           valid_until: promotion.valid_until,
           is_active: promotion.is_active,
+          weekdays,
           mindbody_promotion_id: promotion.mindbody_service_id,
           mindbody_service_ids: [],
           services: []
@@ -123,6 +131,7 @@ export async function GET(
           valid_from: promotion.valid_from,
           valid_until: promotion.valid_until,
           is_active: promotion.is_active,
+          weekdays,
           mindbody_promotion_id: promotion.mindbody_service_id,
           mindbody_service_ids: promotion.mindbody_service_ids.map(String),
           services: mappedServices
@@ -145,6 +154,7 @@ export async function GET(
           valid_from: promotion.valid_from,
           valid_until: promotion.valid_until,
           is_active: promotion.is_active,
+          weekdays,
           mindbody_promotion_id: promotion.mindbody_service_id,
           mindbody_service_ids: promotion.mindbody_service_ids.map(String),
           services: []

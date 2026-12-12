@@ -1,6 +1,9 @@
 // The active promotions the panel lists first in step 1 ("Promociones"), as
 // `GET /api/booking/promotions` sends them. Picking one loads it in full
-// (`loadPromotionForPanel`) before the panel turns to promotion mode.
+// (`loadPromotionForPanel`) before the panel turns to promotion mode. A
+// link-only promotion is never in this list: it comes only by its id.
+
+import { normalizeWeekdays } from '@/lib/promotions/visibility'
 
 export interface PanelPromotionRow {
   id: string
@@ -17,6 +20,8 @@ export interface PanelPromotionRow {
   includes: string[]
   /** How many treatments it holds, a repeated one counted each time; never fewer than the names listed. */
   includedCount: number
+  /** The days it may be booked on (getDay() numbers, 0 = Sunday); null, any day. */
+  weekdays: number[] | null
 }
 
 const text = (v: unknown): string => (typeof v === 'string' ? v.trim() : '')
@@ -45,6 +50,7 @@ export function toPromotionRows(data: unknown): PanelPromotionRow[] {
       descriptionEn: text(p.descriptionEn),
       includes,
       includedCount: Math.max(count, includes.length),
+      weekdays: normalizeWeekdays(p.weekdays),
     })
   }
   return rows

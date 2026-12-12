@@ -1,4 +1,5 @@
 import { isPromoBookableOnline } from '@/lib/promotions/quantities'
+import { normalizeWeekdays } from '@/lib/promotions/visibility'
 import { toPanelTreatment } from './services'
 import type { OpenOptions } from './store'
 import type { PanelTreatment } from './types'
@@ -64,11 +65,14 @@ export function promotionForPanel(data: unknown, locale: string): PanelPromotion
   // The promotion's price in dollars, before ITBMS: its treatments cost that together.
   const price = typeof d.price === 'number' || typeof d.price === 'string' ? Number(d.price) : NaN
   const priceCents = Number.isFinite(price) && price >= 0 ? Math.round(price * 100) : undefined
+  // The days it may be booked on (a link-only offer, Monday to Thursday): the date step offers only those.
+  const weekdays = normalizeWeekdays(d.weekdays)
   return {
     id: d.id,
     name: locale === 'en' ? en : es,
     serviceIds,
     ...(priceCents !== undefined ? { priceCents } : {}),
+    ...(weekdays ? { weekdays } : {}),
     treatments,
   }
 }

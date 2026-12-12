@@ -13,6 +13,7 @@ import {
   promoTotals,
   setServiceQuantity,
 } from '@/lib/promotions/quantities'
+import { normalizeWeekdays, visibilityPayload } from '@/lib/promotions/visibility'
 import type { Promotion } from '@/types'
 
 interface MindbodyService {
@@ -68,10 +69,25 @@ interface PromotionFormData {
   discount_type: 'Percent' | 'Amount' | null
   discount_amount: number | null
   image_url: string | null
+  // Link-only: never listed on the site, reached only from an email's link.
+  hidden: boolean
+  // The days it may be booked on (getDay() numbers, 0 = Sunday); none ticked = any day.
+  weekdays: number[]
   // UI-only: when true, `price` is set by hand and never recalculated from
   // services/discount. Not persisted — inferred on edit from price mismatch.
   manual_price: boolean
 }
+
+// The weekday boxes, Monday first; the value is getDay()'s (0 = Sunday).
+const WEEKDAY_BOXES: Array<{ day: number; label: string }> = [
+  { day: 1, label: 'lun' },
+  { day: 2, label: 'mar' },
+  { day: 3, label: 'mié' },
+  { day: 4, label: 'jue' },
+  { day: 5, label: 'vie' },
+  { day: 6, label: 'sáb' },
+  { day: 0, label: 'dom' },
+]
 
 const defaultFormData: PromotionFormData = {
   title_es: '',
@@ -91,6 +107,8 @@ const defaultFormData: PromotionFormData = {
   discount_type: null,
   discount_amount: null,
   image_url: null,
+  hidden: false,
+  weekdays: [],
   manual_price: false,
 }
 
@@ -490,6 +508,8 @@ export default function AdminPromotionsPage() {
       discount_type: promotion.discount_type || null,
       discount_amount: promotion.discount_amount || null,
       image_url: promotion.image_url || null,
+      hidden: promotion.hidden === true,
+      weekdays: normalizeWeekdays(promotion.weekdays) ?? [],
       manual_price: inferredManual,
     })
     setServiceSearch('')
@@ -506,8 +526,11 @@ export default function AdminPromotionsPage() {
 
     try {
       const method = editingPromotion ? 'PUT' : 'POST'
-      // manual_price is a UI-only flag — the promotions table has no such column
-      const { manual_price: _manualPrice, ...payload } = formData
+      // manual_price is a UI-only flag — the promotions table has no such column.
+      // hidden / weekdays go only when set (or being undone): an ordinary
+      // promotion then saves before the migration that adds them has run.
+      const { manual_price: _manualPrice, hidden, weekdays, ...rest } = formData
+      const payload = { ...rest, ...visibilityPayload({ hidden, weekdays }, editingPromotion) }
       const body = editingPromotion
         ? { id: editingPromotion.id, ...payload }
         : payload
@@ -591,7 +614,17 @@ export default function AdminPromotionsPage() {
   )
 
   const promoColumns: Array<AdminColumn<Promotion>> = [
-    { key: 'name', header: 'Nombre', cellClassName: 'font-medium', render: p => p.title_es },
+    {
+      key: 'name',
+      header: 'Nombre',
+      cellClassName: 'font-medium',
+      render: p => (
+        <>
+          {p.title_es}
+          {p.hidden === true && <span className="ml-2 text-xs font-normal text-warm-gray-500">· Solo por enlace</span>}
+        </>
+      ),
+    },
     {
       key: 'price',
       header: 'Precio',
@@ -633,7 +666,10 @@ export default function AdminPromotionsPage() {
     return (
       <>
         <div className="flex items-start justify-between gap-3">
-          <p className="font-medium text-dark min-w-0">{p.title_es}</p>
+          <p className="font-medium text-dark min-w-0">
+            {p.title_es}
+            {p.hidden === true && <span className="ml-2 text-xs font-normal text-warm-gray-500">· Solo por enlace</span>}
+          </p>
           <StatusPill tone={st.tone}>{st.label}</StatusPill>
         </div>
         <p className="mt-1 text-2xl font-display font-semibold text-gold-700 tabular-nums">
@@ -1281,6 +1317,44 @@ export default function AdminPromotionsPage() {
               Promoción activa
             </label>
           </div>
+
+          {/* Link-only */}
+          <div className="flex items-center gap-2">
+            <input
+              type="checkbox"
+              id="hidden"
+              checked={formData.hidden}
+              onChange={(e) => setFormData({ ...formData, hidden: e.target.checked })}
+            />
+            <label htmlFor="hidden" className="text-sm text-dark">
+              Solo por enlace (no aparece en la web)
+            </label>
+          </div>
+
+          {/* Allowed days */}
+          <fieldset>
+            <legend className="label">Días permitidos</legend>
+            <div className="flex flex-wrap gap-x-4 gap-y-2">
+              {WEEKDAY_BOXES.map(({ day, label }) => (
+                <label key={day} className="flex items-center gap-1.5 text-sm text-dark">
+                  <input
+                    type="checkbox"
+                    checked={formData.weekdays.includes(day)}
+                    onChange={(e) =>
+                      setFormData(prev => ({
+                        ...prev,
+                        weekdays: e.target.checked
+                          ? [...prev.weekdays.filter(d => d !== day), day]
+                          : prev.weekdays.filter(d => d !== day),
+                      }))
+                    }
+                  />
+                  {label}
+                </label>
+              ))}
+            </div>
+            <p className="text-xs text-warm-gray-500 mt-1">Ninguno marcado: cualquier día.</p>
+          </fieldset>
 
           {/* Actions */}
           <div className="flex justify-end gap-3 pt-4 border-t border-beige-200">

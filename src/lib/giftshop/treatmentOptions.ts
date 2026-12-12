@@ -7,6 +7,8 @@
 import type { SupabaseClient } from '@supabase/supabase-js'
 import { PROGRAM_IDS } from '@/lib/booking/constants'
 import { promotionGiftableToday, type PromotionOption, type TreatmentCardOptions, type TreatmentGroup, type TreatmentOption } from './treatmentCard'
+import { isListedPromotion } from '@/lib/promotions/visibility'
+import { isMissingColumn } from './missingColumn'
 
 export interface TreatmentSettingsRow {
   mindbody_service_id: number
@@ -28,6 +30,8 @@ export interface PromotionRow {
   valid_until: string
   is_active: boolean
   sort_order: number | null
+  /** A link-only promotion: never offered on a card. Absent before 20261212_mailer.sql has been run. */
+  hidden?: boolean
 }
 
 /** Today's date (YYYY-MM-DD) in Panama, so a promotion lasts until the end of its last day there. */
@@ -71,10 +75,22 @@ export function toTreatmentCardOptions(
 
   const promotions: PromotionOption[] = [...promos]
     .sort((a, b) => (a.sort_order ?? 0) - (b.sort_order ?? 0))
-    .filter((p) => promotionGiftableToday(p, todayIso))
+    .filter((p) => isListedPromotion(p) && promotionGiftableToday(p, todayIso))
     .map((p) => ({ id: p.id, titleEs: p.title_es, titleEn: p.title_en, services: p.services ?? [], priceCents: toCents(p.price) }))
 
   return { treatments, promotions }
+}
+
+const PROMO_COLUMNS = 'id, title_es, title_en, services, price, valid_from, valid_until, is_active, sort_order'
+
+/**
+ * The promotions with `hidden` (20261212_mailer.sql). Until that migration has
+ * been run the read is answered "no such column" and asked again without it:
+ * every promotion is then offered, as before.
+ */
+async function readPromotions(supabase: SupabaseClient) {
+  const first = await supabase.from('promotions').select(`${PROMO_COLUMNS}, hidden`)
+  return isMissingColumn(first.error) ? await supabase.from('promotions').select(PROMO_COLUMNS) : first
 }
 
 /** Reads the treatment list and the promotions. A read error throws; the caller decides what to answer. */
@@ -83,9 +99,7 @@ export async function loadTreatmentCardOptions(supabase: SupabaseClient, todayIs
     supabase
       .from('treatment_settings')
       .select('mindbody_service_id, service_name, program_id, price, duration, is_visible, sort_order'),
-    supabase
-      .from('promotions')
-      .select('id, title_es, title_en, services, price, valid_from, valid_until, is_active, sort_order'),
+    readPromotions(supabase),
   ])
   if (treatmentsRes.error) throw new Error(treatmentsRes.error.message)
   if (promosRes.error) throw new Error(promosRes.error.message)

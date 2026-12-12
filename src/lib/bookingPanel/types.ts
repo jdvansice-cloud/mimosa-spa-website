@@ -23,8 +23,11 @@ export interface PanelChoice {
   date: string
   /** HH:MM */
   time: string
-  /** priceCents: the promotion's flat price for its treatments, tax-exclusive; absent when not known. */
-  promotion?: { id: string; name: string; serviceIds: number[]; priceCents?: number }
+  /**
+   * priceCents: the promotion's flat price for its treatments, tax-exclusive; absent when not known.
+   * weekdays: the days it may be booked on (getDay() numbers, 0 = Sunday); absent or null, any day.
+   */
+  promotion?: { id: string; name: string; serviceIds: number[]; priceCents?: number; weekdays?: number[] | null }
   /** A couples appointment: the companion's treatment (the booker's is `treatments[0]`) and, when extra time was chosen, the companion's add-on (the booker's is `addons[0]`). */
   couples?: { companion: PanelTreatment; companionAddon?: PanelTreatment }
 }

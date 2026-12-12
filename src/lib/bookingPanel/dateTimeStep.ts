@@ -1,12 +1,13 @@
 import { dayHasTimes, dayPartOf, groupTimes, type DayPart } from './timeGroups'
 import { appointmentTitle } from '@/lib/bag/appointmentPrice'
+import { dayAllowed } from './dates'
 import { displayName, panelTotals } from './treatmentStep'
 import type { AvailabilityDay, AvailabilitySlot, PanelTreatment } from './types'
 
 export const DAY_PARTS: readonly DayPart[] = ['manana', 'tarde', 'noche']
 
 export interface TimeStepView {
-  /** Each date of the page: true when it has a time (for the chosen therapist, if any). */
+  /** Each date of the page: true when it has a time (for the chosen therapist, if any) and the promotion allows the day. */
   open: Record<string, boolean>
   /** The day shown: the picked one when it is open, else the page's first open day. */
   shownDate: string | null
@@ -51,7 +52,12 @@ export function qualifiedOnly(days: AvailabilityDay[], qualifiedIds: readonly nu
   return out
 }
 
-/** What step 4 shows for one seven-day page, from the loaded days and what was picked. */
+/**
+ * What step 4 shows for one seven-day page, from the loaded days and what was
+ * picked. `weekdays`: the promotion's days (getDay() numbers); a day outside
+ * them is never open, so it is neither shown first nor kept when picked. Absent
+ * or null: any day.
+ */
 export function timeStepView(input: {
   dates: string[]
   days: AvailabilityDay[]
@@ -59,13 +65,14 @@ export function timeStepView(input: {
   date: string | null
   time: string | null
   part: DayPart | null
+  weekdays?: readonly number[] | null
 }): TimeStepView {
   const { dates, staffId, date, time } = input
   const byDate = new Map(input.days.map((d) => [d.date, bookable(d)]))
   const open: Record<string, boolean> = {}
   for (const d of dates) {
     const day = byDate.get(d)
-    open[d] = !!day && dayHasTimes(day, staffId)
+    open[d] = !!day && dayAllowed(d, input.weekdays) && dayHasTimes(day, staffId)
   }
   const shownDate = date && open[date] ? date : (dates.find((d) => open[d]) ?? null)
   const day = shownDate ? byDate.get(shownDate) : undefined

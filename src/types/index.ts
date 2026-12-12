@@ -25,6 +25,10 @@ export interface Promotion {
   promo_code: string | null
   discount_type: 'Percent' | 'Amount' | null
   discount_amount: number | null
+  /** Link-only: never listed on the site, reached only by its id. Absent before 20261212_mailer.sql. */
+  hidden?: boolean
+  /** The days it may be booked on (getDay() numbers, 0 = Sunday); null, any day. Absent before 20261212_mailer.sql. */
+  weekdays?: number[] | null
   created_at: string
   updated_at: string
 }

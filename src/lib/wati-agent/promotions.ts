@@ -1,5 +1,6 @@
 import { createClient, type SupabaseClient } from '@supabase/supabase-js'
 import { collapseServiceIds, promoHasQuantities } from '@/lib/promotions/quantities'
+import { isListedPromotion } from '@/lib/promotions/visibility'
 
 /** One treatment included in a promotion, named as the customer hears it. */
 export interface PromoTreatment {
@@ -54,6 +55,8 @@ interface PromotionRow {
   duration_minutes?: number | null
   mindbody_service_ids?: number[] | null
   valid_until?: string | null
+  /** A link-only promotion (absent before 20261212_mailer.sql): never offered. */
+  hidden?: boolean | null
 }
 
 export function mapPromotion(row: PromotionRow): PromoSuggestion {
@@ -140,8 +143,12 @@ export async function loadActivePromotions(
   if (error) throw new Error(`loadActivePromotions: ${error.message}`)
   // The first MAX_PROMOS, plus EVERY reception-only promotion: the website
   // sends those customers to WhatsApp as their only way to book, so Camila
-  // (and the `book` backstop) must know each one, wherever it sorts.
+  // (and the `book` backstop) must know each one, wherever it sorts. A
+  // link-only promotion (hidden) is reached only from an email's link: never
+  // offered here, and it takes no place under the cap. Filtered here, not in
+  // SQL, so the read works before the column exists.
   const promos = ((data ?? []) as PromotionRow[])
+    .filter(isListedPromotion)
     .map(mapPromotion)
     .filter((p, n) => n < MAX_PROMOS || p.solo_recepcion)
   return resolvePromoTreatments(promos, client, lookup)

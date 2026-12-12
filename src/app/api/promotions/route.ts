@@ -5,6 +5,7 @@ import { requireAdmin } from '@/lib/auth/require-admin'
 import { panamaToday } from '@/lib/giftshop/treatmentOptions'
 import { HOME_STRIP_TAG } from '@/lib/home/strip'
 import { HOME_TIMES_TAG } from '@/lib/home/nextTimes'
+import { isListedPromotion, parsePromotionVisibility } from '@/lib/promotions/visibility'
 
 // Lazy-initialized Supabase client to avoid build-time errors
 let supabaseAdmin: SupabaseClient | null = null
@@ -27,8 +28,10 @@ function dropHomeCaches() {
 
 // GET /api/promotions - Fetch all promotions
 // Query params:
-//   active=false - Include inactive/expired promotions
-//   id=<uuid> - Fetch a single promotion by ID
+//   active=false - Include inactive/expired promotions, and link-only ones (the admin's full list)
+//   id=<uuid> - Fetch a single promotion by ID (a link-only one too)
+// The site's lists (active only) never show a link-only promotion (`hidden`):
+// it is reached only by its id, from an email's link.
 export async function GET(request: NextRequest) {
   try {
     const supabase = getSupabaseAdmin()
@@ -78,7 +81,9 @@ export async function GET(request: NextRequest) {
       return NextResponse.json({ error: error.message }, { status: 500 })
     }
 
-    return NextResponse.json({ data })
+    // Filtered here, not in SQL: before 20261212_mailer.sql there is no such
+    // column (select('*') then reads rows without it, all listed).
+    return NextResponse.json({ data: activeOnly ? (data ?? []).filter(isListedPromotion) : data })
   } catch (err) {
     console.error('GET /api/promotions error:', err)
     return NextResponse.json(
@@ -103,6 +108,12 @@ export async function POST(request: NextRequest) {
         typeof id === 'string' ? parseInt(id, 10) : id
       ).filter((id: number) => !isNaN(id))
     }
+
+    // Link-only and allowed days: written only when sent (the page sends them
+    // only when set), so an ordinary save works before the migration.
+    const visibility = parsePromotionVisibility(body)
+    if (!visibility.ok) return NextResponse.json({ error: visibility.error }, { status: 400 })
+    Object.assign(body, visibility.fields)
 
     const { data, error } = await supabase
       .from('promotions')
@@ -146,6 +157,11 @@ export async function PUT(request: NextRequest) {
         typeof serviceId === 'string' ? parseInt(serviceId, 10) : serviceId
       ).filter((serviceId: number) => !isNaN(serviceId))
     }
+
+    // Link-only and allowed days, as POST.
+    const visibility = parsePromotionVisibility(updateData)
+    if (!visibility.ok) return NextResponse.json({ error: visibility.error }, { status: 400 })
+    Object.assign(updateData, visibility.fields)
 
     // Set updated_at
     updateData.updated_at = new Date().toISOString()

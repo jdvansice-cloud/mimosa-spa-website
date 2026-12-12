@@ -1,11 +1,15 @@
 import { describe, it, expect } from 'vitest'
 import {
+  loadTreatmentCardOptions,
   panamaToday,
   toTreatmentCardOptions,
   treatmentCardsEnabled,
   type PromotionRow,
   type TreatmentSettingsRow,
 } from './treatmentOptions'
+
+import { fakeSupabase, type FakeTables } from '@/lib/testing/fakeSupabase'
+import { withoutColumns } from '@/lib/testing/missingColumn'
 
 const row = (o: Partial<TreatmentSettingsRow>): TreatmentSettingsRow =>
   ({ mindbody_service_id: 1, service_name: 'Masaje Relajante', program_id: 4, price: 75, duration: 60, is_visible: true, sort_order: 1, ...o })
@@ -58,5 +62,43 @@ describe('treatment card options', () => {
     expect(treatmentCardsEnabled({ treatments_mindbody_giftcard_id: 10121 })).toBe(true)
     for (const off of [null, undefined, {}, { treatments_mindbody_giftcard_id: null }, { treatments_mindbody_giftcard_id: 0 }])
       expect(treatmentCardsEnabled(off as never)).toBe(false)
+  })
+})
+
+// A link-only promotion (hidden) is reached only from an email's link: it is
+// never offered on a gift card. Before 20261212_mailer.sql has added the
+// column, every promotion is offered, as today.
+describe('link-only promotions and the gift shop', () => {
+  it('never offers a hidden promotion', () => {
+    expect(offered({ hidden: true })).toBe(false)
+    expect(offered({ hidden: false })).toBe(true)
+    expect(offered({})).toBe(true)
+  })
+
+  const tables = (): FakeTables => ({
+    treatment_settings: [],
+    promotions: [promo({ id: 'visible', hidden: false }), promo({ id: 'oferta', hidden: true })] as unknown as FakeTables['promotions'],
+  })
+
+  it('the read leaves out the hidden one', async () => {
+    const options = await loadTreatmentCardOptions(fakeSupabase(tables()), '2026-12-03')
+    expect(options.promotions.map((p) => p.id)).toEqual(['visible'])
+  })
+
+  it('before the migration (no hidden column): reads again without it and offers every promotion', async () => {
+    const asked: string[] = []
+    const t = tables()
+    for (const r of t.promotions) delete r.hidden
+    const db = withoutColumns(fakeSupabase(t), 'promotions', ['hidden'], asked)
+    const options = await loadTreatmentCardOptions(db, '2026-12-03')
+    expect(options.promotions.map((p) => p.id)).toEqual(['visible', 'oferta'])
+    expect(asked).toHaveLength(2)
+    expect(asked[0]).toContain('hidden')
+    expect(asked[1]).not.toContain('hidden')
+  })
+
+  it('another read error still throws', async () => {
+    const db = fakeSupabase(tables(), { readFails: (table) => table === 'promotions' })
+    await expect(loadTreatmentCardOptions(db, '2026-12-03')).rejects.toThrow('the database did not answer')
   })
 })

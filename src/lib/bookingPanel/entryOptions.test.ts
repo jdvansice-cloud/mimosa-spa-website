@@ -89,6 +89,17 @@ describe('promotionForPanel', () => {
   it('null for the same treatment twice: WhatsApp only', () =>
     expect(promotionForPanel({ ...promo, mindbody_service_ids: ['49', '49'] }, 'es')).toBeNull())
 
+  it('carries the days the promotion is offered on (a link-only offer, Monday to Thursday)', () =>
+    expect(promotionForPanel({ ...promo, weekdays: [4, 1, 2, 3] }, 'es')?.weekdays).toEqual([1, 2, 3, 4]))
+
+  it('no days, or an answer from before they were sent: any day (no weekdays)', () => {
+    for (const weekdays of [undefined, null, []]) {
+      const p = promotionForPanel({ ...promo, weekdays }, 'es')
+      expect(p).not.toBeNull()
+      expect(p?.weekdays ?? null).toBeNull()
+    }
+  })
+
   it('null for an unreadable answer', () => {
     expect(promotionForPanel(null, 'es')).toBeNull()
     expect(promotionForPanel({ ...promo, id: '' }, 'es')).toBeNull()
@@ -104,6 +115,11 @@ describe('loadPromotionForPanel', () => {
     const f = answer(200, { data: promo })
     expect(await loadPromotionForPanel('p-1', 'es', f)).toMatchObject({ id: 'p-1', serviceIds: [49, 61] })
     expect(f).toHaveBeenCalledWith('/api/promotions/p-1/with-services')
+  })
+
+  it('the promotion it loads keeps its days, so the date step can hold them', async () => {
+    const f = answer(200, { data: { ...promo, weekdays: [1, 2, 3, 4] } })
+    expect((await loadPromotionForPanel('p-1', 'es', f))?.weekdays).toEqual([1, 2, 3, 4])
   })
 
   it('null when the route refuses (409 not bookable online, 404, 410)', async () => {

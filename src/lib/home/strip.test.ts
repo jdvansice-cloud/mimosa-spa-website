@@ -4,9 +4,12 @@ import { beforeEach, describe, it, expect, vi } from 'vitest'
 const db = vi.hoisted(() => ({
   treatments: { data: [] as unknown, error: null as { message: string } | null },
   promotions: { data: [] as unknown, error: null as { message: string } | null },
+  /** When set, the client the readers get (an in-memory table set), instead of the canned answers. */
+  client: null as unknown,
 }))
 vi.mock('@supabase/supabase-js', () => ({
   createClient: () => {
+    if (db.client) return db.client
     const query = (result: unknown) => {
       const q: Record<string, unknown> = {
         then: (ok: (v: unknown) => unknown, ko: (e: unknown) => unknown) => Promise.resolve(result).then(ok, ko),
@@ -34,10 +37,13 @@ import {
   stripTreatmentsOrThrow,
 } from './strip'
 import type { TreatmentRow } from '@/lib/treatments'
+import { fakeSupabase, type FakeTables } from '@/lib/testing/fakeSupabase'
+import { withoutColumns } from '@/lib/testing/missingColumn'
 
 beforeEach(() => {
   db.treatments = { data: [], error: null }
   db.promotions = { data: [], error: null }
+  db.client = null
   vi.spyOn(console, 'error').mockImplementation(() => {})
 })
 
@@ -85,6 +91,53 @@ describe('the strip readers for a cache that must not keep a failure', () => {
     }
     db.treatments = { data: null, error: { message: 'connection reset' } }
     await expect(stripPromotionsOrThrow()).rejects.toThrow('connection reset')
+  })
+})
+
+// A link-only promotion (hidden) is reached only from an email's link: never on the strip,
+// nor in the booking panel's list, which is the same read. Before 20261212_mailer.sql
+// has added the columns, the strip lists every promotion, as it does today.
+describe('link-only promotions and the strip', () => {
+  const promoRow = (id: string, extra: Record<string, unknown> = {}) => ({
+    id, title_es: `Promo ${id}`, title_en: null, price: '59', duration_minutes: 60, image_url: null,
+    mindbody_service_ids: [5], valid_until: '2999-12-31', description_es: null, description_en: null,
+    is_active: true, sort_order: 0, ...extra,
+  })
+  const tables = (): FakeTables => ({
+    promotions: [
+      promoRow('visible', { hidden: false, weekdays: null }),
+      promoRow('oferta', { hidden: true, weekdays: [1, 2, 3, 4] }),
+      promoRow('semana', { hidden: false, weekdays: [4, 1, 2, 3] }),
+    ],
+    treatment_settings: [{ mindbody_service_id: 5, service_name: 'Relax' }],
+  })
+
+  it('never lists a hidden promotion, and carries the days of the others', async () => {
+    db.client = fakeSupabase(tables())
+    const list = await stripPromotionsOrThrow()
+    expect(list.map((p) => p.id)).toEqual(['visible', 'semana'])
+    expect(list.map((p) => p.weekdays)).toEqual([null, [1, 2, 3, 4]])
+  })
+
+  it('before the migration (no such columns): reads again without them and lists every promotion, any day', async () => {
+    const asked: string[] = []
+    const t = tables()
+    for (const r of t.promotions) {
+      delete r.hidden
+      delete r.weekdays
+    }
+    db.client = withoutColumns(fakeSupabase(t), 'promotions', ['hidden', 'weekdays'], asked)
+    const list = await stripPromotionsOrThrow()
+    expect(list.map((p) => p.id)).toEqual(['visible', 'oferta', 'semana'])
+    expect(list.every((p) => p.weekdays === null)).toBe(true)
+    expect(asked).toHaveLength(2)
+    expect(asked[0]).toContain('hidden')
+    expect(asked[1]).not.toContain('hidden')
+  })
+
+  it('another read error is still thrown, never taken for a missing column', async () => {
+    db.client = fakeSupabase(tables(), { readFails: (table) => table === 'promotions' })
+    await expect(stripPromotionsOrThrow()).rejects.toThrow('the database did not answer')
   })
 })
 

@@ -65,6 +65,19 @@ describe('fromBagSession', () => {
     const { choice: back } = fromBagSession(toBagSession(c, [7]))
     expect(back.promotion).toEqual({ id: 'p1', name: 'Dos x uno', serviceIds: [49, 50], priceCents: 12900 })
   })
+  it('round-trips the promotion\'s days (bag "Cambiar" keeps a Monday-to-Thursday offer to those days)', () => {
+    const c = { ...choice, promotion: { id: 'p1', name: 'Oferta', serviceIds: [49], weekdays: [1, 2, 3, 4] } }
+    const s = toBagSession(c, [7])
+    expect(s.promotionWeekdays).toEqual([1, 2, 3, 4])
+    expect(fromBagSession(s).choice.promotion).toEqual({ id: 'p1', name: 'Oferta', serviceIds: [49], weekdays: [1, 2, 3, 4] })
+  })
+  it('keeps no days for a promotion offered any day, and reads a bag without them as any day', () => {
+    const any = toBagSession({ ...choice, promotion: { id: 'p1', name: 'Dos x uno', serviceIds: [49, 50], weekdays: null } }, [7])
+    expect('promotionWeekdays' in any).toBe(false)
+    expect(fromBagSession(any).choice.promotion?.weekdays).toBeUndefined()
+    const odd = { ...any, promotionWeekdays: ['x', 9] as unknown as number[] }
+    expect(fromBagSession(odd).choice.promotion?.weekdays).toBeUndefined()
+  })
   it('gives staff null for a best-time session', () => {
     const { choice: back } = fromBagSession(toBagSession({ ...choice, staff: null }, [3]))
     expect(back.staff).toBeNull()

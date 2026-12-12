@@ -81,3 +81,14 @@ describe('how many treatments a promotion holds', () => {
     expect(toPromotionRows({ promotions: [{ ...row, includes: ['Relax'], includedCount: 'x' }] })[0].includedCount).toBe(1)
   })
 })
+
+describe('a promotion\'s days', () => {
+  it('reads the days it is offered on, Monday to Thursday in order', () => {
+    expect(toPromotionRows({ promotions: [{ ...row, weekdays: [4, 1, 2, 3] }] })[0].weekdays).toEqual([1, 2, 3, 4])
+  })
+  it('any day (null) when there are none, or the answer is from before they were sent', () => {
+    expect(toPromotionRows({ promotions: [row] })[0].weekdays).toBeNull()
+    expect(toPromotionRows({ promotions: [{ ...row, weekdays: null }] })[0].weekdays).toBeNull()
+    expect(toPromotionRows({ promotions: [{ ...row, weekdays: [] }] })[0].weekdays).toBeNull()
+  })
+})
