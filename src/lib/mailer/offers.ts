@@ -86,3 +86,32 @@ export function offerRefusalText(reason: OfferRefusal, en: boolean, weekdays?: n
       return en ? "This offer code isn't valid." : 'Este código de oferta no es válido.'
   }
 }
+
+/**
+ * Why a link-only promotion (`promotions.hidden`, the Arrocha link) was not
+ * booked: its code's own refusal; `needs_link` when no code came with it or
+ * the code belongs to another promotion; `unavailable` when the code could
+ * not be checked (or names no offer to note).
+ */
+export type LinkOnlyRefusal = OfferRefusal | 'needs_link' | 'unavailable'
+
+const LINK_ONLY_REFUSALS: readonly string[] = [
+  'not_found', 'inactive', 'expired', 'weekday', 'used', 'not_first_visit', 'needs_link', 'unavailable',
+]
+
+export function isLinkOnlyRefusal(v: unknown): v is LinkOnlyRefusal {
+  return typeof v === 'string' && LINK_ONLY_REFUSALS.includes(v)
+}
+
+/** What the client reads when a link-only promotion is refused: the code's own refusal, else why. */
+export function linkOnlyRefusalText(reason: LinkOnlyRefusal, en: boolean, weekdays?: number[]): string {
+  if (reason === 'needs_link') {
+    return en
+      ? 'This promotion can only be booked from the link in its email, with its code.'
+      : 'Esta promoción solo se reserva desde el enlace de su correo, con su código.'
+  }
+  if (reason === 'unavailable') {
+    return en ? 'We could not check your offer. Please try again.' : 'No pudimos verificar tu oferta. Intenta de nuevo.'
+  }
+  return offerRefusalText(reason, en, weekdays)
+}

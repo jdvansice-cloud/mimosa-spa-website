@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from 'vitest'
 import { fakeSupabase, type FakeRow } from '@/lib/testing/fakeSupabase'
-import { checkOffer, markOfferUsed, newPersonalCode, offerRefusalText } from './offers'
+import { checkOffer, isLinkOnlyRefusal, linkOnlyRefusalText, markOfferUsed, newPersonalCode, offerRefusalText } from './offers'
 
 const offer = (over: FakeRow = {}): FakeRow => ({
   code: 'ABC234',
@@ -119,5 +119,26 @@ describe('offerRefusalText', () => {
   it('names the days when the set is not Mon-Thu', () => {
     expect(offerRefusalText('weekday', false, [1, 2, 3])).toBe('Tu oferta aplica los lunes, martes y miércoles. Elige otro día para usarla.')
     expect(offerRefusalText('weekday', true, [1, 2, 3])).toBe('Your offer is valid on Mondays, Tuesdays and Wednesdays. Pick another day to use it.')
+  })
+})
+
+describe('linkOnlyRefusalText (a link-only promotion refused at booking)', () => {
+  it('a code refused for its own reason keeps that reason\'s text', () => {
+    expect(linkOnlyRefusalText('not_first_visit', false)).toBe('Esta oferta es para tu primera visita a Mimosa.')
+    expect(linkOnlyRefusalText('used', true)).toBe("You've already used this offer.")
+    expect(linkOnlyRefusalText('weekday', false, [1, 2, 3])).toBe('Tu oferta aplica los lunes, martes y miércoles. Elige otro día para usarla.')
+  })
+  it('no code, or one for another promotion: the promotion needs its link', () => {
+    expect(linkOnlyRefusalText('needs_link', false)).toBe('Esta promoción solo se reserva desde el enlace de su correo, con su código.')
+    expect(linkOnlyRefusalText('needs_link', true)).toBe('This promotion can only be booked from the link in its email, with its code.')
+  })
+  it('a check that could not be made asks to try again', () => {
+    expect(linkOnlyRefusalText('unavailable', false)).toBe('No pudimos verificar tu oferta. Intenta de nuevo.')
+    expect(linkOnlyRefusalText('unavailable', true)).toBe('We could not check your offer. Please try again.')
+  })
+  it('knows its reasons and nothing else', () => {
+    for (const r of ['not_found', 'inactive', 'expired', 'weekday', 'used', 'not_first_visit', 'needs_link', 'unavailable'])
+      expect(isLinkOnlyRefusal(r)).toBe(true)
+    for (const r of ['peak_day', '', null, 1, undefined]) expect(isLinkOnlyRefusal(r)).toBe(false)
   })
 })

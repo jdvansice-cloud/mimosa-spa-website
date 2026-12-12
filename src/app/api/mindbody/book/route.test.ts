@@ -1449,3 +1449,76 @@ describe('POST /api/mindbody/book, an email offer on the note', () => {
     })
   })
 })
+
+// A link-only promotion is booked only by the reserve route, with its own
+// email's code. A browser names a promotion by its title alone and can carry
+// no checked code: such a title books nothing (C1, final review).
+describe('POST /api/mindbody/book, a link-only promotion named by a browser', () => {
+  const theSitesOwnCredential = { Authorization: 'Bearer s3cret' }
+  const aPromotion = (promotionName: string) => ({
+    clientId: 222,
+    locationId: 1,
+    locationName: 'Mimosa Costa del Este',
+    services: [{ sessionTypeId: 11, duration: 60, name: 'Masaje Relajante' }],
+    staffId: 55,
+    staffRequested: false,
+    startDateTime: '2030-01-10T10:00:00',
+    promotionName,
+    promoServiceIds: [11],
+  })
+  const notes = () =>
+    mindbody.addMultipleAppointments.mock.calls.flatMap(([list]) => (list as Array<{ Notes: string }>).map((a) => a.Notes))
+
+  beforeEach(() => {
+    vi.stubEnv('CRON_SECRET', 's3cret')
+    mindbody.getClientWithCustomFields.mockImplementation(async (id: string) => ({ ...CLIENT, Id: id, UniqueId: Number(id) }))
+    mindbody.addMultipleAppointments.mockResolvedValue({ success: true, appointments: [{ Id: 7001 }] })
+    mindbody.getSessionTypes.mockResolvedValue([])
+    wati.sendBookingConfirmation.mockResolvedValue({ result: true })
+    world.tables.promotions = [
+      { id: 'p1', title_es: 'Primera visita Arrocha', title_en: 'Arrocha first visit', hidden: true },
+      { id: 'p2', title_es: 'Dos x uno', title_en: 'Two for one', hidden: false },
+    ]
+  })
+
+  it('a browser naming a link-only promotion: 409 needs_link, nothing asked of Mindbody, nothing booked', async () => {
+    signIn({ linkedClientId: 111 })
+
+    const res = await post(aPromotion('Primera visita Arrocha'))
+
+    expect(res.status).toBe(409)
+    expect(await res.json()).toMatchObject({
+      offerRefusal: 'needs_link',
+      error: 'Esta promoción solo se reserva desde el enlace de su correo, con su código.',
+    })
+    expect(mindbody.getClientWithCustomFields).not.toHaveBeenCalled()
+    expect(mindbody.addMultipleAppointments).not.toHaveBeenCalled()
+  })
+
+  it('a browser naming a listed promotion books it as before', async () => {
+    signIn({ linkedClientId: 111 })
+
+    const res = await post(aPromotion('Dos x uno'))
+
+    expect(res.status).toBe(200)
+    expect(notes()).toEqual(['Reservado en línea | Promo: Dos x uno'])
+  })
+
+  it("the site's own call (the reserve route checked the code) books the link-only promotion", async () => {
+    const res = await post(aPromotion('Primera visita Arrocha'), theSitesOwnCredential)
+
+    expect(res.status).toBe(200)
+    expect(notes()).toEqual(['Reservado en línea | Promo: Primera visita Arrocha'])
+  })
+
+  it('when the promotions cannot be read: 500, nothing booked', async () => {
+    signIn({ linkedClientId: 111 })
+    // The promotions read fails; the session's profile read still answers.
+    world.unreadableTables = ['promotions']
+
+    const res = await post(aPromotion('Dos x uno'))
+
+    expect(res.status).toBe(500)
+    expect(mindbody.addMultipleAppointments).not.toHaveBeenCalled()
+  })
+})

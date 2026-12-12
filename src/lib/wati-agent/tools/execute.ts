@@ -1,5 +1,5 @@
 import { BUSINESS, menuLink, type BusinessOverrides } from '../config/business'
-import { formatPromoTreatment, loadActivePromotions, type PromoSuggestion } from '../promotions'
+import { formatPromoTreatment, isLinkOnlyPromoTitle, loadActivePromotions, type PromoSuggestion } from '../promotions'
 import { promoHasQuantities } from '@/lib/promotions/quantities'
 import { getKnowledge, findTreatment, normalize, TOPIC_KEYS, type Knowledge, type TopicKey } from '../knowledge'
 import { requireConfirmation } from './validate'
@@ -11,7 +11,7 @@ import type { WatiClient } from '../wati-api'
 import { isEmptyProfilePatch } from '../store'
 import type { ClientProfile, Conversation, Sucursal } from '../types'
 
-export interface ToolDeps { store: AgentStore; wati: WatiClient; conv: Conversation; origin: string; shadow: boolean; now: Date; mediaBytes: (p: string) => Promise<{ bytes: Uint8Array; mime: string; filename: string }>; mb: typeof import('./mindbody-adapter'); recentInbound: string[]; promotions?: (today: string) => Promise<PromoSuggestion[]>; knowledge?: () => Promise<Knowledge> }
+export interface ToolDeps { store: AgentStore; wati: WatiClient; conv: Conversation; origin: string; shadow: boolean; now: Date; mediaBytes: (p: string) => Promise<{ bytes: Uint8Array; mime: string; filename: string }>; mb: typeof import('./mindbody-adapter'); recentInbound: string[]; promotions?: (today: string) => Promise<PromoSuggestion[]>; linkOnlyPromotion?: (title: string) => Promise<boolean>; knowledge?: () => Promise<Knowledge> }
 export interface ToolOutcome { result: string; isError?: boolean; endTurn?: boolean; convPatch?: Partial<Conversation> }
 
 const json = (v: unknown) => JSON.stringify(v)
@@ -143,6 +143,12 @@ export async function executeTool(name: string, input: any, d: ToolDeps): Promis
           receptionOnly = promos.some(p => p.solo_recepcion && normalize(p.titulo) === normalize(promoTitle))
         }
         if (receptionOnly) return { result: 'Esa promoción es para más de una persona y la reserva recepción: no la reserves, usa handoff con el resumen.', isError: true }
+        // A link-only promotion (an email's offer, booked only from its link with
+        // its code) is never booked here. A failed lookup must not block an
+        // ordinary promotion booking: the desk reads the note either way.
+        if (promoTitle && (await (d.linkOnlyPromotion ?? isLinkOnlyPromoTitle)(promoTitle).catch(() => false))) {
+          return { result: 'Esa promoción es solo para quien llega con el enlace de un correo y se reserva desde ese enlace: no la reserves, usa handoff con el resumen.', isError: true }
+        }
         const r = await d.mb.book({ clientId: d.conv.mindbody_client_id, sucursal: input.sucursal, date: input.date, time: input.time, serviceIds: input.service_ids, addonIds: Array.isArray(input.addon_ids) ? input.addon_ids : [], staffId: Number(input.staff_id) || undefined, people: input.people, origin: d.origin, clientName: d.conv.client_name ?? '', phone, promoTitle: typeof input.promo_title === 'string' ? input.promo_title : '', promoServiceIds })
         return { result: json(r), convPatch: { sucursal: input.sucursal } }
       }

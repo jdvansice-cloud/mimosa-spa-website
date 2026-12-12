@@ -25,6 +25,8 @@ import { getQualifiedStaff } from '@/lib/booking/qualifiedStaff'
 import { bookCouple, type CoupleBookingResult } from '@/lib/booking/bookCouple'
 import { couplesServicesText, couplesPersonLines } from '@/lib/booking/couplesText'
 import { companionNameOk, isCouplesLength, type Seat } from '@/lib/booking/couples'
+import { isLinkOnlyPromotionTitle } from '@/lib/promotions/linkOnly'
+import { linkOnlyRefusalText } from '@/lib/mailer/offers'
 
 // Made when used, never at build time; one per use, as ordersAdminClient()
 // does (the service-role client keeps nothing between requests).
@@ -520,6 +522,27 @@ export async function POST(request: NextRequest) {
         },
         { status: 400 }
       )
+    }
+
+    // A link-only promotion (an email's link) is booked only through the
+    // reserve route, which checks its code first. A browser names a promotion
+    // by its title alone and carries no checked code: refused, before Mindbody
+    // is asked anything. Before the mailer's migration nothing is link-only.
+    if (!internal && typeof promotionName === 'string' && promotionName.trim()) {
+      let linkOnly: boolean
+      try {
+        linkOnly = await isLinkOnlyPromotionTitle(getSupabaseAdmin(), promotionName)
+      } catch (err) {
+        console.error('Booking: could not check the promotion:', err instanceof Error ? err.message : err)
+        return NextResponse.json({ error: 'No pudimos verificar la promoción. Intenta de nuevo.' }, { status: 500 })
+      }
+      if (linkOnly) {
+        console.info('Booking: a link-only promotion named by a browser; booked nothing', { clientId })
+        return NextResponse.json(
+          { error: linkOnlyRefusalText('needs_link', false), offerRefusal: 'needs_link' },
+          { status: 409 }
+        )
+      }
     }
 
     // A replacement removes the old appointment once the new one is booked:

@@ -56,6 +56,33 @@ describe('reserveOutcome', () => {
     })
   })
 
+  it('409 for a link-only promotion refused: the refusal in the page language, never pay-online or a generic line', () => {
+    expect(reserveOutcome(409, { error: 'Esta oferta es para tu primera visita a Mimosa.', offerRefusal: 'not_first_visit' })).toEqual({
+      kind: 'error',
+      message: 'Esta oferta es para tu primera visita a Mimosa.',
+    })
+    expect(reserveOutcome(409, { error: 'x', offerRefusal: 'used' }, true)).toEqual({
+      kind: 'error',
+      message: "You've already used this offer.",
+    })
+    expect(reserveOutcome(409, { error: 'x', offerRefusal: 'needs_link' })).toEqual({
+      kind: 'error',
+      message: 'Esta promoción solo se reserva desde el enlace de su correo, con su código.',
+    })
+    expect(reserveOutcome(409, { error: 'x', offerRefusal: 'needs_link' }, true)).toEqual({
+      kind: 'error',
+      message: 'This promotion can only be booked from the link in its email, with its code.',
+    })
+    expect(reserveOutcome(409, { error: 'x', offerRefusal: 'weekday', weekdays: [1, 2, 3] })).toEqual({
+      kind: 'error',
+      message: 'Tu oferta aplica los lunes, martes y miércoles. Elige otro día para usarla.',
+    })
+    expect(reserveOutcome(409, { error: 'x', offerRefusal: 'unavailable' }, true)).toEqual({
+      kind: 'error',
+      message: 'We could not check your offer. Please try again.',
+    })
+  })
+
   it('400 promotion_invalid: the promotion line, never the raw code', () => {
     expect(reserveOutcome(400, { error: 'promotion_invalid' })).toEqual({
       kind: 'error',

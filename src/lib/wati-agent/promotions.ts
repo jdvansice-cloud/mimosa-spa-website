@@ -1,6 +1,7 @@
 import { createClient, type SupabaseClient } from '@supabase/supabase-js'
 import { collapseServiceIds, promoHasQuantities } from '@/lib/promotions/quantities'
 import { isListedPromotion } from '@/lib/promotions/visibility'
+import { isLinkOnlyPromotionTitle } from '@/lib/promotions/linkOnly'
 
 /** One treatment included in a promotion, named as the customer hears it. */
 export interface PromoTreatment {
@@ -152,4 +153,14 @@ export async function loadActivePromotions(
     .map(mapPromotion)
     .filter((p, n) => n < MAX_PROMOS || p.solo_recepcion)
   return resolvePromoTreatments(promos, client, lookup)
+}
+
+/**
+ * Whether the title is a link-only promotion's: reached only from an email's
+ * link with its code, so never booked from WhatsApp. false before the mailer's
+ * migration. Rejects (never throws) when the promotions cannot be read.
+ */
+export async function isLinkOnlyPromoTitle(title: string, sb?: SupabaseClient): Promise<boolean> {
+  const client = sb ?? createClient(process.env.NEXT_PUBLIC_SUPABASE_URL!, process.env.SUPABASE_SERVICE_ROLE_KEY!)
+  return isLinkOnlyPromotionTitle(client, title)
 }

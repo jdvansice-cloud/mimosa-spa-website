@@ -933,3 +933,123 @@ describe('POST /api/checkout/reserve with an email offer code', () => {
     expect(logged()).not.toMatch(/@|\+507/)
   })
 })
+
+// A link-only promotion (hidden, the Arrocha link) is booked at its price only
+// with its own email's code, checked for this client and day: anything else
+// books nothing and answers why (C1, final review).
+describe('POST /api/checkout/reserve with a link-only promotion', () => {
+  const THURSDAY = '2026-12-17T10:00:00'
+  const OTHER_PROMO_ID = '0a1b2c3d-4e5f-4a6b-8c7d-9e0f1a2b3c4d'
+  const LINK_ONLY = { ...PROMO, hidden: true, weekdays: [1, 2, 3, 4] }
+  const CAMPAIGN: FakeRow = {
+    code: 'ARROCHA',
+    kind: 'campaign',
+    flow: null,
+    offer_name: 'Primera visita Arrocha',
+    weekdays: [1, 2, 3, 4],
+    valid_until: '2099-12-31',
+    first_visit_only: true,
+    promotion_id: PROMO_ID,
+    client_id: null,
+    active: true,
+  }
+  const BOOKED = { success: true, confirmationNumber: 'MIM-ARR', appointments: [{ Id: 8001, StaffId: 55 }] }
+  let offerRows: Record<string, FakeRow[]>
+  const linkOnly = (over: Record<string, unknown> = {}) =>
+    call(body({ startDateTime: THURSDAY, services: TWO, promotion: { id: PROMO_ID }, ...over }))
+
+  beforeEach(() => {
+    // Online payment off: every appointment is paid at the spa.
+    db.settings = { data: { checkout_enabled: false, services_enabled: true, allow_pay_at_spa: true, peak_prepay_required: true, peak_days: [5, 6, 0] }, error: null }
+    db.promo = { data: LINK_ONLY, error: null }
+    offerRows = { email_offers: [{ ...CAMPAIGN }], email_offer_uses: [] }
+    db.offers = fakeSupabase(offerRows)
+    fetchMock.mockReset().mockImplementation(async () => new Response(JSON.stringify(BOOKED), { status: 200 }))
+    vi.spyOn(console, 'error').mockImplementation(() => {})
+    vi.spyOn(console, 'info').mockImplementation(() => {})
+  })
+  afterEach(() => vi.restoreAllMocks())
+
+  const expectRefused = async (res: Response, offerRefusal: string, error: string) => {
+    expect(res.status).toBe(409)
+    expect(await res.json()).toMatchObject({ offerRefusal, error })
+    expect(fetchMock).not.toHaveBeenCalled()
+    expect(offerRows.email_offer_uses).toEqual([])
+  }
+
+  it('without a code: 409 needs_link, nothing booked', async () => {
+    await expectRefused(
+      await linkOnly(),
+      'needs_link',
+      'Esta promoción solo se reserva desde el enlace de su correo, con su código.',
+    )
+    expect(db.reads.filter((t) => t.startsWith('email_offer'))).toEqual([])
+  })
+
+  it('with a malformed code (read as none): 409 needs_link, nothing booked', async () => {
+    await expectRefused(await linkOnly({ offerCode: '<x>' }), 'needs_link', 'Esta promoción solo se reserva desde el enlace de su correo, con su código.')
+  })
+
+  it('a client with an earlier visit: 409 not_first_visit with its text, nothing booked', async () => {
+    mb.getClientVisits.mockResolvedValue({ visits: [{ AppointmentStatus: 'Completed', SignedIn: true }], pagination: { TotalResults: 1 } })
+    await expectRefused(await linkOnly({ offerCode: 'ARROCHA' }), 'not_first_visit', 'Esta oferta es para tu primera visita a Mimosa.')
+  })
+
+  it('a code this client already used: 409 used, nothing booked, no second use', async () => {
+    offerRows.email_offer_uses.push({ code: 'ARROCHA', client_id: '100012345', appointment_id: 7000 })
+    const res = await linkOnly({ offerCode: 'ARROCHA' })
+    expect(res.status).toBe(409)
+    expect(await res.json()).toMatchObject({ offerRefusal: 'used', error: 'Ya usaste esta oferta.' })
+    expect(fetchMock).not.toHaveBeenCalled()
+    expect(offerRows.email_offer_uses).toEqual([{ code: 'ARROCHA', client_id: '100012345', appointment_id: 7000 }])
+  })
+
+  it('a code not known: 409 not_found, nothing booked', async () => {
+    await expectRefused(await linkOnly({ offerCode: 'ZZZZZZ' }), 'not_found', 'Este código de oferta no es válido.')
+  })
+
+  it('a good code tied to another promotion: 409 needs_link, nothing booked', async () => {
+    offerRows.email_offers[0].promotion_id = OTHER_PROMO_ID
+    await expectRefused(await linkOnly({ offerCode: 'ARROCHA' }), 'needs_link', 'Esta promoción solo se reserva desde el enlace de su correo, con su código.')
+  })
+
+  it('a good code tied to no promotion (a personal gift code): 409 needs_link, nothing booked', async () => {
+    offerRows.email_offers[0].promotion_id = null
+    await expectRefused(await linkOnly({ offerCode: 'ARROCHA' }), 'needs_link', 'Esta promoción solo se reserva desde el enlace de su correo, con su código.')
+  })
+
+  it('a code that cannot be checked: 409 unavailable, nothing booked', async () => {
+    db.offers = fakeSupabase(offerRows, { readFails: () => true })
+    await expectRefused(await linkOnly({ offerCode: 'ARROCHA' }), 'unavailable', 'No pudimos verificar tu oferta. Intenta de nuevo.')
+  })
+
+  it('a code that names no offer to note: 409 unavailable, nothing booked', async () => {
+    offerRows.email_offers[0].offer_name = '  '
+    await expectRefused(await linkOnly({ offerCode: 'ARROCHA' }), 'unavailable', 'No pudimos verificar tu oferta. Intenta de nuevo.')
+  })
+
+  it('its own code, checked ok for this client: booked at the promotion with the offer noted, the use kept', async () => {
+    const res = await linkOnly({ offerCode: 'arrocha' })
+
+    expect(res.status).toBe(200)
+    const sentBody = JSON.parse(fetchMock.mock.calls[0][1].body)
+    expect(sentBody.promotionName).toBe('Dos x uno')
+    expect(sentBody.emailOffer).toEqual({ name: 'Primera visita Arrocha', code: 'ARROCHA' })
+    expect(offerRows.email_offer_uses).toEqual([expect.objectContaining({ code: 'ARROCHA', client_id: '100012345', appointment_id: 8001 })])
+    expect(await res.json()).toEqual({ ...BOOKED, emailOffer: { applied: true } })
+  })
+
+  it('a promotion that is not link-only still books without a code, as before', async () => {
+    db.promo = { data: { ...PROMO, hidden: false }, error: null }
+    const res = await linkOnly()
+    expect(res.status).toBe(200)
+    expect(JSON.parse(fetchMock.mock.calls[0][1].body).promotionName).toBe('Dos x uno')
+  })
+
+  it('a promotion read before the column existed books without a code, as before', async () => {
+    db.promo = { data: PROMO, error: null }
+    const res = await linkOnly()
+    expect(res.status).toBe(200)
+    expect(fetchMock).toHaveBeenCalledTimes(1)
+  })
+})

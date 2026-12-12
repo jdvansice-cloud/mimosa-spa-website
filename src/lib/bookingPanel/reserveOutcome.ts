@@ -1,4 +1,5 @@
 import type { BagSession } from '@/lib/bag/store'
+import { isLinkOnlyRefusal, linkOnlyRefusalText } from '@/lib/mailer/offers'
 
 // Pay at the spa: what checkout sends to POST /api/checkout/reserve, and what
 // each answer means for the page.
@@ -107,6 +108,12 @@ export function reserveOutcome(status: number, body: unknown, en = false): Reser
   // send the client round in a loop.
   if (status === 401 && b.signIn === true) return { kind: 'sign-in' }
   if (status === 409 && b.timeUnavailable === true) return { kind: 'slot-lost' }
+  // A link-only promotion (an email's link) without its own code, or with one
+  // refused: why, in the page's language (the route's `error` is Spanish).
+  if (status === 409 && isLinkOnlyRefusal(b.offerRefusal)) {
+    const weekdays = Array.isArray(b.weekdays) && b.weekdays.every((d) => Number.isInteger(d)) ? (b.weekdays as number[]) : undefined
+    return { kind: 'error', message: linkOnlyRefusalText(b.offerRefusal, en, weekdays) }
+  }
   if (status === 409 && typeof b.reason === 'string' && b.reason) {
     return {
       kind: 'pay-online',

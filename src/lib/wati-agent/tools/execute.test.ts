@@ -307,6 +307,40 @@ describe('suggestions, addons, therapists and menu links', () => {
     expect(d.mb.book).not.toHaveBeenCalled()
   })
 
+  it('book refuses a link-only promotion (an email link with its code; never booked by WhatsApp) and hands off', async () => {
+    const d = deps({
+      promotions: vi.fn(async () => []),
+      linkOnlyPromotion: vi.fn(async (t: string) => t === 'Primera visita Arrocha'),
+      mb: { book: vi.fn(async () => ({ appointmentIds: [1], therapist: 'Ana' })), listServices: vi.fn(async () => []) },
+    })
+    const r = await executeTool('book', { sucursal: 'cde', date: '2026-12-07', time: '10:00', service_ids: [49], addon_ids: [], staff_id: 0, people: 1, promo_title: 'Primera visita Arrocha', promo_service_ids: [49], customer_confirmation: 'si, confirmo' }, d)
+    expect(r.isError).toBe(true)
+    expect(r.result).toContain('handoff')
+    expect(d.linkOnlyPromotion).toHaveBeenCalledWith('Primera visita Arrocha')
+    expect(d.mb.book).not.toHaveBeenCalled()
+  })
+
+  it('book still books a listed promotion when the link-only lookup fails (the desk reads the note)', async () => {
+    const d = deps({
+      promotions: vi.fn(async () => []),
+      linkOnlyPromotion: vi.fn(async () => { throw new Error('supabase down') }),
+      mb: { book: vi.fn(async () => ({ appointmentIds: [1], therapist: 'Ana' })), listServices: vi.fn(async () => []) },
+    })
+    const r = await executeTool('book', { sucursal: 'cde', date: '2026-12-07', time: '10:00', service_ids: [49], addon_ids: [], staff_id: 0, people: 1, promo_title: 'Escape Mimosa', promo_service_ids: [49], customer_confirmation: 'si, confirmo' }, d)
+    expect(r.isError).toBeUndefined()
+    expect(d.mb.book).toHaveBeenCalled()
+  })
+
+  it('book without a promotion asks nothing about link-only promotions', async () => {
+    const d = deps({
+      linkOnlyPromotion: vi.fn(async () => true),
+      mb: { book: vi.fn(async () => ({ appointmentIds: [1], therapist: 'Ana' })), listServices: vi.fn(async () => []) },
+    })
+    await executeTool('book', { sucursal: 'cde', date: '2026-09-06', time: '10:00', service_ids: [10], addon_ids: [], staff_id: 0, people: 1, promo_title: '', promo_service_ids: [], customer_confirmation: 'si, confirmo' }, d)
+    expect(d.linkOnlyPromotion).not.toHaveBeenCalled()
+    expect(d.mb.book).toHaveBeenCalled()
+  })
+
   it('book still books a one-of-each promotion when the promotions lookup fails', async () => {
     const d = deps({
       promotions: vi.fn(async () => { throw new Error('supabase down') }),

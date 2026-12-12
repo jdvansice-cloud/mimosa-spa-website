@@ -17,7 +17,7 @@ import { FEATURES, SITE_URL } from '@/lib/nav'
 import { companionNameOk, isCouplesLength, type CouplesLength } from '@/lib/booking/couples'
 import { couplesTreatmentIds } from '@/lib/booking/couplesSettings'
 import { getAddons, getServices } from '@/lib/booking/mindbody'
-import { checkOffer, markOfferUsed, type OfferRefusal } from '@/lib/mailer/offers'
+import { checkOffer, linkOnlyRefusalText, markOfferUsed, type LinkOnlyRefusal, type OfferRefusal } from '@/lib/mailer/offers'
 import { hasEarlierVisit } from '@/lib/mailer/earlierVisit'
 import { sanitizeOfferCode } from '@/lib/bookingPanel/reservarParams'
 import { noteOffer } from '@/lib/booking/notes'
@@ -233,6 +233,9 @@ export async function POST(request: NextRequest) {
   // of its allowed days and fully present among the requested services.
   let promotionName: string | undefined
   let promoServiceIds: number[] | undefined
+  // A link-only promotion (`hidden`, reached only from an email's link) is
+  // booked only with its own email's code: checked below, before booking.
+  let linkOnlyPromotionId: string | null = null
   if (body.promotion) {
     // A promotion's id is a uuid: anything else is no promotion (and the
     // database would answer it with a cast error, not "none").
@@ -263,6 +266,8 @@ export async function POST(request: NextRequest) {
     if (!valid) return NextResponse.json({ error: 'promotion_invalid' }, { status: 400 })
     promotionName = promo.title_es
     promoServiceIds = ids
+    // select('*'): absent before 20261212_mailer.sql, so every promotion books as before.
+    if (promo.hidden === true) linkOnlyPromotionId = String(promo.id ?? body.promotion.id)
   }
 
   // Same columns and defaults as GET /api/checkout/config. A settings read that
@@ -298,10 +303,14 @@ export async function POST(request: NextRequest) {
   // An offer code from an email (Review Focus 5): checked here for this client
   // and the appointment's day in Panama. When it holds, the booking carries its
   // note (the desk honours the offer from it); when it does not, or cannot be
-  // checked, the booking is made without it. Never a reason to refuse one.
+  // checked, the booking is made without it. Never a reason to refuse one,
+  // except for a link-only promotion (below).
   const offerCode = sanitizeOfferCode((raw as Record<string, unknown>).offerCode)
   let emailOffer: { name: string; code: string } | null = null
   let offerAnswer: EmailOfferAnswer | null = null
+  // The promotion the code was made for, and the days of a code refused on its weekday.
+  let offerPromotionId: string | null = null
+  let offerWeekdays: number[] | undefined
   if (offerCode) {
     const client = clientId
     const appointmentDate = body.startDateTime.slice(0, 10)
@@ -319,15 +328,36 @@ export async function POST(request: NextRequest) {
       if (note) {
         emailOffer = note
         offerAnswer = { applied: true }
+        offerPromotionId = check.ok ? check.promotionId : null
       } else if (check.ok) {
         console.error('Reserve: the offer has no name to note; booking without it', { clientId: client, code: offerCode })
         offerAnswer = { applied: false, reason: 'unavailable' }
       } else {
         offerAnswer = { applied: false, reason: check.reason }
+        offerWeekdays = check.weekdays
       }
     } catch {
       console.error('Reserve: the offer code could not be checked; booking without it', { clientId: client, code: offerCode })
       offerAnswer = { applied: false, reason: 'unavailable' }
+    }
+  }
+
+  // A link-only promotion (the Arrocha link) is booked at its price only with
+  // an offer code that checked ok for this client and day AND was made for
+  // this promotion. No code, a refused one, one that could not be checked or
+  // one made for something else: nothing is booked, and the client is told why.
+  if (linkOnlyPromotionId) {
+    let refusal: LinkOnlyRefusal | null = null
+    if (!offerCode || !offerAnswer) refusal = 'needs_link'
+    else if (!offerAnswer.applied) refusal = offerAnswer.reason
+    else if (offerPromotionId !== linkOnlyPromotionId) refusal = 'needs_link'
+    if (refusal) {
+      console.info('Reserve: a link-only promotion without its own offer code; booked nothing', { clientId, reason: refusal })
+      const weekdays = refusal === 'weekday' ? offerWeekdays : undefined
+      return NextResponse.json(
+        { error: linkOnlyRefusalText(refusal, false, weekdays), offerRefusal: refusal, ...(weekdays ? { weekdays } : {}) },
+        { status: 409 },
+      )
     }
   }
 
