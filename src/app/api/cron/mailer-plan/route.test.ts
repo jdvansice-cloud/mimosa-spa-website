@@ -2,7 +2,7 @@ import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 import { NextRequest } from 'next/server'
 import type { SupabaseClient } from '@supabase/supabase-js'
 import { fakeSupabase, type FakeRow, type FakeTables } from '@/lib/testing/fakeSupabase'
-import { withoutColumns, withoutTable } from '@/lib/testing/missingColumn'
+import { withoutTable } from '@/lib/testing/missingColumn'
 import { captureLog } from '@/lib/testing/writtenLog'
 import { addDays } from '@/lib/bookingPanel/dates'
 import { isHoldout } from '@/lib/mailer/audience'
@@ -189,18 +189,17 @@ describe('GET /api/cron/mailer-plan, before anything is planned', () => {
     expect(db.writes).toEqual([])
   })
 
-  it('with the settings table but without mb_clients.promo_email_ok it answers "not migrated" and writes nothing', async () => {
+  it('with the settings table but without email_sends it answers "not migrated" and writes nothing', async () => {
     const [a] = ids('birthday', false, 1)
     world({
       mailer_settings: settings({ birthday: true }),
       mb_clients: [client(a, { birth_md: BIRTH_MD })],
       email_consents: [yes(`client${a}@example.com`)],
     })
-    db.wrap = (c) => withoutColumns(c as SupabaseClient, 'mb_clients', ['promo_email_ok'])
+    db.wrap = (c) => withoutTable(c as SupabaseClient, 'email_sends')
     const res = await run()
     expect(res.status).toBe(200)
     expect(await res.json()).toEqual({ skipped: 'not migrated' })
-    expect(sends()).toEqual([])
     expect(offers()).toEqual([])
   })
 
@@ -251,15 +250,14 @@ describe('GET /api/cron/mailer-plan, before anything is planned', () => {
 })
 
 describe('GET /api/cron/mailer-plan, the birthday gift', () => {
-  it('queues only the client who said yes: not one with no answer, a placeholder address, Mindbody\'s "no" or a later "no"', async () => {
-    const [a, b, c, d, e] = ids('birthday', false, 5)
+  it('queues only the client who said yes: not one with no answer, a placeholder address or a later "no"', async () => {
+    const [a, b, c, e] = ids('birthday', false, 4)
     world({
       mailer_settings: settings({ birthday: true }),
       mb_clients: [
         client(a, { birth_md: BIRTH_MD, email: ' Ana.Perez@Example.COM ', first_name: 'Ana' }),
         client(b, { birth_md: BIRTH_MD }),
         client(c, { birth_md: BIRTH_MD, email: 'editar.correo@hotmail.com' }),
-        client(d, { birth_md: BIRTH_MD, promo_email_ok: false }),
         client(e, { birth_md: BIRTH_MD }),
         // Not today's birthday.
         client('999', { birth_md: 1213 }),
@@ -267,7 +265,6 @@ describe('GET /api/cron/mailer-plan, the birthday gift', () => {
       email_consents: [
         yes('ana.perez@example.com'),
         yes('editar.correo@hotmail.com'),
-        yes(`client${d}@example.com`),
         yes(`client${e}@example.com`, '2026-11-01T10:00:00Z'),
         no(`client${e}@example.com`, '2026-12-01T10:00:00Z'),
         yes('client999@example.com'),
@@ -306,6 +303,18 @@ describe('GET /api/cron/mailer-plan, the birthday gift', () => {
     expect(db.writes).toEqual(['insert:email_offers', 'upsert:email_sends'])
     expect(db.sendUpserts).toEqual([{ onConflict: 'client_id,flow,step,period', ignoreDuplicates: true }])
     expect((await res.json()).flows.birthday).toMatchObject({ queued: 1, holdout: 0, skipped: 0 })
+  })
+
+  it('Mindbody\'s promotional-email box left unticked (its default here) does not stop a client who said yes', async () => {
+    const [a] = ids('birthday', false, 1)
+    world({
+      mailer_settings: settings({ birthday: true }),
+      mb_clients: [client(a, { birth_md: BIRTH_MD, promo_email_ok: false })],
+      email_consents: [yes(`client${a}@example.com`)],
+    })
+    await run()
+    expect(sendOf(a)).toEqual([expect.objectContaining({ flow: 'birthday', status: 'queued' })])
+    expect(offers()).toEqual([expect.objectContaining({ client_id: a, code: sendOf(a)[0].offer_code })])
   })
 
   it('a client in the comparison group gets a holdout row and no offer', async () => {

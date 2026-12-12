@@ -40,7 +40,6 @@ interface ClientRow {
   id: string
   first_name: string | null
   email: string | null
-  promo_email_ok: boolean | null
 }
 interface Due {
   clientId: string
@@ -96,7 +95,7 @@ async function readClients(db: SupabaseClient, ids: string[]): Promise<Map<strin
   const out = new Map<string, ClientRow>()
   for (const part of chunks([...new Set(ids)], IN_CHUNK)) {
     const rows = await readAll<ClientRow>('clients', (from, to) =>
-      db.from('mb_clients').select('id, first_name, email, promo_email_ok').in('id', part).order('id').range(from, to)
+      db.from('mb_clients').select('id, first_name, email').in('id', part).order('id').range(from, to)
     )
     for (const c of rows) out.set(String(c.id), c)
   }
@@ -107,7 +106,7 @@ async function readClients(db: SupabaseClient, ids: string[]): Promise<Map<strin
 async function birthdaysDue(db: SupabaseClient, today: string): Promise<{ due: Due[]; clients: ClientRow[] }> {
   const birthMd = Number(today.slice(5, 7)) * 100 + Number(today.slice(8, 10))
   const clients = await readAll<ClientRow>('birthdays', (from, to) =>
-    db.from('mb_clients').select('id, first_name, email, promo_email_ok').eq('birth_md', birthMd).order('id').range(from, to)
+    db.from('mb_clients').select('id, first_name, email').eq('birth_md', birthMd).order('id').range(from, to)
   )
   const due = clients.map((c) => ({ clientId: String(c.id), flow: 'birthday' as const, step: 1, period: today.slice(0, 4) }))
   return { due, clients }
@@ -250,8 +249,9 @@ async function writeSends(db: SupabaseClient, rows: Array<Record<string, unknown
  *    offer named is not ready: nothing is planned for it.
  * 2. Who is due: birthdays today (mb_clients.birth_md); second visit and
  *    win-back from the appointments of the last 545 days. Each needs a usable
- *    address that is not a placeholder, Mindbody not saying no
- *    (promo_email_ok), and a latest answer of yes. A key (client, flow, step,
+ *    address that is not a placeholder and a latest answer of yes (the
+ *    consent log alone decides: Mindbody's unticked box is its default, and
+ *    a "no" seen there is already in the log). A key (client, flow, step,
  *    period) already planned is left alone.
  * 3. The win-back catch-up (while today <= winbackCatchupUntil) queues at
  *    most 150 emails a day, most recent visits first; the rest wait for a
@@ -312,7 +312,7 @@ export async function GET(request: NextRequest) {
     for (const d of due) {
       const c = clients.get(d.clientId)
       const email = normalizeEmail(c?.email)
-      if (!c || !email || isPlaceholderEmail(email) || c.promo_email_ok === false) continue
+      if (!c || !email || isPlaceholderEmail(email)) continue
       candidates.push({ ...d, email, firstName: (c.first_name ?? '').trim() })
     }
     const consent = await latestConsent(db, candidates.map((c) => c.email))

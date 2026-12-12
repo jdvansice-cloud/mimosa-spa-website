@@ -279,10 +279,12 @@ describe('GET /api/cron/lifecycle, the client sync and Mindbody\'s promotional-e
     ])
   })
 
+  // Unticked is Mindbody's default here (98% of client records, every new
+  // one): only a box seen ticked and then unticked is the client's "no".
   it.each([
     ['a client new to the copy', undefined],
     ['a client whose flag was not known', null],
-  ])('%s whose flag is no records one "no"', async (_who, before) => {
+  ])('%s whose flag is unticked: the flag is stored, no "no" is recorded', async (_who, before) => {
     tables.current.mb_clients = before === undefined ? [] : [storedClient('5002', { promo_email_ok: before })]
     tables.current.email_consents = []
     syncs([mbClient('5002', { SendPromotionalEmails: false })])
@@ -290,7 +292,21 @@ describe('GET /api/cron/lifecycle, the client sync and Mindbody\'s promotional-e
     await run()
 
     expect(stored('5002')).toMatchObject({ promo_email_ok: false })
-    expect(consents()).toEqual([expect.objectContaining({ email: 'client5002@example.com', status: 'no', source: 'mindbody_no' })])
+    expect(consents()).toEqual([])
+  })
+
+  it('a new client with the box unticked and no answer recorded still gets the welcome email', async () => {
+    vi.stubEnv('MAILER_SECRET', 'mailer-secret')
+    tables.current.mailer_settings = mailerSettings({ enabled: false })
+    tables.current.email_consents = []
+    syncs([mbClient('5011', { FirstName: 'Lucía', CreationDate: daysAgo(1), SendPromotionalEmails: false })])
+
+    const res = await run()
+
+    expect(await res.json()).toMatchObject({ syncedClients: 1, welcomesSent: 1 })
+    expect(consents()).toEqual([])
+    expect(emailCalls()).toEqual([expect.objectContaining({ to: 'client5011@example.com', kind: 'relation' })])
+    expect(emailCalls()[0].html).toContain('Lucía')
   })
 
   it.each([
@@ -431,7 +447,6 @@ describe('GET /api/cron/lifecycle, the birthday email and the birthday gift', ()
     ['the birthday gift is off', mailerSettings({ enabled: false }), {}],
     ['the gift has no offer named (the planner plans nothing)', mailerSettings({ offer: { ...OFFER, offerName: '' } }), {}],
     ['the offer emails are paused', mailerSettings({}, { paused: true }), {}],
-    ['Mindbody says no promotional emails (the planner skips the client)', mailerSettings(), { promo_email_ok: false }],
   ])('when %s, a client who said yes still gets the plain birthday email', async (_when, settingsRows, over) => {
     const id = birthdayId(false)
     tables.current.mailer_settings = settingsRows
@@ -441,6 +456,18 @@ describe('GET /api/cron/lifecycle, the birthday email and the birthday gift', ()
     await run()
 
     expect(emailCalls()).toEqual([expect.objectContaining({ to: `client${id}@example.com` })])
+  })
+
+  it('Mindbody\'s box unticked does not change it: a client who said yes is handed over to the gift; the WhatsApp greeting goes', async () => {
+    const id = birthdayId(false)
+    tables.current.mailer_settings = mailerSettings()
+    tables.current.mb_clients = [{ ...birthdayClient(id, COMPLETE, `client${id}@example.com`), promo_email_ok: false }]
+    tables.current.email_consents = [yes(`client${id}@example.com`)]
+
+    await run()
+
+    expect(email.sendEmail).not.toHaveBeenCalled()
+    expect(wati.sendBirthday).toHaveBeenCalledWith({ clientName: 'Mariela', clientPhone: '50766124546' })
   })
 
   it('a client with no answer recorded gets the plain birthday email', async () => {

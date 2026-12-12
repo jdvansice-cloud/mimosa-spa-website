@@ -35,7 +35,6 @@ interface BirthdayRow {
   first_name: string | null
   email: string | null
   phone: string | null
-  promo_email_ok?: boolean | null
 }
 
 // Any address in a message (a database error can quote one) is written as
@@ -68,14 +67,15 @@ function whatsAppPhone(written: string | null): string | null {
  *
  * The mailer (offer emails), once its migration has run:
  * - the sync keeps Mindbody's "send promotional emails" flag in
- *   mb_clients.promo_email_ok, and a flag turning false records a "no" for
- *   the address (source mindbody_no) once;
+ *   mb_clients.promo_email_ok. Unticked is Mindbody's default here (nearly
+ *   every client, every new one), so only a flag seen going from true to
+ *   false records a "no" for the address (source mindbody_no), once;
  * - an address whose latest answer is "no" gets no email here (WhatsApp is
  *   unchanged);
  * - the birthday email gives way to the planner's birthday gift for a client
  *   the planner will write to (the gift on, with an offer, not paused; a
- *   usable address that said yes; Mindbody not saying no; not in the
- *   comparison group). The WhatsApp greeting still goes.
+ *   usable address that said yes; not in the comparison group). The
+ *   WhatsApp greeting still goes.
  * - with MAILER_SECRET set, every email here carries the "Darme de baja"
  *   footer and the one-click unsubscribe headers.
  * Before the migration, or when the mailer's tables cannot be read, every
@@ -146,12 +146,14 @@ export async function GET(request: NextRequest) {
   }
 
   // Writes one page of Mindbody clients to mb_clients, with Mindbody's flag in
-  // promo_email_ok. A flag turning false (from true, or from not known)
-  // records the address's "no" before the page is written; a "no" that cannot
-  // be recorded leaves the stored flag as it was, so the next run sees the
-  // change again. A client Mindbody sends without the flag keeps the stored
-  // one. Without the column (the mailer's migration not run) the page is
-  // written as before. Answers how many clients were written.
+  // promo_email_ok. Unticked is Mindbody's default, not an answer: only a flag
+  // stored true that Mindbody now sends false is the client's "no". It is
+  // recorded before the page is written; a "no" that cannot be recorded
+  // leaves the stored flag true, so the next run sees the change again. A
+  // new client, or one whose flag was not known, is stored with the flag and
+  // nothing recorded. A client Mindbody sends without the flag keeps the
+  // stored one. Without the column (the mailer's migration not run) the page
+  // is written as before. Answers how many clients were written.
   const storeClients = async (clients: MindbodyClientSummary[]): Promise<number> => {
     const rows = clients.map(c => ({
       id: String(c.Id),
@@ -171,7 +173,7 @@ export async function GET(request: NextRequest) {
         const before = flags.get(rows[i].id) ?? null
         const given = clients[i].SendPromotionalEmails
         let flag = typeof given === 'boolean' ? given : before
-        if (flag === false && before !== false && !(await recordMindbodyNo(rows[i].id, rows[i].email))) flag = before
+        if (flag === false && before === true && !(await recordMindbodyNo(rows[i].id, rows[i].email))) flag = before
         payload.push({ ...rows[i], promo_email_ok: flag })
       }
     }
@@ -394,23 +396,13 @@ export async function GET(request: NextRequest) {
     const birthMd = (panama.getMonth() + 1) * 100 + panama.getDate()
     // The planner sends the birthday gift today (its own conditions, read per client below).
     const gift = mailer?.flows.birthday
-    let handOver = withFooter && !!gift?.enabled && !!gift.offer.offerName.trim() && !mailer?.global.paused
-    const readBirthdays = async (withFlag: boolean) => {
-      const columns: string = withFlag ? 'id, first_name, email, phone, promo_email_ok' : 'id, first_name, email, phone'
-      const { data, error } = await supabase
-        .from('mb_clients')
-        .select(columns)
-        .eq('birth_md', birthMd)
-        .limit(200)
-      return { rows: (data ?? []) as unknown as BirthdayRow[], error }
-    }
-    const first = await readBirthdays(handOver)
-    let bdays = first.rows
-    if (first.error && handOver) {
-      // Read as before and hand nobody over: every birthday email goes as before.
-      handOver = false
-      bdays = (await readBirthdays(false)).rows
-    }
+    const handOver = withFooter && !!gift?.enabled && !!gift.offer.offerName.trim() && !mailer?.global.paused
+    const { data: bdayRows } = await supabase
+      .from('mb_clients')
+      .select('id, first_name, email, phone')
+      .eq('birth_md', birthMd)
+      .limit(200)
+    const bdays = (bdayRows ?? []) as BirthdayRow[]
     const consent = await consentOf(bdays.map(c => c.email))
     for (const c of bdays) {
       if (birthdaysSent >= BIRTHDAY_CAP) break
@@ -423,7 +415,6 @@ export async function GET(request: NextRequest) {
         handOver &&
         address &&
         !isPlaceholderEmail(address) &&
-        c.promo_email_ok !== false &&
         consent?.get(address) === 'yes' &&
         !isHoldout(clientId, 'birthday')
       ) {
