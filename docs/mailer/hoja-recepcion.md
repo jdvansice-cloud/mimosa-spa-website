@@ -22,6 +22,8 @@ Significa que Online ya revisó todo antes de confirmar: el código está vigent
 
 - **Al cobrar en Mindbody:** aplicar la oferta que dice la nota (el precio o el regalo), igual que una promoción. No hace falta revisar nada más.
 - Si la cita se cambió a viernes, sábado o domingo, la oferta ya no aplica.
+- Si la nota dice `Promo:` con una promoción que solo se reserva desde el enlace del correo (como el beneficio Arrocha) y **no** trae la línea `Oferta email:`, cobrar el precio normal y consultar a la gerencia.
+- Si el cliente cambió su cita Online ("Cambiar mi cita"), la cita nueva puede venir sin la línea `Oferta email:`. Revisar en Mindbody la nota de la cita anterior (la cancelada): si la traía, aplicar la oferta igual, con las mismas reglas de días (de lunes a jueves).
 
 ## Nunca junto con otra oferta
 
