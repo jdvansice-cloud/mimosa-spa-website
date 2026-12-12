@@ -563,19 +563,26 @@ describe('GET /api/cron/mailer-plan, the sending limits', () => {
     ...over,
   })
 
+  /** A client whose last visit was 61 days ago: due the 60-day win-back today. */
+  const winbackWorld = (sendsBefore: FakeRow[]) => {
+    const [a] = ids('winback', false, 1)
+    const address = `client${a}@example.com`
+    world({
+      mailer_settings: settings({ winback: true }),
+      mb_clients: [client(a)],
+      mb_appointments: [visit(a, ago(61))],
+      email_consents: [yes(address)],
+      email_sends: sendsBefore.map((r) => ({ ...r, email: address })),
+    })
+    return a
+  }
+
   it.each([
     ['sent yesterday', { status: 'sent' }],
     ['claimed by the sender yesterday (possibly sent)', { status: 'failed', skip_reason: 'sending', sent_at: null }],
     ['queued earlier today', { status: 'queued', scheduled_for: SLOT, sent_at: null }],
-  ])('an email %s counts: the birthday is skipped for the 3-day limit', async (_what, over) => {
-    const [a] = ids('birthday', false, 1)
-    const address = `client${a}@example.com`
-    world({
-      mailer_settings: settings({ birthday: true }),
-      mb_clients: [client(a, { birth_md: BIRTH_MD })],
-      email_consents: [yes(address)],
-      email_sends: [recentRow(address, over)],
-    })
+  ])('an email %s counts: the win-back is skipped for the 3-day limit', async (_what, over) => {
+    const a = winbackWorld([recentRow('', over)])
     await run()
     expect(sendOf(a)).toEqual([expect.objectContaining({ status: 'skipped', skip_reason: 'limit_3d', offer_code: null })])
     expect(offers()).toEqual([])
@@ -585,16 +592,79 @@ describe('GET /api/cron/mailer-plan, the sending limits', () => {
     ['failed for another reason', { status: 'failed', skip_reason: 'HTTP 422', sent_at: null }],
     ['skipped by the sender', { status: 'skipped', skip_reason: 'no_consent', sent_at: null }],
   ])('an email %s does not count', async (_what, over) => {
+    const a = winbackWorld([recentRow('', over)])
+    await run()
+    expect(sendOf(a)).toEqual([expect.objectContaining({ status: 'queued' })])
+  })
+
+  /** Four emails sent to the address in the last 30 days, the newest 5 days ago. */
+  const fourThisMonth = (address: string) =>
+    [5, 10, 15, 20].map((d) =>
+      recentRow(address, {
+        id: `old-${d}`,
+        period: ago(200 + d),
+        scheduled_for: `${ago(d)}T14:00:00.000Z`,
+        sent_at: `${ago(d)}T14:30:00.000Z`,
+      })
+    )
+
+  it('four emails in the last 30 days skip the win-back for the 30-day limit', async () => {
+    const a = winbackWorld(fourThisMonth(''))
+    await run()
+    expect(sendOf(a)).toEqual([expect.objectContaining({ status: 'skipped', skip_reason: 'limit_30d' })])
+  })
+
+  it.each([
+    ['a win-back sent yesterday (the 3-day limit)', (address: string) => [recentRow(address, {})]],
+    ['four emails in the last 30 days (the 30-day limit)', fourThisMonth],
+  ])('a birthday is never dropped by the limits: after %s it is queued with its offer', async (_what, before) => {
     const [a] = ids('birthday', false, 1)
     const address = `client${a}@example.com`
     world({
       mailer_settings: settings({ birthday: true }),
       mb_clients: [client(a, { birth_md: BIRTH_MD })],
       email_consents: [yes(address)],
-      email_sends: [recentRow(address, over)],
+      email_sends: before(address),
     })
     await run()
-    expect(sendOf(a)).toEqual([expect.objectContaining({ status: 'queued' })])
+    expect(sendOf(a)).toEqual([expect.objectContaining({ flow: 'birthday', status: 'queued' })])
+    expect(offers()).toEqual([expect.objectContaining({ flow: 'birthday', client_id: a, code: sendOf(a)[0].offer_code })])
+  })
+
+  it('a birthday past the limits still holds its address: the same client\'s win-back that day is same_day', async () => {
+    const a = ids('birthday', false, 40).find((id) => !isHoldout(id, 'winback'))!
+    const address = `client${a}@example.com`
+    world({
+      mailer_settings: settings({ birthday: true, winback: true }),
+      mb_clients: [client(a, { birth_md: BIRTH_MD })],
+      mb_appointments: [visit(a, ago(61))],
+      email_consents: [yes(address)],
+      email_sends: [recentRow(address, {})],
+    })
+    await run()
+    expect(sendOf(a)).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({ flow: 'birthday', status: 'queued' }),
+        expect.objectContaining({ flow: 'winback', status: 'skipped', skip_reason: 'same_day' }),
+      ])
+    )
+    expect(sendOf(a)).toHaveLength(2)
+    expect(offers()).toHaveLength(1)
+  })
+
+  it('two client records on one address with birthdays today, after a send yesterday: one queued, one duplicate_email', async () => {
+    const [a, b] = ids('birthday', false, 2)
+    world({
+      mailer_settings: settings({ birthday: true }),
+      mb_clients: [client(a, { birth_md: BIRTH_MD, email: 'shared@example.com' }), client(b, { birth_md: BIRTH_MD, email: 'Shared@Example.com' })],
+      email_consents: [yes('shared@example.com')],
+      email_sends: [recentRow('shared@example.com', {})],
+    })
+    await run()
+    const birthdays = sends().filter((r) => r.flow === 'birthday')
+    expect(birthdays.filter((r) => r.status === 'queued')).toHaveLength(1)
+    expect(birthdays.filter((r) => r.status === 'skipped')).toEqual([expect.objectContaining({ skip_reason: 'duplicate_email' })])
+    expect(offers()).toHaveLength(1)
   })
 
   it('a birthday and a win-back for one address on the same day: the birthday goes, the win-back is skipped', async () => {

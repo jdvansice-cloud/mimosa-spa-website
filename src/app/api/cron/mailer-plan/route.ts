@@ -257,7 +257,8 @@ async function writeSends(db: SupabaseClient, rows: Array<Record<string, unknown
  *    most 150 emails a day, most recent visits first; the rest wait for a
  *    later day, with no row written.
  * 4. The limits (1 email per address in 3 days, 4 in 30, one flow per
- *    address per day). Each kept client in the comparison group gets a
+ *    address per day; a birthday is never dropped by the 3- or 30-day
+ *    limit). Each kept client in the comparison group gets a
  *    'holdout' row; each other one a personal offer code (written first) and
  *    a 'queued' row due today at 9:00 Panama. A client the limits skip gets a
  *    'skipped' row with the reason.
@@ -338,7 +339,17 @@ export async function GET(request: NextRequest) {
 
     // 4. The limits, the comparison group, the offers and the rows.
     const recent = await recentSends(db, candidates.map((c) => c.email), today)
-    const { send, skipped } = applyLimits(candidates, recent, today)
+    const limited = applyLimits(candidates, recent, today)
+    // A birthday comes once a year and wins every clash (spec §7): the 3- and
+    // 30-day limits never drop it. It still holds its address, so another
+    // flow for that address today stays same_day; only a second client record
+    // on the same address (duplicate_email) drops a birthday.
+    const send = [...limited.send]
+    const skipped: typeof limited.skipped = []
+    for (const s of limited.skipped) {
+      if (s.candidate.flow === 'birthday' && (s.reason === 'limit_3d' || s.reason === 'limit_30d')) send.push(s.candidate)
+      else skipped.push(s)
+    }
     const row = (c: Candidate, over: Record<string, unknown>) => ({
       email: c.email,
       client_id: c.clientId,
