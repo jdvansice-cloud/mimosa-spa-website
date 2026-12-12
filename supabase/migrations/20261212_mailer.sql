@@ -33,6 +33,8 @@ CREATE TABLE IF NOT EXISTS public.email_sends (
 );
 CREATE INDEX IF NOT EXISTS idx_email_sends_status_scheduled ON public.email_sends (status, scheduled_for);
 CREATE INDEX IF NOT EXISTS idx_email_sends_email_sent ON public.email_sends (email, sent_at);
+-- The safety pause and the admin numbers look sends up by Resend's id.
+CREATE INDEX IF NOT EXISTS idx_email_sends_resend_id ON public.email_sends (resend_id);
 
 -- Resend webhook events (delivered, opened, clicked, bounced, complained...).
 CREATE TABLE IF NOT EXISTS public.email_events (
@@ -40,9 +42,11 @@ CREATE TABLE IF NOT EXISTS public.email_events (
   resend_id TEXT NOT NULL,
   type TEXT NOT NULL,
   at TIMESTAMPTZ NOT NULL,
-  url TEXT,
+  url TEXT,                            -- not written: a click's link can be a bearer gift-card link
   UNIQUE (resend_id, type, at)
 );
+-- The safety pause reads the week's bounces and complaints.
+CREATE INDEX IF NOT EXISTS idx_email_events_type_at ON public.email_events (type, at);
 
 -- Offer codes. promotion_id is a plain uuid (no foreign key on purpose).
 CREATE TABLE IF NOT EXISTS public.email_offers (
