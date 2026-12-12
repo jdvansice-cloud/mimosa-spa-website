@@ -13,3 +13,13 @@ export async function POST(request: NextRequest) {
     return NextResponse.json({ ok: false }, { status: 500 })
   }
 }
+
+// A person (or a mail app) opening the List-Unsubscribe link: sent on to the
+// "Darme de baja" page with the same token, which records the "no" on view
+// and says so. Nothing is written here.
+export function GET(request: NextRequest) {
+  const to = new URL('/es/baja', request.nextUrl.origin)
+  const t = request.nextUrl.searchParams.get('t')
+  if (t) to.searchParams.set('t', t)
+  return NextResponse.redirect(to, 303)
+}
