@@ -67,6 +67,8 @@ const SECTIONS: Section[] = [
       { k: 'reservas_online', es: 'Reservas online', en: 'Online bookings' },
       { k: 'conversion', es: 'Conversión del embudo', en: 'Funnel conversion' },
       { k: 'embudo', es: 'Embudo', en: 'Funnel' },
+      { k: 'parejas_online', es: 'Reservas en pareja en línea', en: 'Online couples bookings' },
+      { k: 'giftcards_online', es: 'Gift cards en línea', en: 'Online gift cards' },
       { k: 'canales', es: 'Canales', en: 'Channels' },
       { k: 'top_paginas', es: 'Páginas más vistas', en: 'Top pages' },
       { k: 'online_share', es: 'Reservas online vs citas', en: 'Online share' },

@@ -8,12 +8,25 @@ import {
   type KpiSeries,
   type Supabase,
 } from './queries'
+import {
+  couplesFunnel,
+  giftShopFunnel,
+  readCouplesBookings,
+  readGiftCardSales,
+  type CouplesBookings,
+  type CouplesStep,
+  type FunnelStep,
+  type GiftCardSales,
+  type ShopStep,
+} from './marketingExtras'
 
 // ===========================================
 // Marketing page (/admin/kpis/marketing): first-party web analytics.
 // Sessions, page views, acquisition channels and the booking funnel,
 // all from the web_events table (fed by /api/track). Includes today —
 // events stream in live, unlike the Mindbody-synced pages.
+// Two more blocks sit beside them (marketingExtras.ts): bookings for two
+// and the online gift card shop, each with its funnel and its result.
 // ===========================================
 
 // Real widget order (store STEP_ORDER): datetime comes BEFORE staff.
@@ -56,6 +69,10 @@ export interface MarketingPayload {
   }
   /** Online bookings completed vs appointments taking place in the period (directional). */
   onlineShare: { completed: number; appointments: number; pct: number | null }
+  /** Bookings for two ("Para dos"). `bookings` is null when the bookings could not be read. */
+  couples: { funnel: Array<FunnelStep<CouplesStep>>; bookings: CouplesBookings | null }
+  /** The online gift card shop, whatever spa is chosen. `sales` is null when the cards could not be read. */
+  giftCards: { funnel: Array<FunnelStep<ShopStep>>; sales: GiftCardSales | null }
 }
 
 interface EventRow {
@@ -68,13 +85,14 @@ interface EventRow {
   utm_medium: string | null
   referrer: string | null
   location_id: number | null
+  meta: Record<string, unknown> | null
 }
 
 function fetchEvents(supabase: Supabase, start: string, end: string): Promise<EventRow[]> {
   return fetchAll<EventRow>((from, to) =>
     supabase
       .from('web_events')
-      .select('event_date,event,session_id,path,device,utm_source,utm_medium,referrer,location_id')
+      .select('event_date,event,session_id,path,device,utm_source,utm_medium,referrer,location_id,meta')
       .gte('event_date', start)
       .lte('event_date', end)
       .order('id', { ascending: true })
@@ -115,12 +133,26 @@ function listDays(start: string, end: string): string[] {
   return out
 }
 
+/**
+ * One of the added blocks' own reads. A failure there must not take the page
+ * down with it: the block is shown as unread (null). Only the message is
+ * logged, never a row.
+ */
+async function readOrNull<T>(what: string, read: () => Promise<T>): Promise<T | null> {
+  try {
+    return await read()
+  } catch (err) {
+    console.error(`kpis/marketing: ${what} could not be read:`, err instanceof Error ? err.message : 'unknown')
+    return null
+  }
+}
+
 export async function getMarketing(period: KpiPeriod, location: KpiLocation): Promise<MarketingPayload> {
   const supabase = serviceClient()
   const asOf = panamaToday() // live data — include today
   const range = rangeFor(period, asOf)
 
-  const [events, apptRes, firstRes] = await Promise.all([
+  const [events, apptRes, firstRes, couplesMade, cardSales] = await Promise.all([
     fetchEvents(supabase, range.start, range.end),
     (() => {
       let q = supabase
@@ -133,6 +165,8 @@ export async function getMarketing(period: KpiPeriod, location: KpiLocation): Pr
       return q
     })(),
     supabase.from('web_events').select('event_date').order('id', { ascending: true }).limit(1).maybeSingle(),
+    readOrNull('the couples bookings', () => readCouplesBookings(supabase, range, location)),
+    readOrNull('the online gift cards', () => readGiftCardSales(supabase, range)),
   ])
 
   // Booking-funnel events can carry a location; page views don't. When a
@@ -226,5 +260,7 @@ export async function getMarketing(period: KpiPeriod, location: KpiLocation): Pr
       appointments,
       pct: appointments > 0 ? completed / appointments : null,
     },
+    couples: { funnel: couplesFunnel(events, location), bookings: couplesMade },
+    giftCards: { funnel: giftShopFunnel(events), sales: cardSales },
   }
 }
