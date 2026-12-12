@@ -69,6 +69,8 @@ export interface OrderRow {
   booked_at: string | null
   captured_at: string | null
   notes: string | null
+  /** As the database gave it; the payment return's first Tilopay check reads it (claimCallbackCheck). */
+  created_at: string
 }
 
 export interface OrderItemRow {

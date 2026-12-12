@@ -114,7 +114,7 @@ export async function GET(request: NextRequest) {
     try {
       if (waiting) {
         // Rate-limited per order; the orders cron asks again either way.
-        if (await claimCallbackCheck(supabase, 'orders', order.id, 'totals_verified', services.now())) {
+        if (await claimCallbackCheck(supabase, 'orders', order.id, 'totals_verified', services.now(), order.created_at)) {
           const record = await services.consult(order.order_number)
           // Tilopay signs with the email it holds, which the buyer can change
           // on its page (payments/tilopayReturn.ts). A signature that

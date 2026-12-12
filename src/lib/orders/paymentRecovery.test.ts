@@ -555,17 +555,30 @@ describe('pendingGiftCardOrderIds', () => {
 
 describe('claimCallbackCheck', () => {
   it('lets one redirect per order through every 30 seconds', async () => {
-    const tables: FakeTables = { orders: [{ id: 'o1', status: 'totals_verified', updated_at: ago(2) }] }
+    const tables: FakeTables = { orders: [{ id: 'o1', status: 'totals_verified', created_at: ago(5), updated_at: ago(2) }] }
     const db = fakeSupabase(tables)
-    expect(await claimCallbackCheck(db, 'orders', 'o1', 'totals_verified', NOW)).toBe(true)
-    expect(await claimCallbackCheck(db, 'orders', 'o1', 'totals_verified', NOW)).toBe(false)
-    expect(await claimCallbackCheck(db, 'orders', 'o1', 'totals_verified', new Date(NOW.getTime() + 29_000))).toBe(false)
-    expect(await claimCallbackCheck(db, 'orders', 'o1', 'totals_verified', new Date(NOW.getTime() + 31_000))).toBe(true)
+    expect(await claimCallbackCheck(db, 'orders', 'o1', 'totals_verified', NOW, ago(5))).toBe(true)
+    expect(await claimCallbackCheck(db, 'orders', 'o1', 'totals_verified', NOW, ago(5))).toBe(false)
+    expect(await claimCallbackCheck(db, 'orders', 'o1', 'totals_verified', new Date(NOW.getTime() + 29_000), ago(5))).toBe(false)
+    expect(await claimCallbackCheck(db, 'orders', 'o1', 'totals_verified', new Date(NOW.getTime() + 31_000), ago(5))).toBe(true)
+  })
+
+  // MO-000473, 12 Dec 2026: the buyer was back from paying 23 seconds after
+  // placing the order. The order had been saved at that moment, and nothing
+  // had touched it since: the first check is never one too many.
+  it('lets the first check of an order through however soon the buyer is back, then one every 30 seconds', async () => {
+    const placed = new Date(NOW.getTime() - 23_000).toISOString()
+    const tables: FakeTables = { orders: [{ id: 'o1', status: 'totals_verified', created_at: placed, updated_at: placed }] }
+    const db = fakeSupabase(tables)
+    expect(await claimCallbackCheck(db, 'orders', 'o1', 'totals_verified', NOW, placed)).toBe(true)
+    expect(await claimCallbackCheck(db, 'orders', 'o1', 'totals_verified', NOW, placed)).toBe(false)
+    expect(await claimCallbackCheck(db, 'orders', 'o1', 'totals_verified', new Date(NOW.getTime() + 29_000), placed)).toBe(false)
+    expect(await claimCallbackCheck(db, 'orders', 'o1', 'totals_verified', new Date(NOW.getTime() + 31_000), placed)).toBe(true)
   })
 
   it('refuses an order that is no longer waiting for payment', async () => {
-    const tables: FakeTables = { orders: [{ id: 'o1', status: 'captured', updated_at: ago(2) }] }
-    expect(await claimCallbackCheck(fakeSupabase(tables), 'orders', 'o1', 'totals_verified', NOW)).toBe(false)
+    const tables: FakeTables = { orders: [{ id: 'o1', status: 'captured', created_at: ago(2), updated_at: ago(2) }] }
+    expect(await claimCallbackCheck(fakeSupabase(tables), 'orders', 'o1', 'totals_verified', NOW, ago(2))).toBe(false)
   })
 })
 

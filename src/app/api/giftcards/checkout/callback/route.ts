@@ -18,6 +18,8 @@ type OrderRow = {
   /** The payment the order took, once it has one. */
   tilopay_tpt: string | null
   tilopay_auth: string | null
+  /** As the database gave it: the first Tilopay check goes through at any age (claimCallbackCheck). */
+  created_at: string
 }
 
 /** Postgres: "invalid input syntax for type uuid". */
@@ -38,7 +40,7 @@ async function readOrder(
   try {
     const { data, error } = await supabase
       .from('gc_orders')
-      .select('id, order_number, status, total_cents, buyer_email, locale, tilopay_tpt, tilopay_auth')
+      .select('id, order_number, status, total_cents, buyer_email, locale, tilopay_tpt, tilopay_auth, created_at')
       .eq(column, value)
       .maybeSingle()
     // Asked for by something that is not an id at all (a mangled link): the
@@ -124,7 +126,7 @@ export async function GET(request: NextRequest) {
     try {
       if (waiting) {
         // Rate-limited per order; the gift card cron asks again either way.
-        if (await claimCallbackCheck(supabase, 'gc_orders', orderRow.id, 'pending', services.now())) {
+        if (await claimCallbackCheck(supabase, 'gc_orders', orderRow.id, 'pending', services.now(), orderRow.created_at)) {
           const record = await services.consult(orderRow.order_number)
           // Tilopay signs with the email it holds, which the buyer can change
           // on its page (payments/tilopayReturn.ts). A signature that

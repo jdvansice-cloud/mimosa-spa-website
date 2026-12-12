@@ -266,6 +266,18 @@ describe('GET /api/checkout/callback signed for the email the buyer left on the 
     expect(state.consulted).toEqual(['MO-0003FD'])
   })
 
+  // MO-000473, 12 Dec 2026: the buyer paid and was back 23 seconds after placing
+  // the order. Tilopay was never asked, and they landed on "we are verifying
+  // your payment"; the orders cron issued the card 12 minutes later.
+  it('shows the thank-you page to a buyer back within 30 seconds of placing the order', async () => {
+    state.now = new Date('2026-12-02T20:30:51.000Z') // the order was placed at 20:30:28
+
+    const res = await approved()
+
+    expect(state.consulted).toEqual(['MO-0003FD'])
+    expect(location(res)).toContain(THANK_YOU)
+  })
+
   it('takes the payment from the return and issues the cards after the response', async () => {
     await approved()
 
