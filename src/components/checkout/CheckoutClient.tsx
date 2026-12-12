@@ -15,6 +15,7 @@ import { usd as money, usdWhole } from '@/lib/money'
 import { formatTreatmentNames } from '@/lib/giftcards/treatments'
 import { codeBoxFor } from '@/lib/orders/promo'
 import { SignIn } from '@/components/signin/SignIn'
+import { MarketingOptIn } from '@/components/consent/MarketingOptIn'
 import { bagWording, choicesFor } from '@/lib/bookingPanel/bagWording'
 import { checkoutTotals, payButtonLabel, type PayChoice } from '@/lib/bookingPanel/checkoutTotals'
 import { appointmentClock, appointmentIsPast, fromBagSession } from '@/lib/bookingPanel/toBagSession'
@@ -942,6 +943,8 @@ export function CheckoutClient({ locale }: { locale: string }) {
             </Link>
           </div>
         )}
+        {/* Offer emails, for the signed-in client: unticked; nothing shows if the route does not answer. */}
+        {!!clientId && <MarketingOptIn source="signin" locale={locale} className="mt-4" />}
         {error && (
           <p id="checkout-error" role="alert" className="mt-4 text-xs text-red-600">
             {error}

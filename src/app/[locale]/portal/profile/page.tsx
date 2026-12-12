@@ -17,6 +17,7 @@ import {
 } from 'lucide-react'
 import { usePortalStore } from '@/lib/portal/store'
 import { PhoneInput } from '@/components/shared/PhoneInput'
+import { MarketingOptIn } from '@/components/consent/MarketingOptIn'
 import { getClient } from '@/lib/supabase/client'
 
 // Client profile data from API
@@ -437,6 +438,12 @@ export default function ProfileEditPage() {
                     />
                   </div>
                 </div>
+                {/* Offer emails, for the address Mindbody has (the form reloads after a save, and this with it). */}
+                <MarketingOptIn
+                  source="portal"
+                  locale={locale}
+                  className="border-t border-beige-200 pt-2"
+                />
               </div>
             </div>
 
