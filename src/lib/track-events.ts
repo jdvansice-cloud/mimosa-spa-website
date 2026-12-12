@@ -27,4 +27,6 @@ export const ALLOWED_EVENTS: ReadonlySet<string> = new Set([
   'home_strip_click',
   // A tap on the phone's sticky bottom bar: meta says which button and on which page.
   'sticky_click',
+  // A tap on step 1's "Para mí / Para dos": meta says the side chosen, the panel's entry and how many treatments are for two.
+  'party_switch',
 ])

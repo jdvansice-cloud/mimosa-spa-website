@@ -4,6 +4,7 @@ import { useEffect, useRef } from 'react'
 import { Heart } from 'lucide-react'
 import { FEATURES } from '@/lib/nav'
 import { couplesOffered } from '@/lib/bookingPanel/couplesStep'
+import { reportPartySwitch } from '@/lib/bookingPanel/partySwitch'
 import { useBookingPanel } from '@/lib/bookingPanel/store'
 import type { PanelTreatment } from '@/lib/bookingPanel/types'
 
@@ -44,6 +45,8 @@ export function PartySwitch({ locale, eligible }: { locale: string; eligible: re
     if (party === (two ? 'two' : 'one')) return
     refocus = party
     setParty(party, eligible)
+    const { entry, location } = useBookingPanel.getState()
+    reportPartySwitch(locale, { party, entry, eligible: eligible.length, locationId: location?.id })
   }
   const option = (on: boolean) =>
     `flex min-h-[44px] flex-1 items-center justify-center gap-1.5 rounded-xl px-3 text-sm text-dark transition-colors ${
