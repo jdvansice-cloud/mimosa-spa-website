@@ -1,4 +1,5 @@
 import type { SupabaseClient } from '@supabase/supabase-js'
+import { chunks, IN_CHUNK, readAll } from './readAll'
 
 // The safety pause (spec §12), below Resend's own limits (0.08% complaints,
 // 4% bounces): over the last 7 days, complaints at 0.05% and at least 2 of
@@ -34,9 +35,6 @@ export function deliverabilityVerdict(c: DeliverabilityCounts): { ok: true } | {
   return { ok: true }
 }
 
-const PAGE = 1000
-const IN_CHUNK = 500
-
 /**
  * The last 7 days of offer emails: how many were sent, and how many of those
  * bounced or drew a complaint (each email counted once). The webhook keeps
@@ -46,6 +44,10 @@ const IN_CHUNK = 500
  *
  * When the owner resumed sending within those 7 days (`resumedAt`), the counts
  * start there: what paused the sender before the resume does not pause it again.
+ *
+ * Events and the lookup of which are offer emails are read whole with readAll
+ * (ordered by the unique id, past any row cap of the server), the lookup in
+ * groups of IN_CHUNK ids. MailerNotMigrated when a table is not there yet.
  */
 export async function deliverabilityCounts(
   db: SupabaseClient,
@@ -63,27 +65,23 @@ export async function deliverabilityCounts(
     .gte('sent_at', since)
   if (error) throw new Error(`deliverabilityCounts: ${error.message}`)
 
-  const events: Array<{ resend_id: string; type: string }> = []
-  for (let from = 0; ; from += PAGE) {
-    const { data, error: eventsError } = await db
+  const events = await readAll<{ resend_id: string; type: string }>('deliverabilityCounts: events', (from, to) =>
+    db
       .from('email_events')
-      .select('resend_id, type')
+      .select('id, resend_id, type')
       .in('type', ['bounced', 'complained'])
       .gte('at', since)
-      .order('at', { ascending: true })
-      .range(from, from + PAGE - 1)
-    if (eventsError) throw new Error(`deliverabilityCounts: ${eventsError.message}`)
-    const page = (data ?? []) as Array<{ resend_id: string; type: string }>
-    events.push(...page)
-    if (page.length < PAGE) break
-  }
+      .order('id', { ascending: true })
+      .range(from, to)
+  )
 
   const ids = [...new Set(events.map((e) => e.resend_id))]
   const ours = new Set<string>()
-  for (let i = 0; i < ids.length; i += IN_CHUNK) {
-    const { data, error: oursError } = await db.from('email_sends').select('resend_id').in('resend_id', ids.slice(i, i + IN_CHUNK))
-    if (oursError) throw new Error(`deliverabilityCounts: ${oursError.message}`)
-    for (const r of (data ?? []) as Array<{ resend_id: string }>) ours.add(r.resend_id)
+  for (const part of chunks(ids, IN_CHUNK)) {
+    const rows = await readAll<{ resend_id: string }>('deliverabilityCounts: offer emails', (from, to) =>
+      db.from('email_sends').select('id, resend_id').in('resend_id', part).order('id', { ascending: true }).range(from, to)
+    )
+    for (const r of rows) ours.add(r.resend_id)
   }
 
   const emailsWith = (type: string) => new Set(events.filter((e) => e.type === type && ours.has(e.resend_id)).map((e) => e.resend_id)).size
