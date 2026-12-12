@@ -169,6 +169,40 @@ describe('what creating a client writes to the log', () => {
     expectNothingPersonal(written())
   })
 
+  // Mindbody wants an email for every new client; the WhatsApp sign-in sends
+  // none and asks for it when Mindbody says so. That answer is the sign-in
+  // working, not a failure: an info line, never an error line.
+  const WANTS_EMAIL = { Error: { Message: 'The following are required: Email', Code: 'MissingRequiredFields', ReasonCode: null } }
+  const NO_EMAIL_CLIENT = { FirstName: 'Mariela', LastName: 'Quintero', MobilePhone: PHONE }
+
+  it('writes "an email is required" for a client sent without one as an info line, and throws what it threw before', async () => {
+    const { mindbody, written } = await mindbodyAnswering([{ status: 400, body: WANTS_EMAIL }])
+
+    await expect(mindbody.addClient(NO_EMAIL_CLIENT)).rejects.toThrow(`Mindbody API error: 400 - ${JSON.stringify(WANTS_EMAIL)}`)
+
+    expect(console.error).not.toHaveBeenCalled()
+    expect(written()).toMatch(/POST \/client\/addclient → 400 in \d+ ms/)
+    expect(written()).toContain('MissingRequiredFields')
+    expectNothingPersonal(written())
+  })
+
+  it('still writes an error line when Mindbody wants another field from a client sent without an email', async () => {
+    const wantsBirthDate = { Error: { Message: 'The following are required: BirthDate', Code: 'MissingRequiredFields', ReasonCode: null } }
+    const { mindbody } = await mindbodyAnswering([{ status: 400, body: wantsBirthDate }])
+
+    await expect(mindbody.addClient(NO_EMAIL_CLIENT)).rejects.toThrow('Mindbody API error: 400')
+
+    expect(console.error).toHaveBeenCalled()
+  })
+
+  it('still writes an error line when a client sent with an email is refused over the email', async () => {
+    const { mindbody } = await mindbodyAnswering([{ status: 400, body: WANTS_EMAIL }])
+
+    await expect(mindbody.addClient(NEW_CLIENT)).rejects.toThrow('Mindbody API error: 400')
+
+    expect(console.error).toHaveBeenCalled()
+  })
+
   it('logs an answer that holds no client by the names of its fields', async () => {
     const { mindbody, written } = await mindbodyAnswering([{ body: { Clients: [CLIENT] } }])
 

@@ -132,13 +132,18 @@ interface MindbodyRequestOptions {
   method?: 'GET' | 'POST' | 'PUT' | 'DELETE'
   body?: Record<string, unknown>
   params?: Record<string, ParamValue>
+  /**
+   * A refusal the caller expects and handles as an ordinary answer: written as
+   * an info line instead of an error line. It is thrown all the same.
+   */
+  expectedRefusal?: (status: number, errorText: string) => boolean
 }
 
 export async function mindbodyRequest<T>(
   endpoint: string,
   options: MindbodyRequestOptions = {}
 ): Promise<T> {
-  const { method = 'GET', body, params } = options
+  const { method = 'GET', body, params, expectedRefusal } = options
 
   // GET requests retry on transient 5xx (safe — no side effects)
   // POST/PUT/DELETE do not retry to avoid double-booking or duplicate writes
@@ -206,7 +211,8 @@ export async function mindbodyRequest<T>(
         continue
       }
 
-      console.error(`Mindbody API error: ${response.status}`, {
+      const expected = !isHtml && expectedRefusal?.(response.status, errorText) === true
+      ;(expected ? console.log : console.error)(`Mindbody API ${expected ? 'refused, as expected' : 'error'}: ${response.status}`, {
         endpoint,
         method,
         // The shape of what was sent, with its ids and amounts; never a name,
@@ -285,6 +291,21 @@ export async function getClients(params: {
   }
 }
 
+/**
+ * Whether a refusal of /client/addclient asks for the email alone, as Mindbody
+ * writes it: `{"Error":{"Message":"The following are required: Email","Code":"MissingRequiredFields"}}`.
+ */
+function wantsOnlyEmail(errorText: string): boolean {
+  try {
+    const e = (JSON.parse(errorText) as { Error?: { Message?: unknown; Code?: unknown } })?.Error
+    if (e?.Code !== 'MissingRequiredFields' || typeof e.Message !== 'string') return false
+    const fields = e.Message.replace(/^.*required:\s*/i, '').split(/\s*,\s*/).filter(Boolean)
+    return fields.length === 1 && fields[0].toLowerCase() === 'email'
+  } catch {
+    return false
+  }
+}
+
 // Register new client
 export async function addClient(clientData: {
   FirstName: string
@@ -326,7 +347,10 @@ export async function addClient(clientData: {
 
   const response = await mindbodyRequest<AddClientResponse>('/client/addclient', {
     method: 'POST',
-    body: requestData
+    body: requestData,
+    // The business requires an email for every new client. One sent without
+    // (WhatsApp sign-in) is refused, and the page then asks for it: expected.
+    expectedRefusal: (status, text) => !clientData.Email && status === 400 && wantsOnlyEmail(text),
   })
 
   // Check for error in response

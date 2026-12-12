@@ -153,19 +153,35 @@ describe('POST /api/mindbody/auth, a registration without an email', () => {
     expectNothingPersonal()
   })
 
+  // The page asks for the email and the client goes on: an ordinary answer
+  // (owner, Dec 11 2026), so a 400 and an info line, never a 500 or an error line.
   it('says an email is needed when Mindbody refuses the client without one', async () => {
     mindbody.searchClients.mockResolvedValue([])
     mindbody.addClient.mockRejectedValueOnce(new Error('Mindbody API error: 400 - Email is required'))
 
     const res = await registerByPhone()
 
-    expect(res.status).toBe(500)
+    expect(res.status).toBe(400)
     expect(await res.json()).toEqual({
       error: 'No pudimos completar el registro. Por favor, intenta nuevamente.',
       details: 'Mindbody API error: 400 - Email is required',
       needsEmail: true,
     })
+    expect(console.error).not.toHaveBeenCalled()
+    expect(written()).toContain('the page asks for it')
     expectNothingPersonal()
+  })
+
+  it('answers Mindbody\'s own "required: Email" refusal the same way', async () => {
+    const live = 'Mindbody API error: 400 - {"Error":{"Message":"The following are required: Email","Code":"MissingRequiredFields","ReasonCode":null}}'
+    mindbody.searchClients.mockResolvedValue([])
+    mindbody.addClient.mockRejectedValueOnce(new Error(live))
+
+    const res = await registerByPhone()
+
+    expect(res.status).toBe(400)
+    expect((await res.json()).needsEmail).toBe(true)
+    expect(console.error).not.toHaveBeenCalled()
   })
 
   it('still refuses a registration without a phone', async () => {

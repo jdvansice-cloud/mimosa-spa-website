@@ -176,13 +176,26 @@ export async function POST(request: NextRequest) {
         })
       } catch (createError) {
         const errorMessage = createError instanceof Error ? createError.message : String(createError)
+        const duplicate = /duplicate client/i.test(errorMessage)
+
+        // Mindbody refused a client without an email because of the email
+        // (the business requires one): the page asks for it and tries again.
+        // The sign-in working, not a failure (owner, Dec 11 2026): a 400 and
+        // an info line. Any other refusal, or an outage, is shown as it is.
+        if (!duplicate && !hasEmail && /email|correo/i.test(errorMessage)) {
+          console.log('Client creation: Mindbody wants an email first; the page asks for it')
+          return NextResponse.json(
+            { error: ERROR_MESSAGES.REGISTRATION_FAILED, details: errorMessage, needsEmail: true },
+            { status: 400 }
+          )
+        }
         console.error('Client creation failed:', { message: errorMessage })
 
         // Mindbody says the client already exists. This happens when the
         // email/phone lookups above failed transiently (e.g. Mindbody 500s)
         // and we fell through to creation. Retry the lookups once — if we can
         // find the existing record now, log the user into it instead of erroring.
-        if (/duplicate client/i.test(errorMessage)) {
+        if (duplicate) {
           try {
             const byEmail = hasEmail ? await searchClients(email) : []
             const emailMatch = byEmail.find(c =>
@@ -222,16 +235,8 @@ export async function POST(request: NextRequest) {
           )
         }
 
-        // Mindbody refused a client without an email because of the email
-        // (the business may require one): the page asks for it and tries
-        // again. Any other refusal, or an outage, is shown as it is.
-        const needsEmail = !hasEmail && /email|correo/i.test(errorMessage)
         return NextResponse.json(
-          {
-            error: ERROR_MESSAGES.REGISTRATION_FAILED,
-            details: errorMessage,
-            ...(needsEmail ? { needsEmail: true } : {}),
-          },
+          { error: ERROR_MESSAGES.REGISTRATION_FAILED, details: errorMessage },
           { status: 500 }
         )
       }
