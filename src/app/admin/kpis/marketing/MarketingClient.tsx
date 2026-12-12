@@ -7,10 +7,12 @@ import { CardBox, Label, LoadingCard, DualLine, pct } from '../shared'
 import { LangProvider, LangToggle, formatDateLang, useLang, useT } from '../i18n'
 import { DictionaryLink } from '../explain'
 import { prefetchStaffKpis } from '../prefetch'
+import { CouplesCard, FunnelBars, GiftCardsCard } from './ExtrasCards'
 
 // ===========================================
 // Marketing — first-party web analytics: traffic, acquisition channels
-// and the online booking funnel. Live data (includes today).
+// and the online booking funnel, then bookings for two and the online gift
+// card shop (ExtrasCards.tsx). Live data (includes today).
 // ===========================================
 
 type LocationKey = 'all' | '1' | '2'
@@ -75,8 +77,6 @@ function MarketingInner() {
 
   useEffect(() => { load(period, location) }, [period, location, load])
   useEffect(() => { prefetchStaffKpis() }, [])
-
-  const maxFunnel = data ? Math.max(...data.funnel.steps.map(s => s.sessions), 1) : 1
 
   return (
     <div className="max-w-xl">
@@ -177,34 +177,15 @@ function MarketingInner() {
           {/* Booking funnel */}
           <CardBox>
             <Label info="embudo">{t('Embudo de reserva online')}</Label>
-            <div className="mt-3 space-y-2">
-              {data.funnel.steps.map((s, i) => {
-                const prev = i > 0 ? data.funnel.steps[i - 1].sessions : null
-                const drop = prev && prev > 0 ? s.sessions / prev : null
-                const isLast = i === data.funnel.steps.length - 1
-                return (
-                  <div key={s.step}>
-                    <div className="flex items-baseline justify-between text-xs">
-                      <span className={isLast ? 'font-bold text-dark' : 'text-warm-gray-500'}>{t(STEP_LABELS[s.step])}</span>
-                      <span className="tabular-nums text-dark">
-                        <b>{s.sessions}</b>
-                        {drop !== null && <span className="text-warm-gray-500"> · {pct(drop)}</span>}
-                      </span>
-                    </div>
-                    <div className="h-2.5 rounded-full bg-beige-200 mt-0.5 overflow-hidden">
-                      <div
-                        className={`h-full rounded-full ${isLast ? 'bg-gold' : 'bg-spa-green'}`}
-                        style={{ width: `${Math.max(2, (100 * s.sessions) / maxFunnel)}%` }}
-                      />
-                    </div>
-                  </div>
-                )
-              })}
-            </div>
+            <FunnelBars steps={data.funnel.steps} labels={STEP_LABELS} />
             <p className="text-[10px] text-warm-gray-500 mt-3">
               {t('Sesiones únicas que llegan a cada paso · el % es respecto al paso anterior')}
             </p>
           </CardBox>
+
+          {/* Bookings for two, then the online gift card shop */}
+          <CouplesCard couples={data.couples} />
+          <GiftCardsCard giftCards={data.giftCards} />
 
           {/* Channels */}
           <CardBox className="p-0 overflow-hidden">

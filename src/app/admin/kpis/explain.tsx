@@ -150,6 +150,14 @@ export const EXPLAIN: Record<string, ExplainEntry> = {
     es: 'Reservas online completadas comparadas con las citas del período — qué parte de la agenda ya llega por el sitio web.',
     en: 'Completed online bookings vs the period\'s appointments — how much of the schedule already arrives via the website.',
   },
+  parejas_online: {
+    es: 'Citas para dos reservadas en el sitio con «Para dos» (dos tratamientos a la misma hora, con dos terapeutas), contadas por el día en que se reservaron. El valor es sin ITBMS y deja fuera las canceladas. El embudo cuenta visitas únicas: entran a «Para dos» (lo tocan, o abren la reserva ya en ese modo), eligen los dos tratamientos, llegan a la bolsa y reservan. El toque en «Para dos» se registra desde el 12 de diciembre de 2026. Las parejas agendadas en recepción o por WhatsApp no cuentan aquí.',
+    en: 'Appointments for two booked on the site with "Para dos" (two treatments at the same time, with two therapists), counted by the day they were booked. The value excludes ITBMS and leaves out cancelled ones. The funnel counts unique visits: they enter "Para dos" (tap it, or open booking already in that mode), choose both treatments, reach the bag and book. The tap on "Para dos" is recorded since December 12, 2026. Couples booked at the front desk or by WhatsApp do not count here.',
+  },
+  giftcards_online: {
+    es: 'Gift Cards y Certificados de Regalo pagados en la tienda en línea, contados por el día del pago y sin ITBMS. Una compra puede llevar varias tarjetas. Las reembolsadas se muestran aparte y no entran en ninguna otra cifra. «Saldo entregado» es lo que valen las Gift Cards vendidas, con el bono incluido. El embudo cuenta visitas únicas: ven la tienda, agregan una tarjeta a la bolsa, van a pagar y pagan. Las ventas en línea no pertenecen a una sucursal, por eso no cambian con el filtro. Las tarjetas vendidas en recepción no cuentan aquí.',
+    en: 'Gift Cards and Gift Certificates paid in the online shop, counted by the day of payment and excluding ITBMS. One purchase can hold several cards. Refunded ones are shown apart and are in no other figure. "Balance given" is what the Gift Cards sold are worth, bonus included. The funnel counts unique visits: they view the shop, add a card to the bag, go to checkout and pay. Online sales belong to no location, so the filter does not change them. Cards sold at the front desk do not count here.',
+  },
   vistas_dia: {
     es: 'Vistas de página por día del período. Sirve para ver el efecto de publicaciones y campañas.',
     en: 'Page views per day for the period. Useful to see the effect of posts and campaigns.',
