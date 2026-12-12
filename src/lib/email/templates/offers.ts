@@ -142,6 +142,17 @@ export function secondVisitEmail(d: OfferEmailInput, step: 1 | 2): Email {
   )
 }
 
+/**
+ * The email for a flow and step, as the sender sends it: second visit step 1
+ * or 2; win-back step = its mark (60, 120 or 180). The admin's test email is
+ * rendered here too, so it is the email the clients get.
+ */
+export function offerEmailFor(flow: MailerFlow, step: number, d: OfferEmailInput): Email {
+  if (flow === 'birthday') return birthdayGiftEmail(d)
+  if (flow === 'second_visit') return secondVisitEmail(d, step === 2 ? 2 : 1)
+  return winbackEmail(d, step === 180 ? 180 : step === 120 ? 120 : 60)
+}
+
 export function winbackEmail(d: OfferEmailInput, mark: 60 | 120 | 180): Email {
   const name = nameOf(d)
   const hello = name ? `Hola, ${esc(name)}:` : 'Hola:'

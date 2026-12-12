@@ -124,3 +124,23 @@ describe('pickupMenuFrom (the answer of GET /api/admin/giftcards/pickups, for th
     expect(pickupMenuFrom(true, { pending: 'x', enabled: 'yes' })).toEqual({ pickupEnabled: false, pickupPending: 0 })
   })
 })
+
+describe('the "Correos" entry (the offer emails)', () => {
+  const all = (nav: ReturnType<typeof resolveNav>) => [
+    ...nav.topItems,
+    ...nav.flatItems,
+    ...nav.groups.flatMap((g) => g.items),
+  ]
+
+  it('is in a full admin\'s menu', () => {
+    const nav = resolveNav({ isMobileManager: false, isLocationRestricted: false })
+    expect(all(nav).find((i) => i.href === '/admin/correos')).toMatchObject({ label: 'Correos', fullAdminOnly: true })
+  })
+
+  it('is in no one else\'s', () => {
+    const manager = resolveNav({ isMobileManager: true, isLocationRestricted: false })
+    const desk = resolveNav({ isMobileManager: false, isLocationRestricted: true, onlineSales: true, pickupEnabled: true })
+    expect(all(manager).map((i) => i.href)).not.toContain('/admin/correos')
+    expect(all(desk).map((i) => i.href)).not.toContain('/admin/correos')
+  })
+})

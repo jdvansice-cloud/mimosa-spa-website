@@ -1,13 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { createClient, type SupabaseClient } from '@supabase/supabase-js'
 import { sendEmailBatch, isEmailConfigured } from '@/lib/email/resend'
-import {
-  birthdayGiftEmail,
-  secondVisitEmail,
-  winbackEmail,
-  offerBookUrl,
-  type OfferEmailInput,
-} from '@/lib/email/templates/offers'
+import { offerBookUrl, offerEmailFor } from '@/lib/email/templates/offers'
 import { panamaToday } from '@/lib/bookingPanel/dates'
 import { latestConsent, normalizeEmail } from '@/lib/mailer/consent'
 import { isPlaceholderEmail } from '@/lib/mailer/placeholders'
@@ -56,13 +50,6 @@ function chunks<T>(list: T[], size: number): T[][] {
   const out: T[][] = []
   for (let i = 0; i < list.length; i += size) out.push(list.slice(i, i + size))
   return out
-}
-
-/** The email for the row's flow and step (second visit 1 | 2; win-back step = the mark 60 | 120 | 180). */
-function render(flow: MailerFlow, step: number, d: OfferEmailInput): { subject: string; html: string } {
-  if (flow === 'birthday') return birthdayGiftEmail(d)
-  if (flow === 'second_visit') return secondVisitEmail(d, step === 2 ? 2 : 1)
-  return winbackEmail(d, step === 180 ? 180 : step === 120 ? 120 : 60)
 }
 
 async function readOffers(db: SupabaseClient, codes: string[]): Promise<Map<string, OfferRow>> {
@@ -173,7 +160,7 @@ export async function GET(request: NextRequest) {
         skips.no_offer.push(r.id)
         continue
       }
-      const mail = render(flow.flow, r.step, {
+      const mail = offerEmailFor(flow.flow, r.step, {
         firstName: names.get(String(r.client_id)) ?? '',
         offerName: offer.offer_name,
         shortText: flow.offer.shortText,
