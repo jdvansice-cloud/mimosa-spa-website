@@ -17,6 +17,12 @@ describe('normalizeWeekdays (a stored value as the site reads it)', () => {
     expect(normalizeWeekdays('1,2')).toBeNull()
   })
   it('drops what is not a day and keeps the rest', () => expect(normalizeWeekdays([0, 9, 6])).toEqual([0, 6]))
+  it('all seven days is any day (null): one way to say it, so no list "Lunes a domingo" is shown', () => {
+    expect(normalizeWeekdays([0, 1, 2, 3, 4, 5, 6])).toBeNull()
+    expect(normalizeWeekdays([6, 5, 4, 3, 2, 1, 0, 3])).toBeNull()
+    expect(normalizeWeekdays([0, 1, 2, 3, 4, 5, 6, 9])).toBeNull()
+  })
+  it('six days stay a list', () => expect(normalizeWeekdays([1, 2, 3, 4, 5, 6])).toEqual([1, 2, 3, 4, 5, 6]))
 })
 
 describe('parsePromotionVisibility (what the admin route accepts)', () => {
@@ -33,6 +39,8 @@ describe('parsePromotionVisibility (what the admin route accepts)', () => {
     expect(parsePromotionVisibility({ weekdays: [] })).toEqual({ ok: true, fields: { weekdays: null } })
     expect(parsePromotionVisibility({ weekdays: null })).toEqual({ ok: true, fields: { weekdays: null } })
   })
+  it('all seven weekdays are stored as any day (null)', () =>
+    expect(parsePromotionVisibility({ weekdays: [0, 1, 2, 3, 4, 5, 6] })).toEqual({ ok: true, fields: { weekdays: null } }))
   it('refuses weekdays outside 0–6, not whole, not numbers or not a list', () => {
     for (const weekdays of [[7], [-1], [1.5], ['1'], '1,2', 3, {}]) expect(parsePromotionVisibility({ weekdays }).ok).toBe(false)
   })
@@ -50,6 +58,13 @@ describe('visibilityPayload (what the admin page sends on save)', () => {
   it('an edit back to the default still sends it, so the stored value is undone', () => {
     expect(visibilityPayload({ hidden: false, weekdays: [] }, { hidden: true, weekdays: [1, 2, 3, 4] })).toEqual({
       hidden: false,
+      weekdays: null,
+    })
+  })
+
+  it('every day ticked is the default: a new promotion sends nothing, an edit of a set list sends null', () => {
+    expect(visibilityPayload({ hidden: false, weekdays: [0, 1, 2, 3, 4, 5, 6] }, null)).toEqual({})
+    expect(visibilityPayload({ hidden: false, weekdays: [1, 2, 3, 4, 5, 6, 0] }, { hidden: false, weekdays: [1, 2, 3, 4] })).toEqual({
       weekdays: null,
     })
   })

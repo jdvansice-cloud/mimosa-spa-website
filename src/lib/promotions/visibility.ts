@@ -17,12 +17,14 @@ const isDay = (v: unknown): v is number => typeof v === 'number' && Number.isInt
 /**
  * A stored `weekdays` as the site reads it: the days 0–6, once each, in order.
  * Anything else is dropped; no day left (or no list) is any day, null, so a
- * promotion is never closed on every day by a bad value.
+ * promotion is never closed on every day by a bad value. All seven days is
+ * any day too: null, the one way to say it (no "Lunes a domingo" label, and
+ * the admin's boxes read back as "Ninguno marcado: cualquier día").
  */
 export function normalizeWeekdays(v: unknown): number[] | null {
   if (!Array.isArray(v)) return null
   const days = [...new Set(v.filter(isDay))].sort((a, b) => a - b)
-  return days.length > 0 ? days : null
+  return days.length > 0 && days.length < 7 ? days : null
 }
 
 export type VisibilityFields = { hidden?: boolean; weekdays?: number[] | null }
@@ -30,7 +32,7 @@ export type VisibilityFields = { hidden?: boolean; weekdays?: number[] | null }
 /**
  * The two fields as the admin route takes them from a request body: each only
  * when it is there. `hidden` must be a boolean; `weekdays` null or a list of
- * whole numbers 0–6 (deduped and sorted, an empty list is null). Anything else
+ * whole numbers 0–6 (deduped and sorted, an empty list or all seven is null). Anything else
  * is refused, never guessed.
  */
 export function parsePromotionVisibility(
