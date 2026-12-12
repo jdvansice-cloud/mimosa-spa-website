@@ -3,7 +3,8 @@ import { FEATURES } from '@/lib/nav'
 import { stripPromotionsOrThrow } from '@/lib/home/strip'
 
 // The booking panel's "Promociones" group: the same active promotions as the
-// homepage strip, from the same cache (an admin change clears it at once).
+// homepage strip, from the same cache (an admin change clears it at once). A
+// link-only promotion is not among them (the strip leaves it out).
 
 export async function GET() {
   if (!FEATURES.bookingPanel) {
@@ -24,6 +25,7 @@ export async function GET() {
         descriptionEn: p.descriptionEn,
         includes: p.includes,
         includedCount: p.serviceIds.length,
+        weekdays: p.weekdays,
       })),
     })
   } catch (e) {

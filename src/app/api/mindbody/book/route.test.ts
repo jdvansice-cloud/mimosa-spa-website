@@ -1287,3 +1287,238 @@ describe('POST /api/mindbody/book, a booking for two', () => {
     expectNoNames()
   })
 })
+
+// The note of an offer from an email: only the site's own call (the reserve
+// route, which checked the code) may put it on an appointment, and on a
+// booking for two only on the booker's.
+describe('POST /api/mindbody/book, an email offer on the note', () => {
+  const theSitesOwnCredential = { Authorization: 'Bearer s3cret' }
+  const OFFER = { name: '90 al precio de 60', code: 'M7K2QX' }
+  const aMassage = (over: Record<string, unknown> = {}) => ({
+    clientId: 222,
+    locationId: 1,
+    locationName: 'Mimosa Costa del Este',
+    services: [
+      { sessionTypeId: 11, duration: 60, name: 'Masaje Relajante' },
+      { sessionTypeId: 31, duration: 15, name: 'Exfoliación de pies' },
+    ],
+    staffId: 55,
+    staffRequested: false,
+    startDateTime: '2030-01-10T10:00:00',
+    ...over,
+  })
+  const notes = () =>
+    mindbody.addMultipleAppointments.mock.calls.flatMap(([list]) => (list as Array<{ Notes: string }>).map((a) => a.Notes))
+
+  beforeEach(() => {
+    vi.stubEnv('CRON_SECRET', 's3cret')
+    mindbody.getClientWithCustomFields.mockImplementation(async (id: string) => ({ ...CLIENT, Id: id, UniqueId: Number(id) }))
+    mindbody.addMultipleAppointments.mockResolvedValue({ success: true, appointments: [{ Id: 7001 }, { Id: 7002 }] })
+    mindbody.getSessionTypes.mockResolvedValue([])
+    wati.sendBookingConfirmation.mockResolvedValue({ result: true })
+  })
+
+  it("the site's own call: every appointment's note carries it, after the gift card", async () => {
+    const res = await post(aMassage({ emailOffer: OFFER, giftCode: 'mo000024' }), theSitesOwnCredential)
+
+    expect(res.status).toBe(200)
+    expect(notes()).toEqual([
+      'Reservado en línea | Gift card: MO000024 | Oferta email: 90 al precio de 60 (M7K2QX)',
+      'Reservado en línea | Gift card: MO000024 | Oferta email: 90 al precio de 60 (M7K2QX)',
+    ])
+  })
+
+  it('a browser (signed in) that sends one: ignored, the booking made without it', async () => {
+    signIn({ linkedClientId: 111 })
+
+    const res = await post(aMassage({ emailOffer: OFFER }))
+
+    expect(res.status).toBe(200)
+    expect(notes()).toEqual(['Reservado en línea', 'Reservado en línea'])
+  })
+
+  it('a browser with a wrong credential: ignored as well', async () => {
+    signIn({ linkedClientId: 111 })
+
+    const res = await post(aMassage({ emailOffer: OFFER }), { Authorization: 'Bearer guessed' })
+
+    expect(res.status).toBe(200)
+    expect(notes().join('\n')).not.toContain('Oferta email')
+  })
+
+  it.each([
+    ['not an object', 'M7K2QX'],
+    ['null', null],
+    ['no name', { code: 'M7K2QX' }],
+    ['an empty name', { name: '   ', code: 'M7K2QX' }],
+    ['a name that is not text', { name: 42, code: 'M7K2QX' }],
+    ['no code', { name: '90 al precio de 60' }],
+    ['a code too short', { name: '90 al precio de 60', code: 'abc' }],
+    ['a code with other characters', { name: '90 al precio de 60', code: 'M7K2QX | Gratis' }],
+  ])("the site's own call with an offer that is %s: dropped, the booking made without it", async (_what, emailOffer) => {
+    const res = await post(aMassage({ emailOffer }), theSitesOwnCredential)
+
+    expect(res.status).toBe(200)
+    expect(notes()).toEqual(['Reservado en línea', 'Reservado en línea'])
+  })
+
+  it('a name of 80 characters is taken, the code upper-cased', async () => {
+    await post(aMassage({ emailOffer: { name: 'x'.repeat(80), code: 'm7k2qx' } }), theSitesOwnCredential)
+    expect(notes()[0]).toBe(`Reservado en línea | Oferta email: ${'x'.repeat(80)} (M7K2QX)`)
+  })
+
+  it('a longer name is cut to 80 with …, never dropped', async () => {
+    const res = await post(aMassage({ emailOffer: { name: 'x'.repeat(85), code: 'M7K2QX' } }), theSitesOwnCredential)
+    expect(res.status).toBe(200)
+    expect(notes()[0]).toBe(`Reservado en línea | Oferta email: ${'x'.repeat(79)}… (M7K2QX)`)
+  })
+
+  it("a | in the name is written / (the note's separator)", async () => {
+    await post(aMassage({ emailOffer: { name: 'Masaje | Facial', code: 'M7K2QX' } }), theSitesOwnCredential)
+    expect(notes()[0]).toBe('Reservado en línea | Oferta email: Masaje / Facial (M7K2QX)')
+  })
+
+  describe('a booking for two', () => {
+    const LAURA = { Id: 55, FirstName: 'Laura', LastName: 'Gómez' }
+    const ANA = { Id: 66, FirstName: 'Ana', LastName: 'Ríos' }
+    const booked = (Id: number, Staff: { Id: number; FirstName: string; LastName: string }) =>
+      ({ success: true, appointments: [{ Id, StaffId: Staff.Id, Staff }] })
+    const forTwo = (over: Record<string, unknown> = {}) => ({
+      clientId: 222,
+      locationId: 1,
+      locationName: 'Mimosa Costa del Este',
+      startDateTime: '2030-01-10T10:00:00',
+      services: [{ sessionTypeId: 11, name: 'Mimosa Relax - 60 min', duration: 60 }],
+      staffRequested: false,
+      totalDuration: 60,
+      couples: {
+        companionName: 'María',
+        companionService: { sessionTypeId: 22, name: 'Piedras Calientes - 60 min', duration: 60 },
+      },
+      emailOffer: OFFER,
+      ...over,
+    })
+
+    beforeEach(() => {
+      qualifiedStaff.getQualifiedStaff.mockReset().mockResolvedValue([
+        { id: 55, name: 'Laura Gómez', imageUrl: null },
+        { id: 66, name: 'Ana Ríos', imageUrl: null },
+      ])
+      vi.stubGlobal('fetch', async () =>
+        new Response(JSON.stringify({ availableDates: [{ date: '2030-01-10', slots: [{ time: '10:00', availableStaffIds: [55, 66] }] }] })))
+      mindbody.addMultipleAppointments.mockReset()
+    })
+
+    it("only the booker's note carries it, never the companion's", async () => {
+      mindbody.addMultipleAppointments.mockResolvedValueOnce(booked(7001, LAURA)).mockResolvedValueOnce(booked(7002, ANA))
+
+      const res = await post(forTwo({ giftCode: 'mo000024' }), theSitesOwnCredential)
+
+      expect(res.status).toBe(200)
+      expect(notes()).toEqual([
+        'Reservado en línea | Gift card: MO000024 | Oferta email: 90 al precio de 60 (M7K2QX) | Cita en pareja con María',
+        'Reservado en línea | Gift card: MO000024 | Acompañante: María · cita en pareja de Mariela',
+      ])
+      expect(written()).not.toContain('María')
+    })
+
+    it("with add-ons: the booker's treatment and add-on carry it, neither of the companion's", async () => {
+      mindbody.addMultipleAppointments
+        .mockResolvedValueOnce(booked(7001, LAURA)).mockResolvedValueOnce(booked(7002, LAURA))
+        .mockResolvedValueOnce(booked(7003, ANA)).mockResolvedValueOnce(booked(7004, ANA))
+
+      const res = await post(forTwo({
+        services: [
+          { sessionTypeId: 11, name: 'Mimosa Relax - 60 min', duration: 60 },
+          { sessionTypeId: 31, name: 'Exfoliación de pies', duration: 15 },
+        ],
+        totalDuration: 75,
+        couples: {
+          companionName: 'María',
+          companionService: { sessionTypeId: 22, name: 'Piedras Calientes - 60 min', duration: 60 },
+          companionAddon: { sessionTypeId: 32, name: 'Exfoliación de manos', duration: 15 },
+        },
+      }), theSitesOwnCredential)
+
+      expect(res.status).toBe(200)
+      const [mine, mineAddon, theirs, theirAddon] = notes()
+      expect(mine).toContain('Oferta email: 90 al precio de 60 (M7K2QX)')
+      expect(mineAddon).toContain('Oferta email: 90 al precio de 60 (M7K2QX)')
+      expect(theirs).not.toContain('Oferta email')
+      expect(theirAddon).not.toContain('Oferta email')
+    })
+  })
+})
+
+// A link-only promotion is booked only by the reserve route, with its own
+// email's code. A browser names a promotion by its title alone and can carry
+// no checked code: such a title books nothing (C1, final review).
+describe('POST /api/mindbody/book, a link-only promotion named by a browser', () => {
+  const theSitesOwnCredential = { Authorization: 'Bearer s3cret' }
+  const aPromotion = (promotionName: string) => ({
+    clientId: 222,
+    locationId: 1,
+    locationName: 'Mimosa Costa del Este',
+    services: [{ sessionTypeId: 11, duration: 60, name: 'Masaje Relajante' }],
+    staffId: 55,
+    staffRequested: false,
+    startDateTime: '2030-01-10T10:00:00',
+    promotionName,
+    promoServiceIds: [11],
+  })
+  const notes = () =>
+    mindbody.addMultipleAppointments.mock.calls.flatMap(([list]) => (list as Array<{ Notes: string }>).map((a) => a.Notes))
+
+  beforeEach(() => {
+    vi.stubEnv('CRON_SECRET', 's3cret')
+    mindbody.getClientWithCustomFields.mockImplementation(async (id: string) => ({ ...CLIENT, Id: id, UniqueId: Number(id) }))
+    mindbody.addMultipleAppointments.mockResolvedValue({ success: true, appointments: [{ Id: 7001 }] })
+    mindbody.getSessionTypes.mockResolvedValue([])
+    wati.sendBookingConfirmation.mockResolvedValue({ result: true })
+    world.tables.promotions = [
+      { id: 'p1', title_es: 'Primera visita Arrocha', title_en: 'Arrocha first visit', hidden: true },
+      { id: 'p2', title_es: 'Dos x uno', title_en: 'Two for one', hidden: false },
+    ]
+  })
+
+  it('a browser naming a link-only promotion: 409 needs_link, nothing asked of Mindbody, nothing booked', async () => {
+    signIn({ linkedClientId: 111 })
+
+    const res = await post(aPromotion('Primera visita Arrocha'))
+
+    expect(res.status).toBe(409)
+    expect(await res.json()).toMatchObject({
+      offerRefusal: 'needs_link',
+      error: 'Esta promoción solo se reserva desde el enlace de su correo, con su código.',
+    })
+    expect(mindbody.getClientWithCustomFields).not.toHaveBeenCalled()
+    expect(mindbody.addMultipleAppointments).not.toHaveBeenCalled()
+  })
+
+  it('a browser naming a listed promotion books it as before', async () => {
+    signIn({ linkedClientId: 111 })
+
+    const res = await post(aPromotion('Dos x uno'))
+
+    expect(res.status).toBe(200)
+    expect(notes()).toEqual(['Reservado en línea | Promo: Dos x uno'])
+  })
+
+  it("the site's own call (the reserve route checked the code) books the link-only promotion", async () => {
+    const res = await post(aPromotion('Primera visita Arrocha'), theSitesOwnCredential)
+
+    expect(res.status).toBe(200)
+    expect(notes()).toEqual(['Reservado en línea | Promo: Primera visita Arrocha'])
+  })
+
+  it('when the promotions cannot be read: 500, nothing booked', async () => {
+    signIn({ linkedClientId: 111 })
+    // The promotions read fails; the session's profile read still answers.
+    world.unreadableTables = ['promotions']
+
+    const res = await post(aPromotion('Dos x uno'))
+
+    expect(res.status).toBe(500)
+    expect(mindbody.addMultipleAppointments).not.toHaveBeenCalled()
+  })
+})

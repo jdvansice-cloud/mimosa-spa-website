@@ -1,4 +1,5 @@
 import type { BagSession, BagService } from '@/lib/bag/store'
+import { normalizeWeekdays } from '@/lib/promotions/visibility'
 import type { PanelChoice, PanelTreatment } from './types'
 
 const toService = (t: PanelTreatment): BagService => ({
@@ -43,6 +44,7 @@ export function toBagSession(c: PanelChoice, slotStaffIds: number[]): BagSession
           promotionName: c.promotion.name,
           promoServiceIds: c.promotion.serviceIds,
           ...(c.promotion.priceCents !== undefined ? { promotionPriceCents: c.promotion.priceCents } : {}),
+          ...(c.promotion.weekdays?.length ? { promotionWeekdays: c.promotion.weekdays } : {}),
         }
       : {}),
   }
@@ -82,11 +84,13 @@ export function fromBagSession(s: BagSession): {
     choice.staff = null
   }
   if (s.promotionId) {
+    const weekdays = normalizeWeekdays(s.promotionWeekdays)
     choice.promotion = {
       id: s.promotionId,
       name: s.promotionName ?? '',
       serviceIds: s.promoServiceIds ?? [],
       ...(s.promotionPriceCents !== undefined ? { priceCents: s.promotionPriceCents } : {}),
+      ...(weekdays ? { weekdays } : {}),
     }
   }
   return { choice, date: s.startDateTime.slice(0, 10), time: s.startDateTime.slice(11, 16) }

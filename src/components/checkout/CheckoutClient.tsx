@@ -15,6 +15,7 @@ import { usd as money, usdWhole } from '@/lib/money'
 import { formatTreatmentNames } from '@/lib/giftcards/treatments'
 import { codeBoxFor } from '@/lib/orders/promo'
 import { SignIn } from '@/components/signin/SignIn'
+import { MarketingOptIn } from '@/components/consent/MarketingOptIn'
 import { bagWording, choicesFor } from '@/lib/bookingPanel/bagWording'
 import { checkoutTotals, payButtonLabel, type PayChoice } from '@/lib/bookingPanel/checkoutTotals'
 import { appointmentClock, appointmentIsPast, fromBagSession } from '@/lib/bookingPanel/toBagSession'
@@ -26,6 +27,7 @@ import { PaymentChoice } from './PaymentChoice'
 import { AppointmentLine } from './AppointmentLine'
 import { BookedSummary } from './BookedSummary'
 import { usePayAtSpa } from './usePayAtSpa'
+import { OfferCodeChip } from './OfferCodeChip'
 
 interface CheckoutConfig {
   enabled: boolean
@@ -942,6 +944,13 @@ export function CheckoutClient({ locale }: { locale: string }) {
             </Link>
           </div>
         )}
+        {/* An email's offer code (/reservar?oferta=), checked for this day before confirming; it rides only with a
+            booking paid at the spa. Nothing shows without a stored code or a clear answer. */}
+        {panel && session && !!clientId && choice === 'spa' && (
+          <OfferCodeChip date={session.startDateTime.slice(0, 10)} clientId={clientId} locale={locale} className="mt-4" />
+        )}
+        {/* Offer emails, for the signed-in client: unticked; nothing shows if the route does not answer. */}
+        {!!clientId && <MarketingOptIn source="signin" locale={locale} className="mt-4" />}
         {error && (
           <p id="checkout-error" role="alert" className="mt-4 text-xs text-red-600">
             {error}

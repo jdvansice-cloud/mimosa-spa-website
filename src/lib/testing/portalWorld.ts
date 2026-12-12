@@ -56,6 +56,8 @@ export const world = {
   tables: { profiles: [] } as FakeTables,
   /** The database does not answer when `profiles` is read. */
   profilesUnreadable: false,
+  /** Other tables the database does not answer reads of. */
+  unreadableTables: [] as string[],
   /** The clients Mindbody has, by id. Client 501 is Ana unless a test changes her. */
   clients: {} as Record<string, WorldClient>,
   /** One-time codes Supabase would exchange for a session (the `code` of a sign-in link), and whose they are. */
@@ -80,6 +82,7 @@ export function resetWorld() {
   world.liveTokens = []
   world.tables = { profiles: [] }
   world.profilesUnreadable = false
+  world.unreadableTables = []
   world.clients = { '501': { ...ANA } }
   world.signInCodes = {}
   world.mindbodyDown = false
@@ -134,7 +137,7 @@ export function profileOf(user: { id: string }) {
 
 const database = () =>
   fakeSupabase(world.tables, {
-    readFails: (table) => table === 'profiles' && world.profilesUnreadable,
+    readFails: (table) => (table === 'profiles' && world.profilesUnreadable) || world.unreadableTables.includes(table),
     // What the real table fills in (migrations 20260129, 20260401 and 20261203).
     defaults: {
       phone_verifications: () => ({ id: crypto.randomUUID(), used: false, attempts: 0, created_at: new Date().toISOString() }),

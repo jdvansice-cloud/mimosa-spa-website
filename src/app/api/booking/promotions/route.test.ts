@@ -50,6 +50,12 @@ describe('GET /api/booking/promotions', () => {
     })
   })
 
+  it('sends the days a promotion is offered on', async () => {
+    m.promotions.mockResolvedValue([{ ...promo, weekdays: [1, 2, 3, 4] }])
+    const res = await GET()
+    expect((await res.json()).promotions[0].weekdays).toEqual([1, 2, 3, 4])
+  })
+
   it('answers 503 when they cannot be read, so the panel lists treatments only', async () => {
     m.promotions.mockRejectedValue(new Error('connection reset'))
     vi.spyOn(console, 'error').mockImplementation(() => {})

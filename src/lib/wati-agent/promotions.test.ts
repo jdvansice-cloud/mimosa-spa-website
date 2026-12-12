@@ -95,6 +95,25 @@ describe('promotions loader', () => {
     expect(out[4].solo_recepcion).toBe(true)
   })
 
+  it('never offers a link-only (hidden) promotion, and it takes no place under the cap', async () => {
+    // A link-only promotion is reached only from an email's link, never offered on the site or by Camila.
+    const rows = Array.from({ length: 5 }, (_, i) => ({
+      id: `p${i}`, title_es: `P${i}`, price: i, duration_minutes: 60, mindbody_service_ids: [i], hidden: i === 0,
+    }))
+    const out = await loadActivePromotions('2026-12-01', fakeSb(rows))
+    expect(out.map(p => p.titulo)).toEqual(['P1', 'P2', 'P3', 'P4'])
+  })
+
+  it('a hidden reception-only promotion is not offered either', async () => {
+    const rows = [{ id: 'p9', title_es: 'Oferta para dos', price: 99, duration_minutes: 60, mindbody_service_ids: [49, 49], hidden: true }]
+    expect(await loadActivePromotions('2026-12-01', fakeSb(rows))).toEqual([])
+  })
+
+  it('rows read before the column existed (no hidden) are all offered, as today', async () => {
+    const rows = [{ id: 'p1', title_es: 'P1', price: 1, duration_minutes: 60, mindbody_service_ids: [1] }]
+    expect((await loadActivePromotions('2026-12-01', fakeSb(rows))).map(p => p.titulo)).toEqual(['P1'])
+  })
+
   it('formats a treatment with its quantity only when there is more than one', () => {
     expect(formatPromoTreatment({ id: 49, nombre: 'Mimosa Relax 60', minutos: 60, cantidad: 2 })).toBe('2× Mimosa Relax 60')
     expect(formatPromoTreatment({ id: 49, nombre: 'Mimosa Relax 60', minutos: 60, cantidad: 1 })).toBe('Mimosa Relax 60')

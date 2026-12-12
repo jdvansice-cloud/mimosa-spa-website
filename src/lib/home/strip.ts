@@ -3,6 +3,8 @@ import { unstable_cache } from 'next/cache'
 import { TREATMENTS_TAG, type TreatmentRow } from '@/lib/treatments'
 import { getSiteImages } from '@/lib/site-images'
 import { isPromoBookableOnline } from '@/lib/promotions/quantities'
+import { isListedPromotion, normalizeWeekdays } from '@/lib/promotions/visibility'
+import { isMissingColumn } from '@/lib/giftshop/missingColumn'
 import { plainText } from '@/lib/bookingPanel/services'
 
 const supabaseUrl = process.env.NEXT_PUBLIC_SUPABASE_URL!
@@ -40,6 +42,8 @@ export interface StripPromotion {
   descriptionEn: string
   /** Its treatments by name, a repeated one once with "×N": what the ⓘ lists. */
   includes: string[]
+  /** The days it may be booked on (getDay() numbers, 0 = Sunday); null, any day. */
+  weekdays: number[] | null
 }
 
 type PhotoKey = 'category_body_treatments' | 'category_facial_treatments' | 'category_packages'
@@ -190,7 +194,16 @@ interface PromoRow {
   valid_until: string
   description_es: string | null
   description_en: string | null
+  /** Absent before 20261212_mailer.sql has been run. */
+  hidden?: boolean
+  weekdays?: number[] | null
 }
+
+const PROMO_COLUMNS = 'id, title_es, title_en, price, duration_minutes, image_url, mindbody_service_ids, valid_until, description_es, description_en'
+// Added by 20261212_mailer.sql. Until it has been run the read names them, is
+// answered "no such column", and is asked again without them: every promotion
+// is then listed, any day, as before.
+const MAILER_COLUMNS = 'hidden, weekdays'
 
 /** Panama's calendar date, `YYYY-MM-DD` (UTC-5). */
 function panamaDate(date: Date): string {
@@ -200,15 +213,21 @@ function panamaDate(date: Date): string {
 const readStripPromotions = unstable_cache(
   async (): Promise<StripPromotion[]> => {
     const supabase = createClient(supabaseUrl, supabaseServiceKey)
-    const { data, error } = await supabase
-      .from('promotions')
-      .select('id, title_es, title_en, price, duration_minutes, image_url, mindbody_service_ids, valid_until, description_es, description_en')
-      .eq('is_active', true)
-      .gte('valid_until', panamaDate(new Date()))
-      .order('sort_order', { ascending: true })
+    const today = panamaDate(new Date())
+    const read = (columns: string) =>
+      supabase
+        .from('promotions')
+        .select(columns)
+        .eq('is_active', true)
+        .gte('valid_until', today)
+        .order('sort_order', { ascending: true })
+    let { data, error } = await read(`${PROMO_COLUMNS}, ${MAILER_COLUMNS}`)
+    if (isMissingColumn(error)) ({ data, error } = await read(PROMO_COLUMNS))
     if (error) throw new Error(error.message)
     if (!data) throw new Error('promotions answered without a list')
-    const promos = data as PromoRow[]
+    // A link-only promotion is reached only from an email's link: never on the strip
+    // nor in the booking panel's list (the same read).
+    const promos = (data as unknown as PromoRow[]).filter(isListedPromotion)
 
     // The names of their treatments, add-ons hidden from the menu included.
     const ids = [...new Set(promos.flatMap(p => p.mindbody_service_ids ?? []))]
@@ -235,6 +254,7 @@ const readStripPromotions = unstable_cache(
       descriptionEs: plainText(p.description_es),
       descriptionEn: plainText(p.description_en),
       includes: includedTreatments(p.mindbody_service_ids ?? [], names),
+      weekdays: normalizeWeekdays(p.weekdays),
     }))
   },
   ['home-strip-promotions'],

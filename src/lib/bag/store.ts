@@ -48,6 +48,11 @@ export interface BagSession {
    */
   promotionPriceCents?: number
   /**
+   * The days the promotion may be booked on (getDay() numbers, 0 = Sunday), so
+   * the bag's "Cambiar" offers only those. Absent: any day (and on older bags).
+   */
+  promotionWeekdays?: number[]
+  /**
    * A couples appointment (two people side by side, paid at the spa): the
    * companion's treatment, kept apart from `services` (the booker's) so two
    * equal treatments are never merged. The companion's NAME is never kept here

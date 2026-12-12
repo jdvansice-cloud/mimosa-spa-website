@@ -16,7 +16,7 @@ import {
   createRateLimitHeaders,
   RATE_LIMIT_BOOKING
 } from '@/lib/booking/rate-limit'
-import { buildAppointmentNotes } from '@/lib/booking/notes'
+import { buildAppointmentNotes, noteOffer } from '@/lib/booking/notes'
 import { sanitizeGiftCode } from '@/lib/giftshop/giftCode'
 import { isInternalRequest } from '@/lib/booking/internalAuth'
 import { rescheduleTarget, type RescheduleTarget } from '@/lib/booking/rescheduleTarget'
@@ -25,6 +25,8 @@ import { getQualifiedStaff } from '@/lib/booking/qualifiedStaff'
 import { bookCouple, type CoupleBookingResult } from '@/lib/booking/bookCouple'
 import { couplesServicesText, couplesPersonLines } from '@/lib/booking/couplesText'
 import { companionNameOk, isCouplesLength, type Seat } from '@/lib/booking/couples'
+import { isLinkOnlyPromotionTitle } from '@/lib/promotions/linkOnly'
+import { linkOnlyRefusalText } from '@/lib/mailer/offers'
 
 // Made when used, never at build time; one per use, as ordersAdminClient()
 // does (the service-role client keeps nothing between requests).
@@ -133,6 +135,21 @@ function readCouples(raw: unknown, services: unknown, totalDuration: unknown): C
   return { mine, mineAddon, companionName, companionService: theirs, companionAddon }
 }
 
+/** An email's offer as the note names it: the reserve route checked the code before sending it. */
+interface EmailOfferNote { name: string; code: string }
+
+/**
+ * The body's `emailOffer`, honoured only on the site's own call (the caller
+ * passes it only then), read by noteOffer as the reserve route read it (a long
+ * name is cut, never dropped). null for a shape that is not an offer: the
+ * booking is then made without it, never refused for it.
+ */
+function readEmailOffer(raw: unknown): EmailOfferNote | null {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null
+  const { name, code } = raw as Record<string, unknown>
+  return noteOffer(name, code)
+}
+
 /** The start as the bookings table keeps it (Panama's offset added when missing) and as the messages say it. */
 function panamaStart(startDateTime: string): { stored: string; date: string; time: string } {
   const hasOffset = /[Z]$/.test(startDateTime) || /[+-]\d{2}:\d{2}$/.test(startDateTime)
@@ -156,6 +173,8 @@ interface ForTwo {
   locationName: string | undefined
   startDateTime: string
   giftCode: string | null
+  /** An email's offer: on the booker's appointments only, never the companion's. */
+  emailOffer: EmailOfferNote | null
   pricing: { subtotalBeforeTax: unknown; taxAmount: unknown; totalWithTax: unknown }
   /** The route's fresh lookup of the therapists free at that start for the length. */
   freeStaff: () => Promise<number[]>
@@ -180,6 +199,7 @@ async function bookForTwo(t: ForTwo): Promise<NextResponse> {
     buildAppointmentNotes({
       isPromoService: false,
       giftCode: t.giftCode,
+      emailOffer: seat === 'booker' ? t.emailOffer : null,
       couples: { seat, companionName: couples.companionName, bookerFirstName },
     })
 
@@ -435,6 +455,10 @@ export async function POST(request: NextRequest) {
     } = body
 
     const giftCodeNote = sanitizeGiftCode(giftCode)
+    // An email's offer is noted only on the site's own call (the reserve route
+    // checked the code for this client and day), exactly as `couples` is
+    // honoured only there. From a browser it is ignored, not refused.
+    const emailOffer = internal ? readEmailOffer(body.emailOffer) : null
 
     // A booking for two (couples spec §8.4) is honoured only on the site's own
     // call, the reserve route, which checked it against the catalogue; never
@@ -498,6 +522,27 @@ export async function POST(request: NextRequest) {
         },
         { status: 400 }
       )
+    }
+
+    // A link-only promotion (an email's link) is booked only through the
+    // reserve route, which checks its code first. A browser names a promotion
+    // by its title alone and carries no checked code: refused, before Mindbody
+    // is asked anything. Before the mailer's migration nothing is link-only.
+    if (!internal && typeof promotionName === 'string' && promotionName.trim()) {
+      let linkOnly: boolean
+      try {
+        linkOnly = await isLinkOnlyPromotionTitle(getSupabaseAdmin(), promotionName)
+      } catch (err) {
+        console.error('Booking: could not check the promotion:', err instanceof Error ? err.message : err)
+        return NextResponse.json({ error: 'No pudimos verificar la promoción. Intenta de nuevo.' }, { status: 500 })
+      }
+      if (linkOnly) {
+        console.info('Booking: a link-only promotion named by a browser; booked nothing', { clientId })
+        return NextResponse.json(
+          { error: linkOnlyRefusalText('needs_link', false), offerRefusal: 'needs_link' },
+          { status: 409 }
+        )
+      }
     }
 
     // A replacement removes the old appointment once the new one is booked:
@@ -693,6 +738,7 @@ export async function POST(request: NextRequest) {
         locationName,
         startDateTime,
         giftCode: giftCodeNote,
+        emailOffer,
         pricing: { subtotalBeforeTax, taxAmount, totalWithTax },
         freeStaff: fetchSlotStaffCandidates,
       })
@@ -742,6 +788,7 @@ export async function POST(request: NextRequest) {
         globalDiscountPercent,
         customNotes: notes,
         giftCode: giftCodeNote,
+        emailOffer,
       })
 
       appointments.push({

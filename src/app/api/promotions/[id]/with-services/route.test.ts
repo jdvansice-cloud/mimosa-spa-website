@@ -58,6 +58,36 @@ describe('GET /api/promotions/[id]/with-services', () => {
   })
 })
 
+// A link-only promotion (hidden) is loaded by its id from an email's link, with
+// the days it is offered on, so the booking panel's date step can hold them.
+describe('GET /api/promotions/[id]/with-services for a link-only promotion', () => {
+  beforeEach(() => {
+    getServices.mockReset()
+    getServices.mockResolvedValue([{ Id: 49, Name: 'Mimosa Relax 60', Duration: 60, Price: 79, OnlineBooking: true }])
+  })
+
+  it('still serves a hidden promotion, with its days in order', async () => {
+    db.row = { ...promo([49]), hidden: true, weekdays: [4, 1, 2, 3] }
+    const res = await call()
+    expect(res.status).toBe(200)
+    expect((await res.json()).data.weekdays).toEqual([1, 2, 3, 4])
+  })
+
+  it('any day (null) when it has none, or the row is from before the column existed', async () => {
+    db.row = { ...promo([49]), weekdays: null }
+    expect((await (await call()).json()).data.weekdays).toBeNull()
+    db.row = promo([49])
+    expect((await (await call()).json()).data.weekdays).toBeNull()
+  })
+
+  it('keeps the days when Mindbody fails too', async () => {
+    db.row = { ...promo([49]), weekdays: [1, 2, 3, 4] }
+    getServices.mockRejectedValue(new Error('Mindbody down'))
+    vi.spyOn(console, 'error').mockImplementation(() => {})
+    expect((await (await call()).json()).data.weekdays).toEqual([1, 2, 3, 4])
+  })
+})
+
 // A promotion lasts until the end of its last day in Panama (UTC-5), not in UTC.
 describe('GET /api/promotions/[id]/with-services on the last evening of a promotion', () => {
   beforeEach(() => {

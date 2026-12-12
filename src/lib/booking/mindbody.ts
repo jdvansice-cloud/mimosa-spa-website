@@ -267,6 +267,8 @@ export interface MindbodyClientSummary {
   BirthDate: string | null
   CreationDate: string | null
   Active?: boolean
+  /** The client's "send me promotional emails" box in Mindbody; the mailer reads only a false as a "no". */
+  SendPromotionalEmails?: boolean
 }
 
 export async function getClients(params: {
@@ -1893,6 +1895,8 @@ export interface UpdateClientData {
   EmergencyContactInfoName?: string
   EmergencyContactInfoPhone?: string
   EmergencyContactInfoEmail?: string
+  /** The "send me promotional emails" box: the mailer only ever writes false (a "no" given to Mimosa). */
+  SendPromotionalEmails?: boolean
   CustomClientFields?: Array<{
     Id: number
     Value: string

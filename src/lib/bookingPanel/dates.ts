@@ -3,6 +3,8 @@
 // them; the labels are written here rather than by Intl so they read the same
 // in every browser ("3:00 pm", "JUE").
 
+import { peakDaysLabel } from './paymentChoices'
+
 /** How many seven-day pages "›" can reach (about two months ahead). */
 export const MAX_WEEKS = 8
 
@@ -35,6 +37,21 @@ export function weekContaining(today: string, date: string | null): number {
   const days = Math.round((utc(date).getTime() - utc(today).getTime()) / 86_400_000)
   if (days < 0) return 0
   return Math.min(MAX_WEEKS - 1, Math.floor(days / 7))
+}
+
+/**
+ * A promotion offered on some days only (`weekdays`, getDay() numbers, 0 =
+ * Sunday) may be booked on `date`. No list, or an empty one, is any day.
+ */
+export function dayAllowed(date: string, weekdays: readonly number[] | null | undefined): boolean {
+  if (!weekdays || weekdays.length === 0) return true
+  return weekdays.includes(utc(date).getUTCDay())
+}
+
+/** Why a day is not offered: "Solo lunes, martes, miércoles y jueves" / "Only Mondays, … and Thursdays". */
+export function onlyDaysLabel(weekdays: readonly number[], en: boolean): string {
+  const days = peakDaysLabel([...weekdays], en)
+  return en ? `Only ${days}` : `Solo ${days}`
 }
 
 const WEEKDAY_SHORT = {

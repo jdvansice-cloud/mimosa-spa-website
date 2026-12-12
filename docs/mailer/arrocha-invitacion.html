@@ -1,0 +1,203 @@
+<!DOCTYPE html>
+<!--
+  PARA EL DUEÑO: BORRA ESTE PRIMER COMENTARIO COMPLETO ANTES DE ENTREGAR EL ARCHIVO A ARROCHA.
+
+  Antes, reemplaza los cuatro marcadores de abajo en todo el archivo. Klaviyo lee las llaves
+  dobles como sus propias variables: un marcador que quede sin reemplazar sale VACÍO en el correo.
+
+    {{TRATAMIENTO}}          El tratamiento del beneficio, como se llama en el menú del sitio.
+    {{PRECIO}}               El precio de primera visita, con el signo de dólar, como lo muestra el sitio.
+    {{FECHA_FIN}}            El último día del beneficio, en palabras ("31 de marzo de 2027"): el mismo
+                             día que "Válido hasta" del código en /admin/correos, pestaña Arrocha.
+    {{MAILCHIMP_SIGNUP_URL}} La dirección de la página de inscripción de Mailchimp. El botón le agrega
+                             ?utm_source=arrocha&utm_medium=email&utm_campaign=invitacion.
+                             OJO: si la dirección ya trae un "?" (por ejemplo .../subscribe?u=...&id=...),
+                             cambia el "?" que va antes de utm_source por "&"; o usa una dirección
+                             corta de Mailchimp que no traiga "?". Prueba el botón antes de entregarlo.
+
+  Comprobación final: el archivo no debe tener ninguna llave doble.
+-->
+<!--
+  INVITACIÓN DE MIMOSA SPA RETREAT PARA FARMACIAS ARROCHA (la envía Arrocha desde su Klaviyo)
+
+  Asunto (se escribe en Klaviyo), dos opciones:
+    1. Un beneficio para ti: tu primera visita a Mimosa Spa
+    2. Regálate una pausa: beneficio Arrocha en Mimosa Spa Retreat
+  Texto de vista previa (preheader): ya va dentro del correo, como primera línea oculta.
+
+  Para el equipo de Arrocha:
+    - El correo no trae enlace de baja propio: Klaviyo agrega el pie de Arrocha con su enlace de baja.
+    - No lleva etiquetas de Klaviyo. Si quieren saludar por nombre, lo agregan ustedes.
+    - Mantener el enlace del botón tal cual, con sus parámetros utm (si Klaviyo agrega los suyos
+      automáticamente, desactivarlo para este correo).
+    - Un solo botón; las fotos se cargan desde los servidores de Mimosa (se pueden subir a la
+      biblioteca de imágenes de Klaviyo sin cambiar nada más).
+    - A quién y cuándo: ver arrocha-segmentos.md.
+-->
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="x-apple-disable-message-reformatting">
+<title>Beneficio para clientes Arrocha: tu primera visita a Mimosa Spa Retreat</title>
+</head>
+<body style="margin:0;padding:0;background-color:#FDFAF5;">
+<div style="display:none;max-height:0;overflow:hidden;mso-hide:all;font-size:1px;line-height:1px;color:#FDFAF5;opacity:0;">Tu primera visita a Mimosa Spa Retreat con un precio especial, de lunes a jueves, en Costa del Este o San Francisco.</div>
+<table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="background-color:#FDFAF5;">
+  <tr>
+    <td align="center" style="padding:24px 12px;">
+      <!--[if mso]><table role="presentation" width="600" cellpadding="0" cellspacing="0" border="0"><tr><td><![endif]-->
+      <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="width:100%;max-width:600px;background-color:#FFFFFF;border-radius:16px;overflow:hidden;">
+
+        <!-- Franja: beneficio Arrocha -->
+        <tr>
+          <td align="center" bgcolor="#333333" style="background-color:#333333;padding:10px 20px;font-family:Arial,Helvetica,sans-serif;font-size:12px;line-height:18px;letter-spacing:2px;text-transform:uppercase;color:#FCCF08;font-weight:bold;">
+            Beneficio para clientes Arrocha
+          </td>
+        </tr>
+
+        <!-- Logo -->
+        <tr>
+          <td align="center" style="padding:24px 20px 18px;">
+            <img src="https://www.mimosaretreat.com/logo.png" width="210" alt="Mimosa Spa Retreat" style="display:block;width:210px;max-width:100%;height:auto;border:0;">
+          </td>
+        </tr>
+
+        <!-- Foto principal -->
+        <tr>
+          <td style="padding:0;">
+            <img src="https://aoqbaxfynmlcxwrnaeyo.supabase.co/storage/v1/object/public/images/site-images/category_body_treatments_1769180769688.jpeg" width="600" alt="Masaje con compresas de hierbas tibias en Mimosa Spa Retreat" style="display:block;width:100%;max-width:600px;height:auto;border:0;">
+          </td>
+        </tr>
+
+        <!-- Título y texto -->
+        <tr>
+          <td style="padding:28px 28px 8px;">
+            <h1 style="margin:0 0 14px;font-family:Georgia,'Times New Roman',serif;font-size:26px;line-height:32px;font-weight:normal;color:#333333;text-align:center;">Regálate una pausa en Mimosa</h1>
+            <p style="margin:0;font-family:Arial,Helvetica,sans-serif;font-size:16px;line-height:25px;color:#54514D;text-align:center;">Como cliente de Farmacias Arrocha, tienes un beneficio para conocer Mimosa Spa Retreat: un precio especial en tu primera visita, en Costa del Este o en San Francisco.</p>
+          </td>
+        </tr>
+
+        <!-- El beneficio -->
+        <tr>
+          <td style="padding:18px 28px 6px;">
+            <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="background-color:#FDFAF5;border:1px solid #F1E3B0;border-radius:12px;">
+              <tr>
+                <td align="center" style="padding:20px 18px;">
+                  <p style="margin:0 0 8px;font-family:Arial,Helvetica,sans-serif;font-size:12px;line-height:16px;letter-spacing:2px;text-transform:uppercase;color:#A68700;font-weight:bold;">Tu primera visita</p>
+                  <p style="margin:0 0 6px;font-family:Georgia,'Times New Roman',serif;font-size:22px;line-height:28px;color:#333333;">{{TRATAMIENTO}}</p>
+                  <p style="margin:0 0 10px;font-family:Georgia,'Times New Roman',serif;font-size:22px;line-height:28px;color:#333333;">por {{PRECIO}}</p>
+                  <p style="margin:0;font-family:Arial,Helvetica,sans-serif;font-size:14px;line-height:21px;color:#8B8680;">De lunes a jueves, hasta el {{FECHA_FIN}}.<br>Solo para tu primera visita a Mimosa.</p>
+                </td>
+              </tr>
+            </table>
+          </td>
+        </tr>
+
+        <!-- El botón (el único) -->
+        <tr>
+          <td align="center" style="padding:22px 28px 8px;">
+            <table role="presentation" cellpadding="0" cellspacing="0" border="0" align="center" style="margin:0 auto;">
+              <tr>
+                <td align="center" bgcolor="#FCCF08" style="background-color:#FCCF08;border-radius:10px;">
+                  <a href="{{MAILCHIMP_SIGNUP_URL}}?utm_source=arrocha&utm_medium=email&utm_campaign=invitacion" target="_blank" style="display:inline-block;padding:15px 34px;font-family:Arial,Helvetica,sans-serif;font-size:17px;line-height:20px;font-weight:bold;color:#333333;text-decoration:none;border-radius:10px;">Quiero mi beneficio</a>
+                </td>
+              </tr>
+            </table>
+          </td>
+        </tr>
+        <tr>
+          <td align="center" style="padding:6px 36px 4px;font-family:Arial,Helvetica,sans-serif;font-size:13px;line-height:20px;color:#8B8680;">
+            Déjanos tu nombre y tu correo y te enviamos tu código para reservar en línea.
+          </td>
+        </tr>
+
+        <!-- Reseñas en Google -->
+        <tr>
+          <td align="center" style="padding:18px 28px 4px;font-family:Arial,Helvetica,sans-serif;font-size:15px;line-height:22px;color:#333333;">
+            <span style="color:#FCCF08;font-size:18px;">&#9733;</span> <b>4.8 — 201 reseñas</b> en Google
+          </td>
+        </tr>
+
+        <!-- Qué te espera: foto + texto (se apilan en el teléfono) -->
+        <tr>
+          <td style="padding:22px 18px 6px;font-size:0;text-align:center;">
+            <!--[if mso]><table role="presentation" width="540" cellpadding="0" cellspacing="0" border="0"><tr><td width="270" valign="middle"><![endif]-->
+            <div style="display:inline-block;width:100%;max-width:270px;vertical-align:middle;">
+              <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0">
+                <tr>
+                  <td style="padding:8px 10px;">
+                    <img src="https://aoqbaxfynmlcxwrnaeyo.supabase.co/storage/v1/object/public/images/site-images/category_facial_treatments_1769095426049.jpeg" width="250" alt="Facial con esponjas tibias en una cabina de Mimosa Spa Retreat" style="display:block;width:100%;max-width:100%;height:auto;border:0;border-radius:10px;">
+                  </td>
+                </tr>
+              </table>
+            </div>
+            <!--[if mso]></td><td width="270" valign="middle"><![endif]-->
+            <div style="display:inline-block;width:100%;max-width:270px;vertical-align:middle;">
+              <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0">
+                <tr>
+                  <td style="padding:8px 10px;text-align:left;">
+                    <p style="margin:0 0 8px;font-family:Georgia,'Times New Roman',serif;font-size:20px;line-height:26px;color:#333333;">Un momento solo para ti</p>
+                    <p style="margin:0;font-family:Arial,Helvetica,sans-serif;font-size:15px;line-height:23px;color:#54514D;">Masajes, faciales y tratamientos corporales con nuestro equipo de terapeutas, en un ambiente tranquilo pensado para que desconectes.</p>
+                  </td>
+                </tr>
+              </table>
+            </div>
+            <!--[if mso]></td></tr></table><![endif]-->
+          </td>
+        </tr>
+
+        <!-- Los dos spas (se apilan en el teléfono) -->
+        <tr>
+          <td style="padding:22px 28px 0;">
+            <p style="margin:0;font-family:Georgia,'Times New Roman',serif;font-size:22px;line-height:28px;color:#333333;text-align:center;">Dos spas, cerca de ti</p>
+          </td>
+        </tr>
+        <tr>
+          <td style="padding:12px 18px 18px;font-size:0;text-align:center;">
+            <!--[if mso]><table role="presentation" width="540" cellpadding="0" cellspacing="0" border="0"><tr><td width="270" valign="top"><![endif]-->
+            <div style="display:inline-block;width:100%;max-width:270px;vertical-align:top;">
+              <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0">
+                <tr>
+                  <td style="padding:8px 10px;text-align:left;">
+                    <img src="https://aoqbaxfynmlcxwrnaeyo.supabase.co/storage/v1/object/public/images/site-images/location_costa_del_este_1786904736721.png" width="250" alt="Entrada de Mimosa Spa Retreat en Costa del Este, en Star Plaza" style="display:block;width:100%;max-width:100%;height:auto;border:0;border-radius:10px;">
+                    <p style="margin:12px 0 4px;font-family:Georgia,'Times New Roman',serif;font-size:18px;line-height:24px;color:#333333;">Costa del Este</p>
+                    <p style="margin:0 0 4px;font-family:Arial,Helvetica,sans-serif;font-size:14px;line-height:21px;color:#54514D;">Star Plaza, frente al Riba Smith</p>
+                    <p style="margin:0;font-family:Arial,Helvetica,sans-serif;font-size:13px;line-height:20px;color:#8B8680;"><span style="color:#FCCF08;">&#9733;</span> 4.8 en Google</p>
+                  </td>
+                </tr>
+              </table>
+            </div>
+            <!--[if mso]></td><td width="270" valign="top"><![endif]-->
+            <div style="display:inline-block;width:100%;max-width:270px;vertical-align:top;">
+              <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0">
+                <tr>
+                  <td style="padding:8px 10px;text-align:left;">
+                    <img src="https://aoqbaxfynmlcxwrnaeyo.supabase.co/storage/v1/object/public/images/site-images/location_san_francisco_1786904798097.png" width="250" alt="Fachada de Mimosa Spa Retreat en San Francisco, en Calle 74E" style="display:block;width:100%;max-width:100%;height:auto;border:0;border-radius:10px;">
+                    <p style="margin:12px 0 4px;font-family:Georgia,'Times New Roman',serif;font-size:18px;line-height:24px;color:#333333;">San Francisco</p>
+                    <p style="margin:0 0 4px;font-family:Arial,Helvetica,sans-serif;font-size:14px;line-height:21px;color:#54514D;">Calle 74E, al lado de la Delta de Calle 50</p>
+                    <p style="margin:0;font-family:Arial,Helvetica,sans-serif;font-size:13px;line-height:20px;color:#8B8680;"><span style="color:#FCCF08;">&#9733;</span> 5.0 en Google</p>
+                  </td>
+                </tr>
+              </table>
+            </div>
+            <!--[if mso]></td></tr></table><![endif]-->
+          </td>
+        </tr>
+
+        <!-- Pie: quién envía y qué datos recibe Mimosa -->
+        <tr>
+          <td bgcolor="#FDFAF5" style="background-color:#FDFAF5;border-top:1px solid #EEEEEE;padding:20px 28px 24px;font-family:Arial,Helvetica,sans-serif;font-size:12px;line-height:19px;color:#8B8680;text-align:center;">
+            <p style="margin:0 0 10px;">Farmacias Arrocha te envía este correo como un beneficio para sus clientes. Mimosa Spa Retreat no recibe tus datos: solo si te inscribes con el botón, Mimosa recibe el nombre y el correo que escribas.</p>
+            <p style="margin:0 0 6px;">Mimosa Spa Retreat · Costa del Este: Star Plaza, frente al Riba Smith · San Francisco: Calle 74E, al lado de la Delta de Calle 50 · Panamá</p>
+            <p style="margin:0;">WhatsApp +507 6404-9464 · <a href="https://www.mimosaretreat.com/es?utm_source=arrocha&utm_medium=email&utm_campaign=invitacion" target="_blank" style="color:#A68700;text-decoration:underline;">mimosaretreat.com</a></p>
+          </td>
+        </tr>
+
+      </table>
+      <!--[if mso]></td></tr></table><![endif]-->
+    </td>
+  </tr>
+</table>
+</body>
+</html>

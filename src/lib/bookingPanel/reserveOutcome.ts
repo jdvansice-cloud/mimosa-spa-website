@@ -1,4 +1,5 @@
 import type { BagSession } from '@/lib/bag/store'
+import { isLinkOnlyRefusal, linkOnlyRefusalText } from '@/lib/mailer/offers'
 
 // Pay at the spa: what checkout sends to POST /api/checkout/reserve, and what
 // each answer means for the page.
@@ -12,6 +13,8 @@ export interface ReserveRequestBody {
   startDateTime: string
   promotion?: { id: string }
   giftCode?: string
+  /** An offer code from an email (`?oferta=`): the reserve route checks it and, when it holds, notes it on the appointment. */
+  offerCode?: string
   /** A couples appointment: the companion's name (typed at checkout) and treatment; `services` is the booker's. */
   couples?: {
     companionName: string
@@ -32,7 +35,12 @@ export interface ReserveRequestBody {
  * two), and a missing name goes empty for the route to refuse. The companion's
  * treatment goes by id and name only (the route reads its length itself).
  */
-export function reserveRequestBody(session: BagSession, giftCode: string | null, companionName?: string): ReserveRequestBody {
+export function reserveRequestBody(
+  session: BagSession,
+  giftCode: string | null,
+  companionName?: string,
+  offerCode?: string | null,
+): ReserveRequestBody {
   const couples = session.couples
   return {
     locationId: session.locationId,
@@ -47,6 +55,7 @@ export function reserveRequestBody(session: BagSession, giftCode: string | null,
     startDateTime: session.startDateTime,
     ...(session.promotionId ? { promotion: { id: session.promotionId } } : {}),
     ...(giftCode ? { giftCode } : {}),
+    ...(offerCode ? { offerCode } : {}),
     ...(couples
       ? {
           couples: {
@@ -99,6 +108,12 @@ export function reserveOutcome(status: number, body: unknown, en = false): Reser
   // send the client round in a loop.
   if (status === 401 && b.signIn === true) return { kind: 'sign-in' }
   if (status === 409 && b.timeUnavailable === true) return { kind: 'slot-lost' }
+  // A link-only promotion (an email's link) without its own code, or with one
+  // refused: why, in the page's language (the route's `error` is Spanish).
+  if (status === 409 && isLinkOnlyRefusal(b.offerRefusal)) {
+    const weekdays = Array.isArray(b.weekdays) && b.weekdays.every((d) => Number.isInteger(d)) ? (b.weekdays as number[]) : undefined
+    return { kind: 'error', message: linkOnlyRefusalText(b.offerRefusal, en, weekdays) }
+  }
   if (status === 409 && typeof b.reason === 'string' && b.reason) {
     return {
       kind: 'pay-online',

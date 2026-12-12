@@ -19,8 +19,10 @@ import { couplesAble, couplesDays, couplesTotals } from '@/lib/bookingPanel/coup
 import { DAY_PARTS, pickedTimeGone, qualifiedOnly, recapLine, timeStepView } from '@/lib/bookingPanel/dateTimeStep'
 import {
   MAX_WEEKS,
+  dayAllowed,
   dayChip,
   longDate,
+  onlyDaysLabel,
   panamaToday,
   shortDate,
   timeLabel,
@@ -69,6 +71,8 @@ import {
 // terapeutas del equipo"); a time is offered only when two different free
 // therapists can each do one person's treatment (couplesDays), and only once
 // both people's therapists lists are in.
+// A promotion offered on some days only (a link-only offer, Monday to
+// Thursday) leaves the other days disabled, "Solo lunes, …", never shown first.
 
 /** A spa list's ids, or null when it can't be read (then nothing of its kind is dropped). */
 const offeredIds = (locationId: number, type: 'main' | 'addons') =>
@@ -124,6 +128,9 @@ export function StepDateTime({ locale }: { locale: string }) {
   const companion = useBookingPanel((s) => s.companion)
   const companionAddon = useBookingPanel((s) => s.companionAddon)
   const couples = mode === 'couples'
+  // The promotion's days (getDay() numbers); null, any day.
+  const weekdays = promotion?.weekdays?.length ? promotion.weekdays : null
+  const onlyDays = weekdays ? onlyDaysLabel(weekdays, en) : null
 
   // A couples appointment from the bag whose treatment is no longer ticked for two (or no
   // longer 60/90 minutes): back to the couples screen, the stale pick cleared, instead of
@@ -217,8 +224,10 @@ export function StepDateTime({ locale }: { locale: string }) {
     date,
     time,
     part,
+    weekdays,
   })
-  const timeGone = pickedTimeGone(view, askedTime, loading || failed)
+  // A homepage time on a day the promotion is not offered was never "just taken": the "Solo …" line says why.
+  const timeGone = pickedTimeGone(view, askedTime, loading || failed) && (!askedTime || dayAllowed(askedTime.date, weekdays))
   // A kept therapist (bag "Cambiar", "Añadir a esa cita") may not do a treatment added since.
   const personUnqualified = !!person && !!qualifiedIds && !qualifiedIds.includes(person.id)
   // For two: the length once, the two prices added (as step 1's footer).
@@ -392,6 +401,7 @@ export function StepDateTime({ locale }: { locale: string }) {
 
   const dayLabel = (d: string) => {
     const name = longDate(d, locale)
+    if (onlyDays && !dayAllowed(d, weekdays)) return `${name}, ${onlyDays.charAt(0).toLowerCase()}${onlyDays.slice(1)}`
     if (loading || failed || view.open[d]) return name
     if (person) return en ? `${name}, no times with ${person.name}` : `${name}, sin horarios con ${person.name}`
     return en ? `${name}, no times` : `${name}, sin horarios`
@@ -500,7 +510,8 @@ export function StepDateTime({ locale }: { locale: string }) {
               const chip = dayChip(d, locale)
               const open = view.open[d]
               const on = d === view.shownDate
-              const crossed = !loading && !failed && !open
+              const allowed = dayAllowed(d, weekdays)
+              const crossed = !allowed || (!loading && !failed && !open)
               return (
                 <li key={d}>
                   <button
@@ -508,6 +519,7 @@ export function StepDateTime({ locale }: { locale: string }) {
                     aria-pressed={on}
                     aria-disabled={!open}
                     aria-label={dayLabel(d)}
+                    title={allowed ? undefined : (onlyDays ?? undefined)}
                     onClick={() => pickDay(d)}
                     className={`flex min-h-[52px] w-full flex-col items-center justify-center rounded-[10px] border text-[10px] leading-tight transition-colors ${
                       on
@@ -538,6 +550,8 @@ export function StepDateTime({ locale }: { locale: string }) {
             <ChevronRight className="h-4 w-4" />
           </button>
         </div>
+
+        {onlyDays && <p className="-mt-1 mb-3 text-xs text-warm-gray">{onlyDays}</p>}
 
         {loading && (
           <p className="flex items-center gap-2 py-3 text-sm text-warm-gray" role="status">

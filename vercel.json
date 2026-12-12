@@ -40,6 +40,18 @@
     {
       "path": "/api/cron/attendance-email",
       "schedule": "0 11,19 * * *"
+    },
+    {
+      "path": "/api/cron/mailer-send",
+      "schedule": "*/10 14-23 * * *"
+    },
+    {
+      "path": "/api/cron/mailer-plan",
+      "schedule": "20 14 * * *"
+    },
+    {
+      "path": "/api/cron/mailer-sync",
+      "schedule": "0 7 * * *"
     }
   ]
 }

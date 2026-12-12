@@ -2,8 +2,10 @@ import { describe, it, expect } from 'vitest'
 import {
   MAX_WEEKS,
   addDays,
+  dayAllowed,
   dayChip,
   longDate,
+  onlyDaysLabel,
   panamaToday,
   shortDate,
   timeLabel,
@@ -68,5 +70,26 @@ describe('labels', () => {
     expect(timeLabel('12:00', 'es')).toBe('12:00 pm')
     expect(timeLabel('00:15', 'en')).toBe('12:15 AM')
     expect(timeLabel('17:45', 'en')).toBe('5:45 PM')
+  })
+})
+
+describe('dayAllowed (a promotion offered on some days only)', () => {
+  it('Monday to Thursday: a Friday is not allowed, a Thursday is', () => {
+    expect(dayAllowed('2026-12-18', [1, 2, 3, 4])).toBe(false)
+    expect(dayAllowed('2026-12-17', [1, 2, 3, 4])).toBe(true)
+  })
+  it('no list is any day', () => expect(dayAllowed('2026-12-18', null)).toBe(true))
+  it('an empty list is any day too, never none', () => expect(dayAllowed('2026-12-18', [])).toBe(true))
+  it('Sunday is 0, as getDay() counts', () => {
+    expect(dayAllowed('2026-12-20', [0])).toBe(true)
+    expect(dayAllowed('2026-12-19', [0])).toBe(false)
+  })
+})
+
+describe('onlyDaysLabel (why a day is not offered)', () => {
+  it('names the days Monday first', () => {
+    expect(onlyDaysLabel([4, 3, 2, 1], false)).toBe('Solo lunes, martes, miércoles y jueves')
+    expect(onlyDaysLabel([1, 2, 3, 4], true)).toBe('Only Mondays, Tuesdays, Wednesdays and Thursdays')
+    expect(onlyDaysLabel([0, 6], false)).toBe('Solo sábados y domingos')
   })
 })

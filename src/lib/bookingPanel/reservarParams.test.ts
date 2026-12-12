@@ -1,11 +1,11 @@
 import { describe, it, expect } from 'vitest'
-import { parseReservarParams } from './reservarParams'
+import { OFFER_CODE_STORAGE_KEY, parseReservarParams, sanitizeOfferCode } from './reservarParams'
 
 const q = (s: string) => parseReservarParams(new URLSearchParams(s))
 
 describe('parseReservarParams', () => {
   it('nothing asked: the menu alone', () =>
-    expect(q('')).toEqual({ open: null, promoCode: null, giftCode: null }))
+    expect(q('')).toEqual({ open: null, promoCode: null, giftCode: null, offerCode: null }))
 
   it('?serviceId= opens on that treatment', () => expect(q('serviceId=49').open).toEqual({ kind: 'service', serviceId: 49 }))
 
@@ -58,7 +58,43 @@ describe('parseReservarParams', () => {
       open: { kind: 'service', serviceId: 49 },
       promoCode: 'VERANO',
       giftCode: 'PCE0001',
+      offerCode: null,
     }))
+
+  describe('?oferta= (an offer code from an email)', () => {
+    it('is kept upper case', () => {
+      expect(parseReservarParams(new URLSearchParams('oferta=m7k2qx')).offerCode).toBe('M7K2QX')
+      expect(q('oferta=ARROCHA-25').offerCode).toBe('ARROCHA-25')
+    })
+    it('a malformed one is dropped', () => {
+      expect(parseReservarParams(new URLSearchParams('oferta=<x>')).offerCode).toBeNull()
+      expect(q('oferta=abc').offerCode).toBeNull()
+      expect(q(`oferta=${'x'.repeat(33)}`).offerCode).toBeNull()
+      expect(q('oferta=a_b_c_d').offerCode).toBeNull()
+      expect(q('oferta=').offerCode).toBeNull()
+    })
+    it('rides along with any mode', () =>
+      expect(q('serviceId=49&oferta=m7k2qx&gc=PCE0001')).toEqual({
+        open: { kind: 'service', serviceId: 49 },
+        promoCode: null,
+        giftCode: 'PCE0001',
+        offerCode: 'M7K2QX',
+      }))
+    it('is stored under its own key', () => expect(OFFER_CODE_STORAGE_KEY).toBe('mimosa-oferta'))
+  })
+
+  describe('sanitizeOfferCode', () => {
+    it('trims and upper-cases a code of 4 to 32 letters, digits and dashes', () => {
+      expect(sanitizeOfferCode(' m7k2qx ')).toBe('M7K2QX')
+      expect(sanitizeOfferCode('abcd')).toBe('ABCD')
+      expect(sanitizeOfferCode('x'.repeat(32))).toBe('X'.repeat(32))
+    })
+    it('anything else is null', () => {
+      for (const bad of [null, undefined, 42, {}, 'abc', 'x'.repeat(33), 'a b c d', 'ab;cd', '<x>']) {
+        expect(sanitizeOfferCode(bad)).toBeNull()
+      }
+    })
+  })
 
   describe('couples', () => {
     it('?couples=1 opens couples mode, with the serviceId when it is a number', () => {

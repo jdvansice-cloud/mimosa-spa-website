@@ -11,10 +11,16 @@ import {
 } from '@/lib/booking/rate-limit'
 import { paymentChoices } from '@/lib/bookingPanel/paymentChoices'
 import { isPromoBookableOnline } from '@/lib/promotions/quantities'
+import { normalizeWeekdays } from '@/lib/promotions/visibility'
+import { dayAllowed } from '@/lib/bookingPanel/dates'
 import { FEATURES, SITE_URL } from '@/lib/nav'
 import { companionNameOk, isCouplesLength, type CouplesLength } from '@/lib/booking/couples'
 import { couplesTreatmentIds } from '@/lib/booking/couplesSettings'
 import { getAddons, getServices } from '@/lib/booking/mindbody'
+import { checkOffer, linkOnlyRefusalText, markOfferUsed, type LinkOnlyRefusal, type OfferRefusal } from '@/lib/mailer/offers'
+import { hasEarlierVisit } from '@/lib/mailer/earlierVisit'
+import { sanitizeOfferCode } from '@/lib/bookingPanel/reservarParams'
+import { noteOffer } from '@/lib/booking/notes'
 
 export const dynamic = 'force-dynamic'
 
@@ -28,6 +34,8 @@ interface ReserveBody {
   startDateTime: string
   promotion?: { id: string }
   giftCode?: string
+  /** An offer code from an email (`?oferta=`); read with sanitizeOfferCode, a malformed one is ignored. */
+  offerCode?: string
 }
 
 /** Panama local time, no zone: the way the panel and the old widget send it. */
@@ -58,6 +66,13 @@ function totalMinutes(services: ReserveService[]): number | undefined {
   )
   return sum > 0 ? sum : undefined
 }
+
+/**
+ * What became of an email's offer code, in the answer when one was sent:
+ * `applied` when the booking request carried its note; else why not
+ * (`unavailable`: it could not be checked, so the booking went without it).
+ */
+type EmailOfferAnswer = { applied: true } | { applied: false; reason: OfferRefusal | 'unavailable' }
 
 /** A treatment of a booking for two, as the server's own catalogue names and times it. */
 interface CouplesService { sessionTypeId: number; name: string; duration: CouplesLength }
@@ -214,10 +229,13 @@ export async function POST(request: NextRequest) {
   }
 
   // A promotion is loaded here, never taken on the caller's word: it skips the
-  // peak rule, so a claimed one must be real, current, bookable online and
-  // fully present among the requested services.
+  // peak rule, so a claimed one must be real, current, bookable online, on one
+  // of its allowed days and fully present among the requested services.
   let promotionName: string | undefined
   let promoServiceIds: number[] | undefined
+  // A link-only promotion (`hidden`, reached only from an email's link) is
+  // booked only with its own email's code: checked below, before booking.
+  let linkOnlyPromotionId: string | null = null
   if (body.promotion) {
     // A promotion's id is a uuid: anything else is no promotion (and the
     // database would answer it with a cast error, not "none").
@@ -240,11 +258,16 @@ export async function POST(request: NextRequest) {
       !(promo.valid_until && promo.valid_until < today) &&
       !(promo.valid_from && promo.valid_from > today) &&
       isPromoBookableOnline(promo) &&
+      // Its allowed days (a link-only offer, Monday to Thursday), on the
+      // appointment's Panama date. select('*'): absent before 20261212_mailer.sql, any day.
+      dayAllowed(body.startDateTime.slice(0, 10), normalizeWeekdays(promo.weekdays)) &&
       ids.length > 0 &&
       ids.every((id) => Number.isFinite(id) && requested.has(id))
     if (!valid) return NextResponse.json({ error: 'promotion_invalid' }, { status: 400 })
     promotionName = promo.title_es
     promoServiceIds = ids
+    // select('*'): absent before 20261212_mailer.sql, so every promotion books as before.
+    if (promo.hidden === true) linkOnlyPromotionId = String(promo.id ?? body.promotion.id)
   }
 
   // Same columns and defaults as GET /api/checkout/config. A settings read that
@@ -277,6 +300,67 @@ export async function POST(request: NextRequest) {
     )
   }
 
+  // An offer code from an email (Review Focus 5): checked here for this client
+  // and the appointment's day in Panama. When it holds, the booking carries its
+  // note (the desk honours the offer from it); when it does not, or cannot be
+  // checked, the booking is made without it. Never a reason to refuse one,
+  // except for a link-only promotion (below).
+  const offerCode = sanitizeOfferCode((raw as Record<string, unknown>).offerCode)
+  let emailOffer: { name: string; code: string } | null = null
+  let offerAnswer: EmailOfferAnswer | null = null
+  // The promotion the code was made for, and the days of a code refused on its weekday.
+  let offerPromotionId: string | null = null
+  let offerWeekdays: number[] | undefined
+  if (offerCode) {
+    const client = clientId
+    const appointmentDate = body.startDateTime.slice(0, 10)
+    try {
+      const check = await checkOffer(ordersAdminClient(), {
+        code: offerCode,
+        clientId: String(client),
+        appointmentDate,
+        hasEarlierVisit: () => hasEarlierVisit(client, appointmentDate),
+      })
+      // The note's offer as the book route will read it (noteOffer, shared): a
+      // long name is cut, not dropped. An offer it cannot note (no name) is not
+      // applied and its use is not kept.
+      const note = check.ok ? noteOffer(check.offerName, check.code) : null
+      if (note) {
+        emailOffer = note
+        offerAnswer = { applied: true }
+        offerPromotionId = check.ok ? check.promotionId : null
+      } else if (check.ok) {
+        console.error('Reserve: the offer has no name to note; booking without it', { clientId: client, code: offerCode })
+        offerAnswer = { applied: false, reason: 'unavailable' }
+      } else {
+        offerAnswer = { applied: false, reason: check.reason }
+        offerWeekdays = check.weekdays
+      }
+    } catch {
+      console.error('Reserve: the offer code could not be checked; booking without it', { clientId: client, code: offerCode })
+      offerAnswer = { applied: false, reason: 'unavailable' }
+    }
+  }
+
+  // A link-only promotion (the Arrocha link) is booked at its price only with
+  // an offer code that checked ok for this client and day AND was made for
+  // this promotion. No code, a refused one, one that could not be checked or
+  // one made for something else: nothing is booked, and the client is told why.
+  if (linkOnlyPromotionId) {
+    let refusal: LinkOnlyRefusal | null = null
+    if (!offerCode || !offerAnswer) refusal = 'needs_link'
+    else if (!offerAnswer.applied) refusal = offerAnswer.reason
+    else if (offerPromotionId !== linkOnlyPromotionId) refusal = 'needs_link'
+    if (refusal) {
+      console.info('Reserve: a link-only promotion without its own offer code; booked nothing', { clientId, reason: refusal })
+      const weekdays = refusal === 'weekday' ? offerWeekdays : undefined
+      return NextResponse.json(
+        { error: linkOnlyRefusalText(refusal, false, weekdays), offerRefusal: refusal, ...(weekdays ? { weekdays } : {}) },
+        { status: 409 },
+      )
+    }
+  }
+
   // Name and phone are left out: the book route uses the Mindbody client's own.
   // No globalDiscountPercent: the online discount applies only to paying online.
   let res: Response
@@ -301,6 +385,8 @@ export async function POST(request: NextRequest) {
               companionService: couples.companion,
               ...(couples.companionAddon ? { companionAddon: couples.companionAddon } : {}),
             },
+            // The book route puts it on the booker's appointments only.
+            ...(emailOffer ? { emailOffer } : {}),
           }
         : {
             clientId,
@@ -313,6 +399,7 @@ export async function POST(request: NextRequest) {
             totalDuration: totalMinutes(body.services),
             giftCode: body.giftCode,
             ...(promotionName ? { promotionName, promoServiceIds } : {}),
+            ...(emailOffer ? { emailOffer } : {}),
           }),
     })
   } catch (err) {
@@ -327,6 +414,23 @@ export async function POST(request: NextRequest) {
     console.error('Reserve: the booking route refused the site\'s own credential (401); check CRON_SECRET')
     return NextResponse.json({ error: 'No pudimos completar la reserva. Intenta de nuevo.' }, { status: 502 })
   }
-  const data = await res.json().catch(() => ({ error: 'Respuesta inválida del servidor de reservas' }))
-  return NextResponse.json(data, { status: res.status })
+  const data: unknown = await res.json().catch(() => ({ error: 'Respuesta inválida del servidor de reservas' }))
+
+  // Booked with the offer: its one use for this client is kept, with the
+  // booker's appointment (the first the book route lists, for one or for two).
+  // A use that cannot be kept is logged; the booking stands and is answered.
+  if (emailOffer && res.ok) {
+    const first = (data as { appointments?: Array<{ Id?: unknown }> } | null)?.appointments?.[0]?.Id
+    const appointmentId = typeof first === 'number' && Number.isSafeInteger(first) && first > 0 ? first : null
+    try {
+      await markOfferUsed(ordersAdminClient(), { code: emailOffer.code, clientId: String(clientId), appointmentId })
+    } catch {
+      console.error('Reserve: booked with the offer, but its use could not be kept', { clientId, code: emailOffer.code, appointmentId })
+    }
+  }
+
+  const answer = offerAnswer && data && typeof data === 'object' && !Array.isArray(data)
+    ? { ...(data as Record<string, unknown>), emailOffer: offerAnswer }
+    : data
+  return NextResponse.json(answer, { status: res.status })
 }

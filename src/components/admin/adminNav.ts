@@ -25,6 +25,7 @@ import {
   Printer,
   PackageCheck,
   Home,
+  Mail,
 } from 'lucide-react'
 import { FEATURES } from '@/lib/nav'
 
@@ -83,6 +84,8 @@ export const NAV_GROUPS: NavGroup[] = [
       { href: '/admin/tratamientos', label: 'Tratamientos', icon: Sparkles },
       { href: '/admin/promociones', label: 'Promociones', icon: Tag },
       { href: '/admin/ofertas', label: 'Ofertas y Precios', icon: BadgePercent },
+      // The offer emails: who gets what, consent, results. Owner-level.
+      { href: '/admin/correos', label: 'Correos', icon: Mail, fullAdminOnly: true },
       ...(FEATURES.bag
         ? [{ href: '/admin/promocodes', label: 'Códigos de descuento', icon: Ticket }]
         : []),

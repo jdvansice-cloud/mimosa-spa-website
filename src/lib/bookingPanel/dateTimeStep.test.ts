@@ -1,5 +1,6 @@
 import { describe, it, expect } from 'vitest'
 import { pickedTimeGone, qualifiedOnly, recapLine, timeStepView } from './dateTimeStep'
+import { promotionForPanel } from './entryOptions'
 import { toBagSession } from './toBagSession'
 import type { AvailabilityDay, PanelChoice, PanelTreatment } from './types'
 
@@ -86,6 +87,54 @@ describe('timeStepView', () => {
     expect(v.anyTimes).toBe(false)
     expect(v.shownDate).toBeNull()
     expect(v.part).toBeNull()
+  })
+})
+
+// A promotion offered on some days only (a link-only offer, Monday to Thursday).
+describe('timeStepView with the promotion\'s days', () => {
+  // Friday 11 to Thursday 17: times on Friday 11 and Monday 14.
+  const fromFriday = ['2026-12-11', '2026-12-12', '2026-12-13', '2026-12-14', '2026-12-15', '2026-12-16', '2026-12-17']
+  const onFriday = { ...base, dates: fromFriday }
+  const monThu = [1, 2, 3, 4]
+
+  it('a day outside them is not open, even with times', () => {
+    const v = timeStepView({ ...onFriday, weekdays: monThu })
+    expect(v.open['2026-12-11']).toBe(false)
+    expect(v.open['2026-12-14']).toBe(true)
+  })
+
+  it('the first day shown skips it: the first allowed day with times', () => {
+    expect(timeStepView(onFriday).shownDate).toBe('2026-12-11')
+    expect(timeStepView({ ...onFriday, weekdays: monThu }).shownDate).toBe('2026-12-14')
+  })
+
+  it('a picked day outside them is dropped, with its time', () => {
+    const v = timeStepView({ ...onFriday, weekdays: monThu, date: '2026-12-11', time: '10:00' })
+    expect(v.shownDate).toBe('2026-12-14')
+    expect(v.shownTime).toBeNull()
+    expect(v.slot).toBeNull()
+  })
+
+  it('no days (null) is any day, as before', () => {
+    expect(timeStepView({ ...onFriday, weekdays: null }).open).toEqual(timeStepView(onFriday).open)
+  })
+
+  it('a linked promotion with weekdays [1,2,3,4] yields Friday disabled', () => {
+    const linked = promotionForPanel(
+      {
+        id: 'p-oferta',
+        title_es: 'Oferta primera visita',
+        price: 59,
+        mindbody_service_ids: [49],
+        services: [{ Id: 49, Name: 'Mimosa Relax - 60 min', Duration: 60, Price: 80 }],
+        weekdays: [1, 2, 3, 4],
+      },
+      'es',
+    )
+    expect(linked).not.toBeNull()
+    const v = timeStepView({ ...onFriday, weekdays: linked!.weekdays })
+    expect(v.open['2026-12-11']).toBe(false)
+    expect(v.shownDate).toBe('2026-12-14')
   })
 })
 
