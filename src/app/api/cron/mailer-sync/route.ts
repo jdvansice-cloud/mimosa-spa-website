@@ -30,6 +30,12 @@ const MATCH_CHUNK = 50
 const DAY_MS = 86_400_000
 const FIRST_RUN_DAYS = 30
 /**
+ * Mailchimp's change lists are read from this long before the cursor: a
+ * change Mailchimp dates before the last run's start but lists only after it
+ * (its clock, its indexing) is still seen. Every step is safe to repeat.
+ */
+const MAILCHIMP_OVERLAP_MS = 3_600_000
+/**
  * The booked / cliente reads start this many days before the cursor: the
  * client copy (lifecycle, 9:00 Panama) and the appointment copy (sync-kpis)
  * reach the database hours after the booking, and their times are Mindbody's
@@ -513,7 +519,8 @@ const summary = (steps: Record<string, Record<string, number>>) =>
  *    welcome series); a completed visit by such a client → booked and cliente.
  * 6. The cursor moves to the run's start only when every step succeeded; a
  *    failed step keeps it and answers 500 naming the step (the steps repeat
- *    safely). The first run reads the last 30 days.
+ *    safely). The first run reads the last 30 days. Mailchimp's own change
+ *    lists (steps 1 and 2) are read from an hour before the cursor.
  *
  * Inert (200, 'not configured') without MAILCHIMP_API_KEY / MAILCHIMP_LIST_ID,
  * and (200, 'not migrated') before the mailer's migration. Every Mailchimp
@@ -534,6 +541,7 @@ export async function GET(request: NextRequest) {
     if (read === 'not migrated') return NextResponse.json({ skipped: 'not migrated' })
     await checkTables(db)
     const since = read.global.mailchimpSyncedAt ?? new Date(started.getTime() - FIRST_RUN_DAYS * DAY_MS).toISOString()
+    const mailchimpSince = new Date(Date.parse(since) - MAILCHIMP_OVERLAP_MS).toISOString()
 
     const steps: Record<string, Record<string, number>> = {}
     const failed: string[] = []
@@ -546,10 +554,10 @@ export async function GET(request: NextRequest) {
         console.error(`[mailer] Mailchimp sync: step ${name} failed: ${messageOf(e)}`)
       }
     }
-    await step('mailchimp-no', () => mailchimpNos(db, c, since))
+    await step('mailchimp-no', () => mailchimpNos(db, c, mailchimpSince))
     let stillSubscribed: string[] = []
     await step('mailchimp-yes', async () => {
-      const r = await mailchimpYeses(db, c, since)
+      const r = await mailchimpYeses(db, c, mailchimpSince)
       stillSubscribed = r.keptNo
       return r.counts
     })

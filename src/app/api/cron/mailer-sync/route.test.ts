@@ -635,18 +635,28 @@ describe('booked and cliente tags', () => {
 })
 
 describe('the cursor and failures', () => {
-  it('reads Mailchimp from the saved cursor and moves the cursor to the run\'s start', async () => {
+  it('reads Mailchimp from an hour before the saved cursor and moves the cursor to the run\'s start', async () => {
     world({})
-    let since: string | null = null
+    const since: string[] = []
     vi.mocked(fetch).mockImplementation(async (input, init) => {
-      since ??= new URL(String(input)).searchParams.get('since_last_changed')
+      const asked = new URL(String(input)).searchParams.get('since_last_changed')
+      if (asked) since.push(asked)
       return mailchimp(input as string, init)
     })
     const res = await run()
     expect(res.status).toBe(200)
-    expect(since).toBe('2026-12-11T07:00:00+00:00')
+    // Every Mailchimp change list (unsubscribed, cleaned, subscribed) overlaps the last run by an hour.
+    expect(since).toEqual(['2026-12-11T06:00:00+00:00', '2026-12-11T06:00:00+00:00', '2026-12-11T06:00:00+00:00'])
     expect(cursor()).toBe('2026-12-12T07:00:00.000Z')
     expect(mcCalls).toEqual(['list unsubscribed', 'list cleaned', 'list subscribed'])
+  })
+
+  it('an unsubscribe Mailchimp dated just before the cursor (recorded there late) is still read and kept as a "no"', async () => {
+    world({ email_consents: [consent('ana@gmail.com', 'yes', 'signin', BEFORE_CURSOR)] })
+    inAudience('ana@gmail.com', 'unsubscribed', { last_changed: '2026-12-11T06:40:00+00:00' })
+    const res = await run()
+    expect(res.status).toBe(200)
+    expect(consents()).toContainEqual(expect.objectContaining({ email: 'ana@gmail.com', status: 'no', source: 'mailchimp' }))
   })
 
   it('the first run reads the last 30 days', async () => {
@@ -664,7 +674,7 @@ describe('the cursor and failures', () => {
       return mailchimp(input as string, init)
     })
     await run()
-    expect(since).toBe('2026-11-12T07:00:00+00:00')
+    expect(since).toBe('2026-11-12T06:00:00+00:00')
     expect(mindbodyUpdates()).toEqual([{ Id: '2001', SendPromotionalEmails: false }])
     expect(cursor()).toBe('2026-12-12T07:00:00.000Z')
   })
