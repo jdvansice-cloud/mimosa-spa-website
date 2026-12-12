@@ -1,9 +1,17 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { createClient } from '@supabase/supabase-js'
-import { getClients, getClientVisits } from '@/lib/booking/mindbody'
+import { getClients, getClientVisits, type MindbodyClientSummary } from '@/lib/booking/mindbody'
 import { sendWelcome, sendFirstVisitThanks, sendBirthday, isWatiConfigured } from '@/lib/booking/wati'
 import { sendEmail, isEmailConfigured } from '@/lib/email/resend'
 import { welcomeEmail, firstVisitEmail, birthdayEmail, REVIEW_URLS } from '@/lib/email/templates/lifecycle'
+import { isMissingColumn } from '@/lib/giftshop/missingColumn'
+import { isHoldout } from '@/lib/mailer/audience'
+import { latestConsent, normalizeEmail, recordConsent } from '@/lib/mailer/consent'
+import { readSettingsIfMigrated } from '@/lib/mailer/migrated'
+import { isPlaceholderEmail } from '@/lib/mailer/placeholders'
+import type { MailerSettings } from '@/lib/mailer/settings'
+import type { ConsentStatus } from '@/lib/mailer/types'
+import { unsubscribeHeaders, unsubscribeUrl } from '@/lib/mailer/unsubscribeToken'
 import { isSendableWhatsAppNumber } from '@/lib/portal/phones'
 
 // Mindbody stores phones loosely; WATI wants country code + number, no '+'.
@@ -21,6 +29,19 @@ const BACKFILL_PAGES_PER_RUN = 5
 const PAGE = 200
 
 interface LedgerChannels { wa: boolean; email: boolean }
+
+interface BirthdayRow {
+  id: string
+  first_name: string | null
+  email: string | null
+  phone: string | null
+  promo_email_ok?: boolean | null
+}
+
+// Any address in a message (a database error can quote one) is written as
+// [address]: the log names people by Mindbody client id only.
+const noAddress = (s: string) => s.replace(/\S+@\S+/g, '[address]')
+const messageOf = (e: unknown) => noAddress(e instanceof Error ? e.message : String(e))
 
 // The number a client's WhatsApp goes to, or null. A number no WhatsApp can be
 // sent to (the 6000-0000 the desks type for "no phone", a digit missing, a
@@ -44,6 +65,21 @@ function whatsAppPhone(written: string | null): string | null {
  * 4. Birthday: mb_clients whose birth month/day is today (Panama) → felicitación.
  *
  * Every send is guarded by the lifecycle_notifications once-only ledger.
+ *
+ * The mailer (offer emails), once its migration has run:
+ * - the sync keeps Mindbody's "send promotional emails" flag in
+ *   mb_clients.promo_email_ok, and a flag turning false records a "no" for
+ *   the address (source mindbody_no) once;
+ * - an address whose latest answer is "no" gets no email here (WhatsApp is
+ *   unchanged);
+ * - the birthday email gives way to the planner's birthday gift for a client
+ *   the planner will write to (the gift on, with an offer, not paused; a
+ *   usable address that said yes; Mindbody not saying no; not in the
+ *   comparison group). The WhatsApp greeting still goes.
+ * - with MAILER_SECRET set, every email here carries the "Darme de baja"
+ *   footer and the one-click unsubscribe headers.
+ * Before the migration, or when the mailer's tables cannot be read, every
+ * email goes exactly as it did before the mailer.
  */
 export async function GET(request: NextRequest) {
   const authHeader = request.headers.get('authorization')
@@ -81,6 +117,75 @@ export async function GET(request: NextRequest) {
       .eq('year', year)
   }
 
+  // promo_email_ok as stored for these clients (a client not in the copy yet
+  // is absent), or null when it cannot be read: the page is then written
+  // without the flag, so a change is still seen on a later run.
+  const storedFlags = async (ids: string[]): Promise<Map<string, boolean | null> | null> => {
+    const { data, error } = await supabase.from('mb_clients').select('id, promo_email_ok').in('id', ids)
+    if (error) {
+      if (!isMissingColumn(error)) console.error(`Client sync could not read the promotional-email flags: ${noAddress(error.message)}`)
+      return null
+    }
+    return new Map(
+      ((data ?? []) as Array<{ id: string; promo_email_ok: boolean | null }>).map(r => [String(r.id), r.promo_email_ok ?? null])
+    )
+  }
+
+  // Records Mindbody's "no" for the client's address. False only when the
+  // write failed; an unusable or placeholder address has nothing to record.
+  const recordMindbodyNo = async (clientId: string, raw: string | null): Promise<boolean> => {
+    const email = normalizeEmail(raw)
+    if (!email || isPlaceholderEmail(email)) return true
+    try {
+      await recordConsent(supabase, { email, clientId, status: 'no', source: 'mindbody_no' })
+      return true
+    } catch (e) {
+      console.error(`Client sync could not record Mindbody's "no" for client ${clientId}: ${messageOf(e)}`)
+      return false
+    }
+  }
+
+  // Writes one page of Mindbody clients to mb_clients, with Mindbody's flag in
+  // promo_email_ok. A flag turning false (from true, or from not known)
+  // records the address's "no" before the page is written; a "no" that cannot
+  // be recorded leaves the stored flag as it was, so the next run sees the
+  // change again. A client Mindbody sends without the flag keeps the stored
+  // one. Without the column (the mailer's migration not run) the page is
+  // written as before. Answers how many clients were written.
+  const storeClients = async (clients: MindbodyClientSummary[]): Promise<number> => {
+    const rows = clients.map(c => ({
+      id: String(c.Id),
+      first_name: c.FirstName,
+      last_name: c.LastName,
+      email: c.Email,
+      phone: c.MobilePhone,
+      birth_date: c.BirthDate ? c.BirthDate.slice(0, 10) : null,
+      creation_date: c.CreationDate,
+      updated_at: new Date().toISOString(),
+    }))
+    const flags = await storedFlags(rows.map(r => r.id))
+    let payload: Array<Record<string, unknown>> = rows
+    if (flags) {
+      payload = []
+      for (let i = 0; i < rows.length; i++) {
+        const before = flags.get(rows[i].id) ?? null
+        const given = clients[i].SendPromotionalEmails
+        let flag = typeof given === 'boolean' ? given : before
+        if (flag === false && before !== false && !(await recordMindbodyNo(rows[i].id, rows[i].email))) flag = before
+        payload.push({ ...rows[i], promo_email_ok: flag })
+      }
+    }
+    let { error } = await supabase.from('mb_clients').upsert(payload, { onConflict: 'id' })
+    if (error && flags && isMissingColumn(error)) {
+      ;({ error } = await supabase.from('mb_clients').upsert(rows, { onConflict: 'id' }))
+    }
+    if (error) {
+      console.error(`Client sync could not write ${rows.length} clients: ${noAddress(error.message)}`)
+      return 0
+    }
+    return rows.length
+  }
+
   const now = new Date()
   const threeDaysAgo = new Date(now.getTime() - 3 * 24 * 60 * 60 * 1000)
 
@@ -94,20 +199,7 @@ export async function GET(request: NextRequest) {
         limit: PAGE,
         offset,
       })
-      if (clients.length > 0) {
-        const rows = clients.map(c => ({
-          id: String(c.Id),
-          first_name: c.FirstName,
-          last_name: c.LastName,
-          email: c.Email,
-          phone: c.MobilePhone,
-          birth_date: c.BirthDate ? c.BirthDate.slice(0, 10) : null,
-          creation_date: c.CreationDate,
-          updated_at: new Date().toISOString(),
-        }))
-        await supabase.from('mb_clients').upsert(rows, { onConflict: 'id' })
-        syncedClients += rows.length
-      }
+      if (clients.length > 0) syncedClients += await storeClients(clients)
       const total = pagination?.TotalResults ?? clients.length
       offset += PAGE
       if (offset >= total || clients.length < PAGE) break
@@ -131,20 +223,7 @@ export async function GET(request: NextRequest) {
       let offset = state.offset ?? 0
       for (let page = 0; page < BACKFILL_PAGES_PER_RUN; page++) {
         const { clients, pagination } = await getClients({ limit: PAGE, offset })
-        if (clients.length > 0) {
-          const rows = clients.map(c => ({
-            id: String(c.Id),
-            first_name: c.FirstName,
-            last_name: c.LastName,
-            email: c.Email,
-            phone: c.MobilePhone,
-            birth_date: c.BirthDate ? c.BirthDate.slice(0, 10) : null,
-            creation_date: c.CreationDate,
-            updated_at: new Date().toISOString(),
-          }))
-          await supabase.from('mb_clients').upsert(rows, { onConflict: 'id' })
-          backfilled += rows.length
-        }
+        if (clients.length > 0) backfilled += await storeClients(clients)
         const total = pagination?.TotalResults ?? 0
         offset += PAGE
         if (offset >= total || clients.length < PAGE) {
@@ -161,6 +240,54 @@ export async function GET(request: NextRequest) {
     console.error('Client backfill failed:', err)
   }
 
+  // ========== The mailer: settings, consent, footer ==========
+  // Null before the mailer's migration, or when its settings cannot be read:
+  // every email then goes as before (no consent check, no footer, the
+  // birthday email sent).
+  let mailer: MailerSettings | null = null
+  try {
+    const read = await readSettingsIfMigrated(supabase)
+    mailer = read === 'not migrated' ? null : read
+  } catch (e) {
+    console.error(`[mailer] lifecycle could not read the mailer settings; emails go as before: ${messageOf(e)}`)
+  }
+  // The footer's link needs the signing key, and the mailer's tables to record the "no" it brings.
+  const withFooter = mailer !== null && !!process.env.MAILER_SECRET
+
+  // The latest answer per address, or null when unknown (no mailer, or the
+  // read failed): the emails then go as before.
+  const consentOf = async (emails: Array<string | null | undefined>): Promise<Map<string, ConsentStatus> | null> => {
+    if (!mailer) return null
+    const wanted = emails.filter((e): e is string => !!e)
+    if (wanted.length === 0) return new Map()
+    try {
+      return await latestConsent(supabase, wanted)
+    } catch (e) {
+      console.error(`[mailer] lifecycle could not read consent; emails go as before: ${messageOf(e)}`)
+      return null
+    }
+  }
+
+  // The address a lifecycle email goes to: none when the client has none, or said no.
+  const emailFor = (raw: string | null | undefined, consent: Map<string, ConsentStatus> | null): string | null => {
+    const email = raw?.trim() || null
+    const key = normalizeEmail(email)
+    return email && !(key && consent?.get(key) === 'no') ? email : null
+  }
+
+  // One lifecycle email, with the footer and the unsubscribe headers when they are on.
+  const sendRelation = (to: string, build: (unsubscribeUrl?: string) => { subject: string; html: string }) => {
+    const key = withFooter ? normalizeEmail(to) : null
+    const mail = build(key ? unsubscribeUrl(key) : undefined)
+    return sendEmail({
+      to,
+      subject: mail.subject,
+      html: mail.html,
+      kind: 'relation',
+      ...(key ? { headers: unsubscribeHeaders(key) } : {}),
+    })
+  }
+
   // ========== 2. Welcome (new clients, last 3 days) ==========
   let welcomesSent = 0
   {
@@ -169,12 +296,13 @@ export async function GET(request: NextRequest) {
       .select('id, first_name, email, phone')
       .gte('creation_date', threeDaysAgo.toISOString())
       .limit(200)
+    const consent = await consentOf((fresh || []).map(c => c.email as string | null))
     for (const c of fresh || []) {
       if (welcomesSent >= WELCOME_CAP) break
       const clientId = c.id as string
       const name = (c.first_name as string | null)?.trim()
       const phone = whatsAppPhone(c.phone as string | null)
-      const email = (c.email as string | null)?.trim() || null
+      const email = emailFor(c.email as string | null, consent)
       if (!name || (!phone && !email)) continue
       if (!(await claimOnce(clientId, 'welcome', 0))) continue
 
@@ -185,8 +313,7 @@ export async function GET(request: NextRequest) {
         if (!r.result) console.error(`Welcome WA failed for ${clientId}:`, JSON.stringify(r).slice(0, 200))
       }
       if (email && isEmailConfigured()) {
-        const mail = welcomeEmail({ clientName: name })
-        const r = await sendEmail({ to: email, subject: mail.subject, html: mail.html, kind: 'relation' })
+        const r = await sendRelation(email, unsubscribe => welcomeEmail({ clientName: name, unsubscribeUrl: unsubscribe }))
         ch.email = r.ok
         if (!r.ok) console.error(`Welcome email failed for ${clientId}:`, r.error)
       }
@@ -206,6 +333,7 @@ export async function GET(request: NextRequest) {
       .order('appointment_start', { ascending: true })
       .limit(200)
 
+    const consent = await consentOf((recentDone || []).map(b => b.client_email as string | null))
     const seen = new Set<string>()
     for (const b of recentDone || []) {
       if (firstVisitsSent >= FIRST_VISIT_CAP) break
@@ -232,7 +360,7 @@ export async function GET(request: NextRequest) {
 
       const name = (b.client_name as string | null)?.trim()?.split(/\s+/)[0]
       const phone = whatsAppPhone(b.client_phone as string | null)
-      const email = (b.client_email as string | null)?.trim() || null
+      const email = emailFor(b.client_email as string | null, consent)
       if (!name || (!phone && !email)) continue
       if (!(await claimOnce(clientId, 'first_visit', 0))) continue
 
@@ -247,8 +375,9 @@ export async function GET(request: NextRequest) {
         if (!r.result) console.error(`First-visit WA failed for ${clientId}:`, JSON.stringify(r).slice(0, 200))
       }
       if (email && isEmailConfigured()) {
-        const mail = firstVisitEmail({ clientName: name, locationId: b.location_id as number | null })
-        const r = await sendEmail({ to: email, subject: mail.subject, html: mail.html, kind: 'relation' })
+        const r = await sendRelation(email, unsubscribe =>
+          firstVisitEmail({ clientName: name, locationId: b.location_id as number | null, unsubscribeUrl: unsubscribe })
+        )
         ch.email = r.ok
         if (!r.ok) console.error(`First-visit email failed for ${clientId}:`, r.error)
       }
@@ -263,17 +392,43 @@ export async function GET(request: NextRequest) {
     const panama = new Date(now.toLocaleString('en-US', { timeZone: 'America/Panama' }))
     const year = panama.getFullYear()
     const birthMd = (panama.getMonth() + 1) * 100 + panama.getDate()
-    const { data: bdays } = await supabase
-      .from('mb_clients')
-      .select('id, first_name, email, phone')
-      .eq('birth_md', birthMd)
-      .limit(200)
-    for (const c of bdays || []) {
+    // The planner sends the birthday gift today (its own conditions, read per client below).
+    const gift = mailer?.flows.birthday
+    let handOver = withFooter && !!gift?.enabled && !!gift.offer.offerName.trim() && !mailer?.global.paused
+    const readBirthdays = async (withFlag: boolean) => {
+      const columns: string = withFlag ? 'id, first_name, email, phone, promo_email_ok' : 'id, first_name, email, phone'
+      const { data, error } = await supabase
+        .from('mb_clients')
+        .select(columns)
+        .eq('birth_md', birthMd)
+        .limit(200)
+      return { rows: (data ?? []) as unknown as BirthdayRow[], error }
+    }
+    const first = await readBirthdays(handOver)
+    let bdays = first.rows
+    if (first.error && handOver) {
+      // Read as before and hand nobody over: every birthday email goes as before.
+      handOver = false
+      bdays = (await readBirthdays(false)).rows
+    }
+    const consent = await consentOf(bdays.map(c => c.email))
+    for (const c of bdays) {
       if (birthdaysSent >= BIRTHDAY_CAP) break
-      const clientId = c.id as string
-      const name = (c.first_name as string | null)?.trim()
-      const phone = whatsAppPhone(c.phone as string | null)
-      const email = (c.email as string | null)?.trim() || null
+      const clientId = String(c.id)
+      const name = c.first_name?.trim()
+      const phone = whatsAppPhone(c.phone)
+      let email = emailFor(c.email, consent)
+      const address = normalizeEmail(email)
+      if (
+        handOver &&
+        address &&
+        !isPlaceholderEmail(address) &&
+        c.promo_email_ok !== false &&
+        consent?.get(address) === 'yes' &&
+        !isHoldout(clientId, 'birthday')
+      ) {
+        email = null // the planner's birthday gift goes instead
+      }
       if (!name || (!phone && !email)) continue
       if (!(await claimOnce(clientId, 'birthday', year))) continue
 
@@ -284,8 +439,7 @@ export async function GET(request: NextRequest) {
         if (!r.result) console.error(`Birthday WA failed for ${clientId}:`, JSON.stringify(r).slice(0, 200))
       }
       if (email && isEmailConfigured()) {
-        const mail = birthdayEmail({ clientName: name })
-        const r = await sendEmail({ to: email, subject: mail.subject, html: mail.html, kind: 'relation' })
+        const r = await sendRelation(email, unsubscribe => birthdayEmail({ clientName: name, unsubscribeUrl: unsubscribe }))
         ch.email = r.ok
         if (!r.ok) console.error(`Birthday email failed for ${clientId}:`, r.error)
       }

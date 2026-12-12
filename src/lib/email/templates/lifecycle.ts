@@ -1,7 +1,12 @@
 // Relationship (lifecycle) emails: welcome, first-visit thanks, birthday.
 // Sent from the warm hola@ identity (kind: 'relation').
+//
+// Given an unsubscribeUrl, each ends with the mailer's footer (why the person
+// gets it, both spas' addresses, "Darme de baja"); without one the email is
+// exactly as it was before the mailer.
 
 import { shell, button } from './booking'
+import { marketingFooter } from './offers'
 
 const RESERVAR_URL = 'https://www.mimosaretreat.com/es/reservar'
 
@@ -17,7 +22,9 @@ const p = (html: string) =>
 const small = (html: string) =>
   `<p style="font-family:Arial,sans-serif;font-size:12px;color:#8B8680;line-height:1.6;text-align:center;">${html}</p>`
 
-export function welcomeEmail(d: { clientName: string }): { subject: string; html: string } {
+const footer = (unsubscribeUrl?: string) => (unsubscribeUrl ? marketingFooter(unsubscribeUrl, 'client') : '')
+
+export function welcomeEmail(d: { clientName: string; unsubscribeUrl?: string }): { subject: string; html: string } {
   return {
     subject: `Bienvenida a Mimosa Spa Retreat, ${d.clientName} 🌼`,
     html: shell(
@@ -25,7 +32,7 @@ export function welcomeEmail(d: { clientName: string }): { subject: string; html
       `${p('Gracias por unirte a nuestra comunidad. En Mimosa Spa Retreat creemos que cuidarte no es un lujo, es una pausa necesaria.')}
       ${p('Te esperamos en cualquiera de nuestras dos sedes — <b>Costa del Este</b> y <b>San Francisco</b> — con masajes, faciales, cuidado de manos y pies, y rituales pensados para ti.')}
       ${button('Reservar mi primera cita', RESERVAR_URL)}
-      ${small('¿Preguntas? Escríbenos por WhatsApp al +507 6404-9464 💛')}`
+      ${small('¿Preguntas? Escríbenos por WhatsApp al +507 6404-9464 💛')}${footer(d.unsubscribeUrl)}`
     ),
   }
 }
@@ -33,6 +40,7 @@ export function welcomeEmail(d: { clientName: string }): { subject: string; html
 export function firstVisitEmail(d: {
   clientName: string
   locationId?: number | null
+  unsubscribeUrl?: string
 }): { subject: string; html: string } {
   const reviewUrl = (d.locationId && REVIEW_URLS[d.locationId]) || REVIEW_URLS[1]
   return {
@@ -45,12 +53,12 @@ export function firstVisitEmail(d: {
       <div style="text-align:center;margin:4px 0 10px;">
         <a href="${RESERVAR_URL}" style="font-family:Arial,sans-serif;font-size:13px;color:#A68700;text-decoration:underline;">Reservar mi próxima cita</a>
       </div>
-      ${small('Te esperamos pronto de vuelta 🌼')}`
+      ${small('Te esperamos pronto de vuelta 🌼')}${footer(d.unsubscribeUrl)}`
     ),
   }
 }
 
-export function birthdayEmail(d: { clientName: string }): { subject: string; html: string } {
+export function birthdayEmail(d: { clientName: string; unsubscribeUrl?: string }): { subject: string; html: string } {
   return {
     subject: `¡Feliz cumpleaños, ${d.clientName}! 🎂`,
     html: shell(
@@ -58,7 +66,7 @@ export function birthdayEmail(d: { clientName: string }): { subject: string; htm
       `${p('Todo el equipo de Mimosa Spa Retreat te desea un día maravilloso, lleno de calma y de las personas que quieres.')}
       ${p('Y si tu plan de cumpleaños incluye un momento para ti, aquí te esperamos con los brazos abiertos:')}
       ${button('Regalarme un momento Mimosa', RESERVAR_URL)}
-      ${small('Con cariño, el equipo de Mimosa 💛')}`
+      ${small('Con cariño, el equipo de Mimosa 💛')}${footer(d.unsubscribeUrl)}`
     ),
   }
 }

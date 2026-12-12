@@ -79,3 +79,28 @@ export function withoutColumns(
     },
   } as unknown as SupabaseClient
 }
+
+/**
+ * A table before its migration ran: every query on `table` answers the way
+ * PostgREST does for a table it does not know (PGRST205, "not in the schema
+ * cache"); every other query goes to the real double.
+ */
+export function withoutTable(client: SupabaseClient, table: string): SupabaseClient {
+  const answer = {
+    data: null,
+    error: { code: 'PGRST205', message: `Could not find the table 'public.${table}' in the schema cache`, details: null, hint: null },
+  }
+  const failing = (): unknown =>
+    new Proxy(
+      {},
+      {
+        get: (_t, prop) => {
+          if (prop === 'then') return (resolve: (v: unknown) => unknown, reject?: (e: unknown) => unknown) =>
+            Promise.resolve(answer).then(resolve, reject)
+          if (prop === 'single' || prop === 'maybeSingle') return async () => answer
+          return () => failing()
+        },
+      },
+    )
+  return { ...client, from: (name: string) => (name === table ? failing() : client.from(name)) } as unknown as SupabaseClient
+}

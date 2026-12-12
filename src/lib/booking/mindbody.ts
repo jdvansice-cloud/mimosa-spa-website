@@ -267,6 +267,8 @@ export interface MindbodyClientSummary {
   BirthDate: string | null
   CreationDate: string | null
   Active?: boolean
+  /** The client's "send me promotional emails" box in Mindbody; the mailer reads only a false as a "no". */
+  SendPromotionalEmails?: boolean
 }
 
 export async function getClients(params: {
